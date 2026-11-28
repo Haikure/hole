@@ -153,7 +153,7 @@ func TestVoiceSenderPreservesCaptureGapsAndReceiverResumes(t *testing.T) {
 			}
 			if i == 5 {
 				for k := 0; k < voiceJitterLimit; k++ {
-					p.decodeFrame() // A long mute exhausts PLC and re-buffers.
+					p.decodeFrame() // A long mute enters rebuffering.
 				}
 			}
 			link.recv <- data
@@ -165,10 +165,15 @@ func TestVoiceSenderPreservesCaptureGapsAndReceiverResumes(t *testing.T) {
 					}
 				}
 			} else {
-				if i == 5 {
-					p.decodeFrame() // First startup poll waits for reorder.
+				var samples []int16
+				var ok bool
+				for poll := 0; poll <= voiceJitterLimit; poll++ {
+					samples, ok = p.decodeFrame()
+					if ok {
+						break
+					}
 				}
-				if samples, ok := p.decodeFrame(); !ok || samples[0] != 100 {
+				if !ok || samples[0] != 100 {
 					t.Fatal("mute or adapter restart rejected resumed audio")
 				}
 			}

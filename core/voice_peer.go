@@ -41,6 +41,7 @@ type voicePeer struct {
 	bitrate       *bitrateController
 	out           chan voiceOutbound
 	jitter        *jitterBuffer
+	playout       voicePlayout
 	queueDrops    atomic.Uint64
 	datagramDrops atomic.Uint64
 	lateFrames    atomic.Uint64
@@ -152,21 +153,36 @@ func (p *voicePeer) readLoop() {
 			p.datagramDrops.Add(1)
 			continue
 		}
-		p.mu.Lock()
-		p.receiveWindow.observe(packet.Sequence, time.Now())
-		p.highest.Store(p.receiveWindow.highest)
-		p.lost.Store(p.receiveWindow.lost)
-		p.reordered.Store(p.receiveWindow.reordered)
-		p.mu.Unlock()
-		// Jitter slots follow sampling time; network loss follows packet IDs.
-		p.jitter.push(jitterFrame{Sequence: uint32(packet.Timestamp / uint64(DefaultPCMFormat.FrameSamples)), Timestamp: packet.Timestamp, Payload: packet.Payload})
-		p.received.Add(1)
+		p.observePacket(packet, true)
 	}
 }
 
-// Only the runtime playback clock calls decodeFrame, so each decoder advances
-// once per output period regardless of packet arrival order or peer count.
+func (p *voicePeer) observePacket(packet voicePacket, playback bool) {
+	p.mu.Lock()
+	p.receiveWindow.observe(packet.Sequence, time.Now())
+	p.highest.Store(p.receiveWindow.highest)
+	p.lost.Store(p.receiveWindow.lost)
+	p.reordered.Store(p.receiveWindow.reordered)
+	p.mu.Unlock()
+	if playback {
+		if p.jitter.push(jitterFrame{Sequence: uint32(packet.Timestamp / uint64(DefaultPCMFormat.FrameSamples)), Timestamp: packet.Timestamp, Payload: packet.Payload}) {
+			p.lateFrames.Add(1)
+		}
+	}
+	p.received.Add(1)
+}
+
+// Only the runtime playback clock calls decodeFrame. Small rate corrections
+// consume PCM across packet boundaries while each output remains exactly 20 ms.
 func (p *voicePeer) decodeFrame() ([]int16, bool) {
+	if p.ctx.Err() != nil {
+		return nil, false
+	}
+	depth, target := p.jitter.playbackLevel()
+	return p.playout.read(depth, target, p.decodePacket)
+}
+
+func (p *voicePeer) decodePacket() ([]int16, bool) {
 	if p.ctx.Err() != nil {
 		return nil, false
 	}
@@ -256,7 +272,7 @@ func (p *voicePeer) feedbackReadLoop() {
 		}
 		decision := p.bitrate.update(time.Now(), bitrateFeedback{
 			LossRate: rate, JitterDepth: int(feedback.JitterDepth),
-			TargetJitter: 4, QueueDepth: len(p.out),
+			TargetJitter: voiceJitterLimit - 1, QueueDepth: len(p.out),
 		})
 		if decision.Changed {
 			p.mu.Lock()

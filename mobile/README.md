@@ -83,6 +83,7 @@ Android 检测的 DNS 和 UDP 均绑定当前物理 Network，切网使旧结果
   不代表设备已播放。线路的 `state` 表示传输，`media_state` 根据最近 2 秒实际发送、解码
   区分 `waiting` / `sending` / `receiving` / `active`；`sent_frames`、`received_frames`、
   `decoded_frames`、`concealed_frames` 分别记录成功发送、收到、解码与 PLC / 静音补帧。
+  `late_frames` 记录错过播放位置而被丢弃的音频包，与 `packet_loss` 的网络丢包分开统计。
   这些 64 位计数仍使用十进制字符串。字段为 API 1 的兼容扩展，旧快照缺失时不得推断媒体活跃。
 
 ### 事件、错误与版本

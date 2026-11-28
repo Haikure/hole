@@ -9,6 +9,7 @@ import (
 const (
 	voiceQueueFrames = 4
 	voiceJitterLimit = 8
+	voiceJitterStart = 3
 	voiceBridgeBatch = 4
 )
 
@@ -200,7 +201,8 @@ type jitterBuffer struct {
 	reordered    uint64
 	next         uint32
 	haveNext     bool
-	missingPolls uint8
+	buffering    bool
+	target       int
 	startupPolls uint8
 }
 
@@ -208,19 +210,20 @@ func newJitterBuffer(capacity int) *jitterBuffer {
 	if capacity < 1 || capacity > voiceJitterLimit {
 		capacity = voiceJitterLimit
 	}
-	return &jitterBuffer{frames: make(map[uint32]jitterFrame), capacity: capacity}
+	return &jitterBuffer{frames: make(map[uint32]jitterFrame), capacity: capacity, target: min(voiceJitterStart, capacity)}
 }
 
-func (b *jitterBuffer) push(frame jitterFrame) {
+// push reports only packets rejected for missing their playback deadline.
+func (b *jitterBuffer) push(frame jitterFrame) (late bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.haveNext && voiceSequenceBefore(frame.Sequence, b.next) {
 		b.dropped++
-		return
+		return true
 	}
 	if _, exists := b.frames[frame.Sequence]; exists {
 		b.reordered++
-		return
+		return false
 	}
 	if len(b.frames) >= b.capacity {
 		var oldest uint32
@@ -234,6 +237,7 @@ func (b *jitterBuffer) push(frame jitterFrame) {
 		b.dropped++
 	}
 	b.frames[frame.Sequence] = frame
+	return false
 }
 
 func (b *jitterBuffer) pop(sequence uint32) (jitterFrame, bool) {
@@ -248,24 +252,28 @@ func (b *jitterBuffer) pop(sequence uint32) (jitterFrame, bool) {
 
 func voiceSequenceBefore(a, b uint32) bool { return int32(a-b) < 0 }
 
-// Once started, every poll consumes one playback slot. An empty payload marks
-// a lost frame for PLC; a prolonged underrun restarts the small reorder delay.
+// A gap with later packets queued is a lost slot. An empty queue instead
+// triggers rebuffering after one PLC frame, without chasing late packets for
+// eight output periods. Keep next valid while buffering to reject stale media.
 func (b *jitterBuffer) popForPlayback() (jitterFrame, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.haveNext {
+	if !b.haveNext || b.buffering {
 		if len(b.frames) == 0 {
 			return jitterFrame{}, false
 		}
 		b.startupPolls++
-		if len(b.frames) < 3 && b.startupPolls < 2 {
+		// Wait for the actual target; bound the wait for a short final utterance.
+		if len(b.frames) < b.target && int(b.startupPolls) < b.target+1 {
 			return jitterFrame{}, false
 		}
+		first := true
 		for sequence := range b.frames {
-			if !b.haveNext || voiceSequenceBefore(sequence, b.next) {
-				b.next, b.haveNext = sequence, true
+			if first || voiceSequenceBefore(sequence, b.next) {
+				b.next, first = sequence, false
 			}
 		}
+		b.haveNext, b.buffering = true, false
 		b.startupPolls = 0
 	}
 	// Bound latency after an overflow or a large sequence discontinuity.
@@ -285,16 +293,18 @@ func (b *jitterBuffer) popForPlayback() (jitterFrame, bool) {
 	if frame, ok := b.frames[b.next]; ok {
 		delete(b.frames, b.next)
 		b.next++
-		b.missingPolls = 0
 		return frame, true
 	}
-	b.missingPolls++
 	frame := jitterFrame{Sequence: b.next}
 	b.next++
 	b.dropped++
-	if b.missingPolls >= voiceJitterLimit {
-		b.haveNext = false
-		b.missingPolls = 0
+	if len(b.frames) == 0 {
+		b.buffering = true
+		b.startupPolls = 0
+		// Leave one slot for arrival bursts even after increasing the delay.
+		if b.target < b.capacity-1 {
+			b.target++
+		}
 	}
 	return frame, true
 }
@@ -315,8 +325,15 @@ func (b *jitterBuffer) clear() {
 	defer b.mu.Unlock()
 	b.frames = make(map[uint32]jitterFrame)
 	b.haveNext = false
-	b.missingPolls = 0
+	b.buffering = false
+	b.target = min(voiceJitterStart, b.capacity)
 	b.startupPolls = 0
 }
 
 func (b *jitterBuffer) len() int { b.mu.Lock(); defer b.mu.Unlock(); return len(b.frames) }
+
+func (b *jitterBuffer) playbackLevel() (depth, target int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.frames), b.target
+}

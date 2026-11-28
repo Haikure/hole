@@ -35,8 +35,10 @@ func TestJitterBufferWaitsThenConcealsMissingFrames(t *testing.T) {
 	j := newJitterBuffer(8)
 	j.push(jitterFrame{Sequence: 1})
 	j.push(jitterFrame{Sequence: 3})
-	if _, ok := j.popForPlayback(); ok {
-		t.Fatal("jitter buffer played before its startup target")
+	for poll := 0; poll < 2; poll++ {
+		if _, ok := j.popForPlayback(); ok {
+			t.Fatal("jitter buffer played before its startup target")
+		}
 	}
 	j.push(jitterFrame{Sequence: 4})
 	frame, ok := j.popForPlayback()
@@ -82,18 +84,22 @@ func TestJitterBufferRejectsLateFramesAndRestartsAfterUnderrun(t *testing.T) {
 	if j.len() != 0 {
 		t.Fatal("played frame reentered the jitter buffer")
 	}
+	if frame, ok := j.popForPlayback(); !ok || len(frame.Payload) != 0 {
+		t.Fatal("underrun did not produce its single PLC slot")
+	}
 	for i := 0; i < voiceJitterLimit; i++ {
-		frame, ok := j.popForPlayback()
-		if !ok || len(frame.Payload) != 0 {
-			t.Fatal("underrun did not produce a PLC slot")
+		if _, ok := j.popForPlayback(); ok {
+			t.Fatal("empty stream kept producing PLC instead of rebuffering")
 		}
 	}
-	if _, ok := j.popForPlayback(); ok {
-		t.Fatal("PLC continued without bound")
+	if !j.push(jitterFrame{Sequence: 1, Payload: []byte{1}}) || j.len() != 0 {
+		t.Fatal("rebuffering accepted an already played packet")
 	}
 	j.push(jitterFrame{Sequence: 500, Payload: []byte{1}})
-	if _, ok := j.popForPlayback(); ok {
-		t.Fatal("resumed stream skipped rebuffering")
+	for poll := 0; poll < j.target; poll++ {
+		if _, ok := j.popForPlayback(); ok {
+			t.Fatal("resumed stream skipped rebuffering")
+		}
 	}
 	if frame, ok := j.popForPlayback(); !ok || frame.Sequence != 500 {
 		t.Fatal("resumed stream failed to resync")
