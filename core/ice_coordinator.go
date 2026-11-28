@@ -89,7 +89,7 @@ func newICECoordinator(ctx context.Context, r Request, platform Platform, sessio
 	ctx, cancel := context.WithCancel(ctx)
 	c := &iceCoordinator{ctx: ctx, cancel: cancel, platform: platform, sessions: sessions, identity: identity, runtimeID: runtimeID, fingerprint: certFingerprint(identity.Certificates[0]), emit: emit, networkObserved: networkObserved, desired: r, reset: make(chan struct{}, 1), updates: make(chan struct{}, 1), peers: map[string]*icePeer{}, turnState: "pending", turnChanged: make(chan struct{}), voiceMembers: map[string]voiceRoomMember{}, natProbeWake: make(chan struct{}, 1)}
 	if r.Config.Voice.Enabled {
-		c.voice = newConfiguredVoiceRuntime(ctx)
+		c.voice = newConfiguredVoiceRuntime(ctx, r.Config)
 	}
 	c.networkEpoch.Store(epoch)
 	c.initial = r
@@ -134,7 +134,7 @@ func (c *iceCoordinator) submit(r Request) {
 		c.voiceMu.Lock()
 		previous := c.voice
 		if r.Config.Voice.Enabled {
-			c.voice = newConfiguredVoiceRuntime(c.ctx)
+			c.voice = newConfiguredVoiceRuntime(c.ctx, r.Config)
 		} else {
 			c.voice = nil
 		}
@@ -473,6 +473,8 @@ func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platfor
 		RelayEnabled: &relayEnabled, RelayOrder: order, RelayPairing: relayPairingAll, RelayOnly: r.Config.ICE.RelayOnly}
 	join.Voice = r.Config.Voice.Enabled
 	join.VoiceGroup = r.Config.Voice.Group
+	join.VoiceServer = r.Config.Voice.Server
+	join.VoiceForwardOnly = r.Config.Voice.ForwardOnly
 	join.CoreVersion = CoreVersion
 	join.Certificate = base64.StdEncoding.EncodeToString(c.identity.Certificates[0].Certificate[0])
 	if c.room != nil {

@@ -519,9 +519,10 @@ export class Room {
   async reconcile(resumeNames = new Set()) {
     const icePairs = new Set();
     const entries = [...this.members.values()];
-    const voiceEntries = entries.filter(entry => entry.member.voice === true)
-      .sort((a, b) => a.member.device_name.localeCompare(b.member.device_name));
+    const voiceEntries = entries.filter(entry => entry.member.voice === true && !entry.member.voice_forward_only)
+      .sort((a, b) => Number(b.member.voice_server === b.member.device_name) - Number(a.member.voice_server === a.member.device_name) || a.member.device_name.localeCompare(b.member.device_name));
     const allowedVoice = new Set(voiceEntries.slice(0, VOICE_MEMBER_LIMIT).map(entry => entry.member.device_name));
+    for (const entry of entries) if (entry.member.voice && entry.member.voice_forward_only) allowedVoice.add(entry.member.device_name);
     for (const entry of voiceEntries.slice(VOICE_MEMBER_LIMIT)) {
       send(entry.ws, { type: "error", code: "voice_capacity", message: `语音房参与者上限为 ${VOICE_MEMBER_LIMIT}` });
     }
@@ -555,6 +556,8 @@ export class Room {
         const pairMappings = [...matchingPairs(left, right, providersById), ...matchingPairs(right, left, providersById)];
         const voicePair = left.member.voice === true && right.member.voice === true &&
           (left.member.voice_group ?? '') === (right.member.voice_group ?? '') &&
+          (left.member.voice_server ?? '') === (right.member.voice_server ?? '') &&
+          (!left.member.voice_server || [left.member.device_name, right.member.device_name].includes(left.member.voice_server)) &&
           allowedVoice.has(left.member.device_name) && allowedVoice.has(right.member.device_name);
         if (!pairMappings.length && !voicePair) continue;
         if ((left.member.fixed_endpoint || right.member.fixed_endpoint) && (left.member.relay_only || right.member.relay_only)) {
@@ -667,6 +670,8 @@ function validateJoin(message) {
   return {
     ...iceFields,
     voice_group: message.voice_group ?? '',
+    voice_server: message.voice_server ?? '',
+    voice_forward_only: message.voice_forward_only === true,
     voice: message.voice === true,
     token: String(message.token),
     device_name: message.device_name,

@@ -60,6 +60,8 @@ type iceSignalMessage struct {
 	MemberRevision      uint64              `json:"member_revision,string,omitempty"`
 	VoiceRevision       uint64              `json:"voice_revision,string,omitempty"`
 	VoiceGroup          string              `json:"voice_group,omitempty"`
+	VoiceServer         string              `json:"voice_server,omitempty"`
+	VoiceForwardOnly    bool                `json:"voice_forward_only,omitempty"`
 	Leases              []transportLease    `json:"leases,omitempty"`
 	AuthMode            string              `json:"auth_mode,omitempty"`
 	RuntimeID           string              `json:"runtime_id,omitempty"`

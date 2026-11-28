@@ -64,8 +64,11 @@ func (p *muxPeer) syncVoice() {
 		return
 	}
 	voice := p.owner.coordinator.voiceRuntimePtr()
-	group := p.owner.coordinator.request().Config.Voice.Group
-	wanted := ready.Voice && voice != nil && ready.VoiceGroup == group && (group == "" || p.liveConfig) && (ready.localAuthorization() || ready.LeaseUntil > time.Now().UnixMilli())
+	cfg := p.owner.coordinator.request().Config
+	group, server := cfg.Voice.Group, cfg.Voice.Server
+	wanted := ready.Voice && voice != nil && ready.VoiceGroup == group && ready.VoiceServer == server &&
+		(server == "" || cfg.DeviceName == server || p.ready.PeerDevice == server) &&
+		(group == "" || p.liveConfig) && (ready.localAuthorization() || ready.LeaseUntil > time.Now().UnixMilli())
 	enabled := wanted && p.ready.Voice
 	if p.liveConfig {
 		if ready.VoiceRevision == 0 {
@@ -76,13 +79,13 @@ func (p *muxPeer) syncVoice() {
 			if wanted {
 				announcedGroup = group
 			}
-			if err := p.writeControl(mappingControl{Type: "VOICE_STATE", Voice: wanted, VoiceRevision: ready.VoiceRevision, VoiceGroup: announcedGroup}); err != nil {
+			if err := p.writeControl(mappingControl{Type: "VOICE_STATE", Voice: wanted, VoiceRevision: ready.VoiceRevision, VoiceGroup: announcedGroup, VoiceServer: server}); err != nil {
 				p.stop()
 				return
 			}
 			p.voiceSentRevision, p.voiceSentEnabled = ready.VoiceRevision, wanted
 		}
-		enabled = wanted && p.voiceRemoteEnabled && p.voiceRemoteRevision == ready.VoiceRevision && p.voiceRemoteGroup == group
+		enabled = wanted && p.voiceRemoteEnabled && p.voiceRemoteRevision == ready.VoiceRevision && p.voiceRemoteGroup == group && p.voiceRemoteServer == server
 	}
 	// Stop the old codec and drain bounded queues before publishing a new epoch.
 	if p.voiceRevision.Load() != ready.VoiceRevision || !enabled {

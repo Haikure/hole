@@ -100,6 +100,14 @@ func (w *voiceLossWindow) observe(feedback voiceFeedback) (float64, bool) {
 		}
 		total = uint64(feedback.HighestSequence - w.previous.HighestSequence)
 		lost = uint64(feedback.Lost - w.previous.Lost)
+		// Idle hub receivers can rebuild their decoder and cumulative counters
+		// while the sender still retains this baseline. A valid loss delta,
+		// including uint32 wrap, cannot exceed the sequence interval. Rebase
+		// an inconsistent report without treating it as either loss or traffic.
+		if lost > total {
+			w.previous = feedback
+			return 0, false
+		}
 	}
 	w.previous, w.started = feedback, true
 	return float64(min(lost, total)) / float64(total), true

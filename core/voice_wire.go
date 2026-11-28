@@ -16,6 +16,7 @@ type voiceFeedback struct {
 
 const (
 	voiceWireVersion    byte = 2
+	voiceHubVersion     byte = 3
 	voiceKindMedia      byte = 1
 	voiceKindFeedback   byte = 2
 	voiceCodecOpus      byte = 1
@@ -32,10 +33,12 @@ type voicePacket struct {
 	Timestamp uint64
 	Codec     byte
 	Payload   []byte
+	// Source is assigned by the world server, never by an uploading client.
+	Source uint64
 }
 
 func (p voicePacket) validate() error {
-	if p.Version != voiceWireVersion {
+	if p.Version != voiceWireVersion && p.Version != voiceHubVersion {
 		return fmt.Errorf("unsupported voice wire version %d", p.Version)
 	}
 	if p.Kind != voiceKindMedia && p.Kind != voiceKindFeedback {
@@ -47,17 +50,25 @@ func (p voicePacket) validate() error {
 	if p.Kind == voiceKindFeedback && p.Codec != 0 {
 		return errors.New("feedback packet must not carry a codec")
 	}
-	if len(p.Payload) == 0 || len(p.Payload)+voiceWireHeaderSize > voiceDatagramLimit {
+	if len(p.Payload) == 0 || len(p.Payload)+p.headerSize() > voiceDatagramLimit {
 		return errors.New("voice packet payload exceeds datagram limit")
 	}
 	return nil
+}
+
+func (p voicePacket) headerSize() int {
+	if p.Version == voiceHubVersion {
+		return voiceWireHeaderSize + 8
+	}
+	return voiceWireHeaderSize
 }
 
 func marshalVoicePacket(p voicePacket) ([]byte, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	data := make([]byte, voiceWireHeaderSize+len(p.Payload))
+	header := p.headerSize()
+	data := make([]byte, header+len(p.Payload))
 	copy(data[:4], voiceMagic[:])
 	data[4] = p.Version
 	data[5] = p.Kind
@@ -65,7 +76,10 @@ func marshalVoicePacket(p voicePacket) ([]byte, error) {
 	binary.BigEndian.PutUint64(data[10:18], p.Timestamp)
 	data[18] = p.Codec
 	binary.BigEndian.PutUint16(data[19:21], uint16(len(p.Payload)))
-	copy(data[21:], p.Payload)
+	if p.Version == voiceHubVersion {
+		binary.BigEndian.PutUint64(data[21:29], p.Source)
+	}
+	copy(data[header:], p.Payload)
 	return data, nil
 }
 
@@ -77,11 +91,18 @@ func parseVoicePacket(data []byte) (voicePacket, error) {
 		return voicePacket{}, errors.New("invalid voice packet magic")
 	}
 	p := voicePacket{Version: data[4], Kind: data[5], Sequence: binary.BigEndian.Uint32(data[6:10]), Timestamp: binary.BigEndian.Uint64(data[10:18]), Codec: data[18]}
+	header := p.headerSize()
+	if len(data) < header {
+		return voicePacket{}, errors.New("truncated world voice packet")
+	}
+	if p.Version == voiceHubVersion {
+		p.Source = binary.BigEndian.Uint64(data[21:29])
+	}
 	n := int(binary.BigEndian.Uint16(data[19:21]))
-	if n != len(data)-voiceWireHeaderSize {
+	if n != len(data)-header {
 		return voicePacket{}, errors.New("voice packet payload length mismatch")
 	}
-	p.Payload = append([]byte(nil), data[voiceWireHeaderSize:]...)
+	p.Payload = append([]byte(nil), data[header:]...)
 	if err := p.validate(); err != nil {
 		return voicePacket{}, err
 	}
@@ -99,7 +120,7 @@ func DecodeVoiceDatagram(data []byte) (sequence uint32, timestamp uint64, opus [
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	if p.Kind != voiceKindMedia {
+	if p.Kind != voiceKindMedia || p.Version != voiceWireVersion {
 		return 0, 0, nil, errors.New("voice datagram is not media")
 	}
 	return p.Sequence, p.Timestamp, p.Payload, nil
@@ -114,7 +135,7 @@ func DecodeVoiceFeedback(data []byte) (sequence uint32, timestamp uint64, payloa
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	if p.Kind != voiceKindFeedback {
+	if p.Kind != voiceKindFeedback || p.Version != voiceWireVersion {
 		return 0, 0, nil, errors.New("voice datagram is not feedback")
 	}
 	return p.Sequence, p.Timestamp, p.Payload, nil

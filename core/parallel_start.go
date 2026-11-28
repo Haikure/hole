@@ -19,7 +19,7 @@ func (c *iceCoordinator) validateParallelReady(m iceSignalMessage) error {
 		r.Profile != m.Profile || r.PeerDevice != m.PeerDevice || r.PeerRuntimeID != m.PeerRuntimeID || r.RuntimeID != m.RuntimeID ||
 		r.PeerFingerprint != m.PeerFingerprint || r.InitiatorID != m.InitiatorID || r.CoreVersion != m.CoreVersion ||
 		r.PeerCoreVersion != m.PeerCoreVersion || r.WorkerVersion != m.WorkerVersion || r.SessionVersion != m.SessionVersion ||
-		r.Voice != m.Voice || r.VoiceRevision != m.VoiceRevision || r.VoiceGroup != m.VoiceGroup || r.LiveConfig != m.LiveConfig ||
+		r.Voice != m.Voice || r.VoiceRevision != m.VoiceRevision || r.VoiceGroup != m.VoiceGroup || r.VoiceServer != m.VoiceServer || r.LiveConfig != m.LiveConfig ||
 		!reflect.DeepEqual(r.Mappings, m.Mappings) || r.RelayRound == nil || *r.RelayRound <= 0 ||
 		!reflect.DeepEqual(r.RelayOrder, m.RelayOrder) || !reflect.DeepEqual(r.PeerRelayOrder, m.PeerRelayOrder) ||
 		!reflect.DeepEqual(r.RelayPlan, m.RelayPlan) || r.PeerHoleDevice != m.PeerHoleDevice || r.HoleVersion != m.HoleVersion ||

@@ -168,13 +168,30 @@ public class HoleRuntimeTest {
             HoleSettings settings=runtime.settings();settings.serverUrl="wss://fixture.invalid/ws";settings.password="signal";settings.room="room";settings.token="secret";
             runtime.configure(settings).get(3,TimeUnit.SECONDS);
             try{runtime.enableVoice(true).get(3,TimeUnit.SECONDS);fail("enabled without world");}catch(ExecutionException expected){}
-            runtime.enterWorld("a".repeat(64));runtime.connect().get(3,TimeUnit.SECONDS);
+            runtime.enterWorld("a".repeat(64),"host");runtime.connect().get(3,TimeUnit.SECONDS);
             runtime.enableVoice(true).get(3,TimeUnit.SECONDS);
             JsonObject voice=core.request.getAsJsonObject("config").getAsJsonObject("voice");
             assertTrue(voice.get("enabled").getAsBoolean());assertEquals("a".repeat(64),voice.get("group").getAsString());
+            assertEquals("host",voice.get("server").getAsString());assertFalse(voice.get("forward_only").getAsBoolean());
             runtime.leaveGame();assertFalse(runtime.voiceAvailable());assertFalse(runtime.voiceEnabled());
             runtime.connect().get(3,TimeUnit.SECONDS);
             voice=core.request.getAsJsonObject("config").getAsJsonObject("voice");assertFalse(voice.get("enabled").getAsBoolean());assertEquals("",voice.get("group").getAsString());
+        }finally{Files.deleteIfExists(config);Files.delete(directory);}
+    }
+    @Test public void worldServerForwardsWithoutJoiningAudioAndSurvivesHostMute()throws Exception {
+        Path directory=Files.createTempDirectory("hole-voice-server"),config=directory.resolve("hole.json");FakeCore core=new FakeCore();
+        try(HoleRuntime runtime=new HoleRuntime(config,()->core)){
+            configure(runtime);runtime.startVoiceServer("a".repeat(64));runtime.connect().get(3,TimeUnit.SECONDS);
+            JsonObject voice=core.request.getAsJsonObject("config").getAsJsonObject("voice");
+            assertTrue(voice.get("enabled").getAsBoolean());assertTrue(voice.get("forward_only").getAsBoolean());
+            assertEquals(runtime.settings().deviceId,voice.get("server").getAsString());assertFalse(runtime.voice.active());
+            runtime.enterWorld("a".repeat(64),runtime.settings().deviceId);runtime.enableVoice(true).get(3,TimeUnit.SECONDS);
+            assertFalse(core.request.getAsJsonObject("config").getAsJsonObject("voice").get("forward_only").getAsBoolean());
+            runtime.enableVoice(false).get(3,TimeUnit.SECONDS);
+            assertTrue(core.request.getAsJsonObject("config").getAsJsonObject("voice").get("enabled").getAsBoolean());
+            assertTrue(core.request.getAsJsonObject("config").getAsJsonObject("voice").get("forward_only").getAsBoolean());
+            runtime.stopVoiceServer();runtime.connect().get(3,TimeUnit.SECONDS);
+            assertFalse(core.request.getAsJsonObject("config").getAsJsonObject("voice").get("enabled").getAsBoolean());
         }finally{Files.deleteIfExists(config);Files.delete(directory);}
     }
 }

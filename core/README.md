@@ -167,6 +167,9 @@ Android / Wear 可自动连接固定入口，监听配置使用 CLI。
 
 配置中的 `voice.enabled` 默认关闭。开启后，核心只接受平台提供的 48 kHz、单声道、PCM16
 20 ms 帧（每帧 960 个采样），通过同一 room 的 voice-only ICE / QUIC 传输发送 Opus 帧。
+MC 模组额外指定 `voice.group` 和 `voice.server`，启用共享核心的世界服务器转发路径：客户端只连接指定服务器，
+每次采集只编码、上传一份音频，服务器按来源标识原样分发，接收端独立缓冲、解码和混音。
+服务器通过 `voice.forward_only` 关闭本机编解码而保留转发；普通 Hole 未指定 `voice.server` 时仍使用原有语音拓扑。
 `PCMSource` / `PCMSink` 是内部接口；gomobile 使用 `PushVoicePCM` / `PullVoicePCM` 批量方法
 传递 PCM，不经过 JSON 事件桥，每次最多处理 4 帧。Android corebridge 通过 `AudioRecord` /
 `AudioTrack` 接入设备。语音成员、传输和媒体统计从 `Snapshot.voice` 读取，事件只作刷新提示。

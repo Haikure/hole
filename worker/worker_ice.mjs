@@ -225,6 +225,8 @@ export function iceJoinFields(message) {
   const relayEnabled = message.relay_enabled ?? true;
   if (message.voice !== undefined && typeof message.voice !== "boolean") return null;
   if (message.voice_group !== undefined && message.voice_group !== '' && (typeof message.voice_group !== 'string' || !/^[a-f0-9]{64}$/.test(message.voice_group) || message.live_config !== true)) return null;
+  if (message.voice_server !== undefined && message.voice_server !== '' && (typeof message.voice_server !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.voice_server) || !message.voice_group || message.live_config !== true)) return null;
+  if (message.voice_forward_only !== undefined && (typeof message.voice_forward_only !== 'boolean' || (message.voice_forward_only && (!message.voice_server || message.voice_server !== message.device_name)))) return null;
   if (message.live_config !== undefined && typeof message.live_config !== "boolean") return null;
   if (message.peer_relay_version !== undefined && message.peer_relay_version !== PEER_RELAY_VERSION) return null;
   if (message.path_upgrade !== undefined && typeof message.path_upgrade !== 'boolean') return null;
@@ -380,7 +382,8 @@ export class RoomICE {
     const peerRelay = profile===ICE_PROFILE && !relayRequired && pairing===ALL_PAIRS &&
       [a,b].every(e=>e.member.peer_relay_version===PEER_RELAY_VERSION);
     const voiceGroup = voice ? a.member.voice_group ?? '' : '';
-    const voiceChanged = record && (record.voice !== voice || (record.voice_group ?? '') !== voiceGroup);
+    const voiceServer = voice ? a.member.voice_server ?? '' : '';
+    const voiceChanged = record && (record.voice !== voice || (record.voice_group ?? '') !== voiceGroup || (record.voice_server ?? '') !== voiceServer);
     const voiceRevision = !record ? "1" : String(BigInt(record.voice_revision ?? "1") + (voiceChanged ? 1n : 0n));
     let changed = false;
     let resetPath = false;
@@ -426,6 +429,7 @@ export class RoomICE {
     record.live_config = liveConfig;
     record.voice_revision = voiceRevision;
     record.voice_group = voiceGroup;
+    record.voice_server = voiceServer;
     if (!record.online) changed = true;
     if (resetPath) await clearUpgrade(this,record);
     if (resetPath) await this.revokeHole(record);
@@ -569,6 +573,7 @@ export class RoomICE {
     const ready = { type: "transport_ready", transport_id: record.id, transport_generation: record.generation, profile: record.profile ?? ICE_PROFILE, session_version: 2, phase, relay_policy: fixed ? "" : record.relay_policy ?? "", peer_device: peerName, peer_runtime_id: record.runtime[1-index], peer_fingerprint: record.fingerprints[1-index], runtime_id: record.runtime[index], initiator_id: fixed ? direction.dialer_id : record.a, ...direction, mappings: record.mappings, voice: record.voice === true, live_config: record.live_config === true, voice_revision: record.voice_revision ?? "1", lease_until: String(record.lease_until), retry_after_ms: record.retry_after_ms ?? 0 };
     if (record.local_management) Object.assign(ready, {core_version:record.core_versions[index],peer_core_version:record.core_versions[1-index],worker_version:WORKER_VERSION,room_control:record.room_control===true});
     if (record.voice_group) ready.voice_group = record.voice_group;
+    if (record.voice_server) ready.voice_server = record.voice_server;
     if (record.punch_version) ready.punch_version = record.punch_version;
     if (record.manual_probe) ready.manual_probe = true;
     if (record.path_upgrade) ready.path_upgrade = true;

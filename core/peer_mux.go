@@ -54,6 +54,7 @@ type mappingControl struct {
 	Voice         bool              `json:"voice,omitempty"`
 	VoiceRevision uint64            `json:"voice_revision,string,omitempty"`
 	VoiceGroup    string            `json:"voice_group,omitempty"`
+	VoiceServer   string            `json:"voice_server,omitempty"`
 }
 type receivedPacket struct {
 	id   sessionID
@@ -99,6 +100,7 @@ type muxPeer struct {
 	voiceRemoteRevision  uint64
 	voiceRemoteEnabled   bool
 	voiceRemoteGroup     string
+	voiceRemoteServer    string
 	voiceSend            chan voiceSendRequest
 	voiceDatagrams       chan []byte
 	voiceFeedback        chan []byte
@@ -145,7 +147,9 @@ func newMuxPeer(ctx context.Context, owner *icePeer, conn *quic.Conn, ready iceS
 func newMuxPeerPrepared(ctx context.Context, owner *icePeer, conn *quic.Conn, ready iceSignalMessage, incoming *fixedIncoming, deadline time.Time) (*muxPeer, error) {
 	loss := useBBR(conn)
 	ctx, cancel := context.WithCancel(ctx)
-	p := &muxPeer{owner: owner, conn: conn, ctx: ctx, cancel: cancel, channels: map[uint32]*muxChannel{}, byMapping: map[string]*muxChannel{}, streamSlots: make(chan struct{}, maxSessionHandshakes), ready: ready, voiceDatagrams: make(chan []byte, voiceJitterLimit), voiceFeedback: make(chan []byte, 2), voiceSend: make(chan voiceSendRequest, 8)}
+	// A connection may later switch from game-only to MC world voice; reserve
+	// bounded space for multiple speakers without replacing live channels.
+	p := &muxPeer{owner: owner, conn: conn, ctx: ctx, cancel: cancel, channels: map[uint32]*muxChannel{}, byMapping: map[string]*muxChannel{}, streamSlots: make(chan struct{}, maxSessionHandshakes), ready: ready, voiceDatagrams: make(chan []byte, voiceJitterLimit*voicePeerLimit), voiceFeedback: make(chan []byte, voicePeerLimit*2), voiceSend: make(chan voiceSendRequest, 8)}
 	p.sendLoss = loss
 	owner.mu.Lock()
 	localRelayProtocol := owner.stats.LocalRelayProtocol
@@ -351,6 +355,7 @@ func (p *muxPeer) readControl() {
 			if m.VoiceRevision >= p.voiceRemoteRevision {
 				p.voiceRemoteRevision, p.voiceRemoteEnabled = m.VoiceRevision, m.Voice
 				p.voiceRemoteGroup = m.VoiceGroup
+				p.voiceRemoteServer = m.VoiceServer
 			}
 			p.voiceSyncMu.Unlock()
 			p.syncVoice()

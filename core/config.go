@@ -37,6 +37,9 @@ type Config struct {
 type VoiceConfig struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	Group   string `yaml:"group,omitempty" json:"group,omitempty"`
+	// Server selects the MC world forwarding topology. Empty preserves the mesh.
+	Server      string `yaml:"server,omitempty" json:"server,omitempty"`
+	ForwardOnly bool   `yaml:"forward_only,omitempty" json:"forward_only,omitempty"`
 }
 
 // Provide 声明本机向房间内其他设备提供的服务。
@@ -148,6 +151,12 @@ func (cfg Config) Validate() error {
 	cfg = cfg.normalized()
 	if cfg.Voice.Group != "" && (len(cfg.Voice.Group) != 64 || strings.Trim(cfg.Voice.Group, "0123456789abcdef") != "") {
 		return errors.New("voice.group 必须是 64 位小写十六进制世界标识")
+	}
+	if cfg.Voice.Server != "" && (cfg.Voice.Group == "" || len(cfg.Voice.Server) > 128 || strings.Trim(cfg.Voice.Server, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "") {
+		return errors.New("voice.server 必须是世界语音组内的有效设备名")
+	}
+	if cfg.Voice.ForwardOnly && (cfg.Voice.Server == "" || cfg.Voice.Server != cfg.DeviceName) {
+		return errors.New("voice.forward_only 仅供世界语音服务器使用")
 	}
 	if err := cfg.validateTransport(); err != nil {
 		return err

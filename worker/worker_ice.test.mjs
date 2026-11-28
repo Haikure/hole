@@ -1612,6 +1612,26 @@ test('world voice isolates groups, updates authorization and survives hibernatio
  assert.ok(BigInt(active(restored)[0].voice_revision)>revision);
  assert.equal(active(restored)[0].voice_group,'c'.repeat(64));
 });
+test('world voice server pairs only uplinks and preserves forwarding capacity and isolation',async()=>{
+ const f=await modernFixture(), group='a'.repeat(64), server='z-host';
+ const declaration=name=>({...modernJoin(name),voice:true,voice_group:group,voice_server:server});
+ const host=f.socket(),hostJoin={...declaration(server),voice_forward_only:true};
+ await f.r.webSocketMessage(host,JSON.stringify(hostJoin));
+ for(let i=0;i<8;i++)await f.r.webSocketMessage(f.socket(),JSON.stringify(declaration('client-'+i)));
+ const active=r=>[...r.ice.records.values()].filter(x=>x.online && x.voice);
+ assert.equal(active(f.r).length,8);
+ for(const record of active(f.r)){assert.ok([record.a,record.b].includes(server));assert.equal(record.voice_server,server);}
+ assert.equal(iceJoinFields({...declaration('impostor'),voice_forward_only:true}),null);
+ assert.equal(iceJoinFields({...declaration('invalid'),voice_group:''}),null);
+ const restored=f.newRoom();await restored.loadState();
+ await restored.webSocketMessage(host,JSON.stringify(memberUpdate({...hostJoin,voice_forward_only:false},1)));
+ assert.equal(active(restored).length,7); // Host audio reserves one of eight audio slots.
+ await restored.webSocketMessage(host,JSON.stringify(memberUpdate(hostJoin,2)));
+ assert.equal(active(restored).length,8);
+ await restored.webSocketMessage(host,JSON.stringify(memberUpdate({...hostJoin,voice_group:'b'.repeat(64)},3)));
+ assert.equal(active(restored).length,0);
+});
+
 async function modernFixture() {
  const f=fixture();
  const keys=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);

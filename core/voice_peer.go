@@ -28,6 +28,8 @@ type voiceCodecFactory func() (voiceCodec, error)
 type voiceOutbound struct {
 	frame    PCMFrame
 	enqueued time.Time
+	packet   []byte
+	feedback bool
 }
 
 type voicePeer struct {
@@ -60,11 +62,18 @@ type voicePeer struct {
 	error         *Fault
 	workers       sync.WaitGroup
 	closeOnce     sync.Once
+	hub           *voiceHub
+	sourceID      uint64
 }
 
-func newVoicePeer(parent context.Context, peerID, transportID string, generation uint64, link voiceLink, codec voiceCodec) *voicePeer {
+func newVoicePeer(parent context.Context, peerID, transportID string, generation uint64, link voiceLink, codec voiceCodec, hubs ...*voiceHub) *voicePeer {
 	ctx, cancel := context.WithCancel(parent)
 	p := &voicePeer{ctx: ctx, cancel: cancel, peerID: peerID, transport: transportID, generation: generation, link: link, codec: codec, bitrate: newBitrateController(), out: make(chan voiceOutbound, voiceQueueFrames), jitter: newJitterBuffer(voiceJitterLimit), state: "connecting"}
+	if len(hubs) > 0 {
+		p.hub = hubs[0]
+		p.sourceID = newVoiceSourceID()
+		p.out = make(chan voiceOutbound, voiceQueueFrames*voicePeerLimit)
+	}
 	p.workers.Add(4)
 	go func() { defer p.workers.Done(); p.writeLoop() }()
 	go func() { defer p.workers.Done(); p.readLoop() }()
@@ -78,6 +87,10 @@ func (p *voicePeer) enqueue(frame PCMFrame) {
 		return
 	}
 	item := voiceOutbound{frame: frame.Clone(), enqueued: time.Now()}
+	p.enqueueOutbound(item)
+}
+
+func (p *voicePeer) enqueueOutbound(item voiceOutbound) {
 	select {
 	case p.out <- item:
 		return
@@ -105,6 +118,21 @@ func (p *voicePeer) writeLoop() {
 		case <-p.ctx.Done():
 			return
 		case item := <-p.out:
+			if item.packet != nil {
+				var err error
+				if item.feedback {
+					err = p.link.SendVoiceFeedback(p.ctx, item.packet)
+				} else {
+					err = p.link.SendVoiceDatagram(p.ctx, item.packet)
+				}
+				if err != nil {
+					p.datagramDrops.Add(1)
+				} else if !item.feedback {
+					p.sent.Add(1)
+					p.lastSent.Store(time.Now().UnixNano())
+				}
+				continue
+			}
 			if p.codec == nil {
 				p.setError(errors.New("voice Opus encoder is unavailable"))
 				continue
@@ -153,7 +181,13 @@ func (p *voicePeer) readLoop() {
 			p.datagramDrops.Add(1)
 			continue
 		}
-		p.observePacket(packet, true)
+		if p.hub != nil {
+			p.hub.receive(p, packet)
+			continue
+		}
+		if packet.Version == voiceWireVersion {
+			p.observePacket(packet, true)
+		}
 	}
 }
 
@@ -223,6 +257,10 @@ func (p *voicePeer) feedbackLoop() {
 		case <-p.ctx.Done():
 			return
 		case <-ticker.C:
+			if p.hub != nil {
+				p.hub.sendFeedback(p)
+				continue
+			}
 			feedback, received := p.receiveFeedback(time.Now())
 			if !received {
 				continue
@@ -255,6 +293,10 @@ func (p *voicePeer) feedbackReadLoop() {
 		data, err := p.link.ReceiveVoiceFeedback(p.ctx)
 		if err != nil {
 			return
+		}
+		if p.hub != nil {
+			p.hub.receiveFeedback(p, data)
+			continue
 		}
 		_, _, payload, err := DecodeVoiceFeedback(data)
 		if err != nil {
@@ -340,13 +382,14 @@ type voiceRuntime struct {
 	mixed        atomic.Uint64
 	workers      sync.WaitGroup
 	closed       bool
+	hub          *voiceHub
 }
 
-func newConfiguredVoiceRuntime(parent context.Context) *voiceRuntime {
+func newConfiguredVoiceRuntime(parent context.Context, cfg Config) *voiceRuntime {
 	bridge := newVoicePCMBridge()
 	runtime := newVoiceRuntimeWithFactory(parent, bridge, bridge, func() (voiceCodec, error) {
 		return newPureGoOpusCodec()
-	})
+	}, cfg)
 	runtime.bridge = bridge
 	return runtime
 }
@@ -360,9 +403,15 @@ func newVoiceRuntime(parent context.Context, source PCMSource, sink PCMSink, cod
 	})
 }
 
-func newVoiceRuntimeWithFactory(parent context.Context, source PCMSource, sink PCMSink, factory voiceCodecFactory) *voiceRuntime {
+func newVoiceRuntimeWithFactory(parent context.Context, source PCMSource, sink PCMSink, factory voiceCodecFactory, configs ...Config) *voiceRuntime {
 	ctx, cancel := context.WithCancel(parent)
 	r := &voiceRuntime{ctx: ctx, cancel: cancel, source: source, sink: sink, codecFactory: factory, peers: map[string]*voicePeer{}}
+	if len(configs) > 0 && configs[0].Voice.Server != "" {
+		r.hub = newVoiceHub(r, configs[0])
+		if configs[0].Voice.ForwardOnly {
+			source, sink = nil, nil
+		}
+	}
 	if source != nil {
 		r.workers.Add(1)
 		go func() { defer r.workers.Done(); r.captureLoop() }()
@@ -400,6 +449,10 @@ func (r *voiceRuntime) bindPeer(peerID, transportID string, generation uint64, l
 		r.mu.Unlock()
 		return
 	}
+	if r.hub != nil && !r.hub.server && peerID != r.hub.serverID {
+		r.mu.Unlock()
+		return
+	}
 	old := r.peers[peerID]
 	if old != nil && (old.link == link || (!selected && old.transport == transportID && old.generation > generation)) {
 		r.mu.Unlock()
@@ -409,10 +462,18 @@ func (r *voiceRuntime) bindPeer(peerID, transportID string, generation uint64, l
 		delete(r.peers, peerID)
 	}
 	var codec voiceCodec
-	if r.codecFactory != nil {
+	if r.codecFactory != nil && (r.hub == nil || (r.hub.server && !r.hub.forwardOnly)) {
 		codec, _ = r.codecFactory()
 	}
-	p := newVoicePeer(r.ctx, peerID, transportID, generation, link, codec)
+	var p *voicePeer
+	if r.hub == nil {
+		p = newVoicePeer(r.ctx, peerID, transportID, generation, link, codec)
+	} else {
+		p = newVoicePeer(r.ctx, peerID, transportID, generation, link, codec, r.hub)
+		if !r.hub.server {
+			r.hub.clearStreams()
+		}
+	}
 	r.peers[peerID] = p
 	r.mu.Unlock()
 	if old != nil {
@@ -430,6 +491,9 @@ func (r *voiceRuntime) unbindPeer(peerID string, link voiceLink) {
 		return
 	}
 	delete(r.peers, peerID)
+	if r.hub != nil && !r.hub.server {
+		r.hub.clearStreams()
+	}
 	r.mu.Unlock()
 	p.close()
 }
@@ -446,6 +510,10 @@ func (r *voiceRuntime) captureLoop() {
 		r.captured.Add(1)
 		r.lastCaptured.Store(time.Now().UnixNano())
 		if r.muted.Load() {
+			continue
+		}
+		if r.hub != nil {
+			r.hub.capture(frame)
 			continue
 		}
 		r.mu.Lock()
@@ -479,6 +547,9 @@ func (r *voiceRuntime) mixFrame(sequence uint64) PCMFrame {
 	peers := make([]*voicePeer, 0, len(r.peers))
 	for _, peer := range r.peers {
 		peers = append(peers, peer)
+	}
+	if r.hub != nil && !r.hub.server {
+		peers = r.hub.playbackPeers()
 	}
 	r.mu.Unlock()
 	sums := make([]int32, DefaultPCMFormat.FrameSamples)
@@ -523,7 +594,11 @@ func (r *voiceRuntime) snapshot() []VoicePeerSnapshot {
 	r.mu.Lock()
 	list := make([]VoicePeerSnapshot, 0, len(r.peers))
 	for _, peer := range r.peers {
-		list = append(list, peer.snapshot())
+		s := peer.snapshot()
+		if r.hub != nil {
+			r.hub.addSnapshot(&s)
+		}
+		list = append(list, s)
 	}
 	r.mu.Unlock()
 	return list

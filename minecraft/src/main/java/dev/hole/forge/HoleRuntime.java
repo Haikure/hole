@@ -32,6 +32,7 @@ public final class HoleRuntime implements AutoCloseable {
     private volatile boolean hosting;
     public final WorldVoice voice=new WorldVoice();
     private volatile String voiceGroup="";
+    private volatile String voiceServer="",serverVoiceGroup="";
     private volatile boolean voiceWanted;
     private final java.util.concurrent.atomic.AtomicLong worldEpoch=new java.util.concurrent.atomic.AtomicLong();
     private CoreClient core;
@@ -61,10 +62,16 @@ public final class HoleRuntime implements AutoCloseable {
     public Latency latency(WorldEntry entry){return latencies.get(entry.key());}
     public boolean voiceAvailable(){return !voiceGroup.isEmpty();}
     public boolean voiceEnabled(){return voiceWanted;}
-    public void enterWorld(String group){
-        if(!group.matches("[a-f0-9]{64}"))return;
+    public void enterWorld(String group,String server){
+        if(!group.matches("[a-f0-9]{64}") || !server.matches("[A-Za-z0-9._-]{1,128}"))return;
         long epoch=worldEpoch.get();
-        task(()->{if(epoch!=worldEpoch.get())return null;voice.stop();voiceGroup=group;if(running)apply();return null;});
+        task(()->{if(epoch!=worldEpoch.get())return null;if(group.equals(voiceGroup) && server.equals(voiceServer))return null;voice.stop();voiceWanted=false;voiceGroup=group;voiceServer=server;if(running)apply();return null;});
+    }
+    public void startVoiceServer(String group){
+        task(()->{serverVoiceGroup=group;if(running)apply();return null;});
+    }
+    public void stopVoiceServer(){
+        task(()->{serverVoiceGroup="";if(voiceServer.equals(settings.deviceId)){voice.stop();voiceWanted=false;voiceGroup="";voiceServer="";}if(running)apply();return null;});
     }
     public CompletableFuture<Void> enableVoice(boolean enabled){
         return task(()->{
@@ -120,7 +127,7 @@ public final class HoleRuntime implements AutoCloseable {
         }).exceptionally(e->{answer.completeExceptionally(e);return null;});
         return answer;
     }
-    public void leaveGame() { worldEpoch.incrementAndGet();voiceGroup="";voiceWanted=false;voice.stop();cancelConnection(); }
+    public void leaveGame() { worldEpoch.incrementAndGet();voiceGroup="";voiceServer="";voiceWanted=false;voice.stop();cancelConnection(); }
     public void disconnect() { task(()->{hostId="";hosting=false;disconnectCore();return null;}); }
     private <T> CompletableFuture<T> task(Callable<T> operation) {
         CompletableFuture<T> result=new CompletableFuture<>();
@@ -157,8 +164,11 @@ public final class HoleRuntime implements AutoCloseable {
         }
         if(!selectedId.isEmpty())consume.add(consume(selectedId,localPort));
         config.add("provide",provide);config.add("consume",consume);
-        JsonObject voiceConfig=new JsonObject();voiceConfig.addProperty("enabled",voiceWanted && !voiceGroup.isEmpty());
-        voiceConfig.addProperty("group",voiceGroup);config.add("voice",voiceConfig);
+        boolean voiceHost=!serverVoiceGroup.isEmpty();
+        JsonObject voiceConfig=new JsonObject();voiceConfig.addProperty("enabled",voiceHost || voiceWanted && !voiceGroup.isEmpty());
+        voiceConfig.addProperty("group",voiceHost?serverVoiceGroup:voiceGroup);
+        voiceConfig.addProperty("server",voiceHost?settings.deviceId:voiceServer);
+        voiceConfig.addProperty("forward_only",voiceHost && !voiceWanted);config.add("voice",voiceConfig);
         JsonObject turn=new JsonObject();turn.addProperty("mode","off");config.add("turn",turn);
         JsonObject relay=new JsonObject();relay.addProperty("device",settings.relayDevice);
         JsonArray order=new JsonArray();order.add("hole");relay.add("order",order);config.add("relay",relay);

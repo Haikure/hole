@@ -92,3 +92,23 @@ func TestVoiceLossWindowWrap(t *testing.T) {
 		t.Fatalf("wrapped interval loss=%v advanced=%v", rate, ok)
 	}
 }
+
+func TestVoiceLossWindowRebasesAfterReceiverReset(t *testing.T) {
+	var window voiceLossWindow
+	window.observe(voiceFeedback{HighestSequence: 99, Lost: 5})
+	reset := voiceFeedback{HighestSequence: 149, Lost: 0}
+	if rate, ok := window.observe(reset); ok || rate != 0 {
+		t.Fatalf("counter reset counted as traffic: loss=%v advanced=%v", rate, ok)
+	}
+	for _, stale := range []voiceFeedback{reset, {HighestSequence: 99, Lost: 5}} {
+		if _, ok := window.observe(stale); ok {
+			t.Fatal("duplicate/reordered feedback changed the new baseline")
+		}
+	}
+	if rate, ok := window.observe(voiceFeedback{HighestSequence: 199, Lost: 10}); !ok || rate != .2 {
+		t.Fatalf("real loss after reset=%v advanced=%v", rate, ok)
+	}
+	if rate, ok := window.observe(voiceFeedback{HighestSequence: 249, Lost: 10}); !ok || rate != 0 {
+		t.Fatalf("healthy interval after reset=%v advanced=%v", rate, ok)
+	}
+}
