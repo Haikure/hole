@@ -17,6 +17,8 @@ Windows ARM64 可尝试 x64 Java；本版没有 Windows ARM64 原生核心。
 
 世界名称显示最多 27 个 UTF-8 字节，设备短 ID 用于区分重名世界。
 大厅保留“服务器地址列表”入口。停止共享只撤下 Hole 映射；Minecraft 已开放的局域网监听要退出世界才关闭。
+大厅的“返回”按钮与 Esc 均返回进入多人游戏前的主页；从单人世界暂停菜单打开时返回暂停菜单。
+“服务器地址列表”的编辑、添加、直连等子页面返回后仍停留在原版列表，列表的“返回”再回到 Hole 大厅。
 同房间的所有成员均能发现和访问已共享世界。各端仍需满足 MC / Forge / 整合包及账号兼容要求。
 
 本模组默认关闭 TURN，先尝试直连、现有 Peer Relay，再使用填写的 Hole 中继。
@@ -125,4 +127,5 @@ node --test worker/worker_ice.test.mjs worker/worker_fixture.test.mjs
 ```
 
 JVM 测试中的真实核心进程检查需要先完成核心资源构建。
+大厅通过 Forge Access Transformer 读取原版多人游戏页面的返回目标，编译配置与 JAR 内的 `META-INF/accesstransformer.cfg` 需保持一致。
 发布前仍需用两个真实 MC 客户端验证加入、整合包握手、独立服务器、直连 / Hole 中继、退出清理，并在 FCL 手机上验证 JNI 与切网。

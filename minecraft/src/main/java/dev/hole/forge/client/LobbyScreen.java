@@ -45,10 +45,8 @@ public final class LobbyScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal(busy?"取消连接 / 测量":"返回"),b->{
             if(busy){action++;busy=false;HoleMod.RUNTIME.cancelConnection();message="已取消";rebuildWidgets();}else onClose();
         }).bounds(width/2-150,height-40,145,20).build());
-        Button vanilla=addRenderableWidget(Button.builder(Component.literal("服务器地址列表"),b->{
-            ClientEvents.allowVanilla=true;
-            try {minecraft.setScreen(new JoinMultiplayerScreen(this));}finally{ClientEvents.allowVanilla=false;}
-        }).bounds(width/2+5,height-40,145,20).build());vanilla.active=!busy;
+        Button vanilla=addRenderableWidget(Button.builder(Component.literal("服务器地址列表"),b->minecraft.setScreen(new JoinMultiplayerScreen(this)))
+            .bounds(width/2+5,height-40,145,20).build());vanilla.active=!busy;
         if(HoleMod.RUNTIME.settings().ready())HoleMod.RUNTIME.connect();
     }
     private void share() {

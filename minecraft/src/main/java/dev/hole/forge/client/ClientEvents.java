@@ -15,9 +15,11 @@ import dev.hole.forge.WorldVoice;
 
 @Mod.EventBusSubscriber(modid="hole",value=Dist.CLIENT)
 public final class ClientEvents {
-    static boolean allowVanilla;
     @SubscribeEvent public static void opening(ScreenEvent.Opening event) {
-        if(event.getNewScreen() instanceof JoinMultiplayerScreen && !allowVanilla) event.setNewScreen(new LobbyScreen(event.getCurrentScreen()));
+        if(event.getNewScreen() instanceof JoinMultiplayerScreen screen && !(screen.lastScreen instanceof LobbyScreen)) {
+            // The current screen may be a warning/loading page, not the menu to return to.
+            event.setNewScreen(new LobbyScreen(screen.lastScreen));
+        }
     }
     @SubscribeEvent public static void init(ScreenEvent.Init.Post event) {
         if(event.getScreen() instanceof PauseScreen screen)event.addListener(Button.builder(Component.literal("Hole 语音"),b->Minecraft.getInstance().setScreen(new VoiceScreen(screen))).bounds(screen.width-106,30,100,20).build());
