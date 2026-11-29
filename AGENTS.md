@@ -13,7 +13,7 @@
 1. 先查看 `git status`，保留现有未提交工作；只修改任务涉及的内容。
 2. 根 `go.mod` 与 `android/corebridge/gobuild/go.mod` 是独立依赖图，两者共用核心源码。
 3. 传输、TCP / UDP 会话、身份和资源限额逻辑只在共享核心实现，不在 Android 再造一份。
-4. 修改协议、配置、CLI 参数、版本或构建入口时，同时更新对应 README / docs 和回归测试。
+4. 修改协议、配置、CLI 参数、版本或构建入口时，同步更新对应 README / docs；仅在行为变化或缺陷修复需要覆盖时补充最小回归测试，纯版本号或文案调整不新增测试。
 5. 发布文档使用简体中文，描述当前行为；不要把本地构建、静态检查写成真实设备验收。
 ## 构建与缓存
 
@@ -42,13 +42,22 @@
 
 ## 验证
 
-验证按改动范围分级；下面的全量命令是跨模块 / 发布检查参考，不是每次任务的固定清单。先选覆盖本次改动的最小检查，完成修改后集中执行一次，避免每轮编辑都重跑全套。Go 测试默认保留缓存，不要无条件添加 `-count=1`；`-race`、全仓 `go vet` 和完整 Android Release 构建按并发 / 传输 / 依赖风险或发布需求选择。最终说明实际执行和未执行的检查。
+始终尽可能减少测试数量、执行范围与重复次数，适用于开发、review、提交和发布。默认先静态审查 diff、调用链和已有测试；只为尚未排除的具体风险执行最小必要验证。下面的命令均为按需参考，不是固定清单，不因改动涉及某模块就自动运行该模块全套测试。
+
+- review 默认以静态审查为主；仅在需要确认具体疑点时运行相关测试，可以不运行测试。
+- 优先复用已有测试，按测试名或用例筛选，其次才是包或模块级测试。只为关键行为变化或缺陷补充必要回归测试，不为低风险改动新增重复实现细节的测试。
+- 修改完成后集中执行一次选定的最小验证。当前会话中已通过且相关源码、依赖和环境未变化的检查不重跑，不为提交重复测试；仅在新增改动、失败或仍有具体疑点时补充验证。
+- 默认不运行全量测试、race、全仓 vet / lint、完整构建或多个平台的重复验证；只有定向检查无法覆盖的明确风险或用户要求时才扩大范围，并说明原因，无需仅为例行验证另行请求确认。
+- Go 测试保留缓存，不无条件添加 `-count=1`。测试失败先定位原因，不反复重跑全套碰运气。
+- 最终说明实际执行和未执行的检查，不把有限验证描述成全面验收。
+
+按改动选择最小检查：
 
 - 仅文档 / Markdown：`git diff --check`。
-- Worker：运行 `node --test worker/worker_ice.test.mjs worker/worker_fixture.test.mjs`。
-- Go 单模块改动：先运行受影响包或测试；涉及并发、传输生命周期、身份或资源限额时，再运行相关包的 race 测试。
-- Android UI / 业务逻辑：运行相关 JVM 测试和 lint；只有改动影响构建、桥接、签名或交付时才加 Release 构建。
-- 跨模块改动、Go 依赖升级或发布：按涉及模块组合下列全量检查；无需为了未受影响的模块补跑测试。
+- Worker：优先用 `node --test --test-name-pattern='相关用例'` 筛选对应测试文件；仅在公共协调逻辑等影响广泛时扩大到相关文件全量测试。
+- Go：优先用 `go test ./受影响包 -run '相关测试'`；只有具体并发或生命周期风险需要动态验证时，才对相关测试追加 `-race`。
+- Android UI / 业务逻辑：按需选择相关 JVM 用例或对应 lint 检查；只有构建、桥接、签名或交付风险需要验证时才执行 Release 构建。
+- 跨模块改动、Go 依赖升级或发布：按实际影响选择必要模块及检查，不自动执行以下全部命令，也不补跑未受影响模块。
 
 全量验证命令参考，按改动范围选取：
 
@@ -57,17 +66,17 @@ source scripts/build-env.sh
 bash -n build.sh scripts/build-env.sh android/scripts/build-core.sh android/scripts/setup-toolchain.sh
 python3 -m unittest discover -s scripts -p 'test_build.py'
 python3 -m unittest discover -s android/scripts -p 'verify_apk_test.py'
-go test -race -count=1 ./...
+go test ./...
 go vet ./...
 node --test worker/worker_ice.test.mjs worker/worker_fixture.test.mjs
 git diff --check
 ```
 
-核心 / mobile 源码或 Go 依赖变化时，额外检查 Android 绑定模块使用自己的依赖图能否编译并运行共享包测试。日常快速检查使用默认缓存和非 race 模式：
+仅当改动涉及 Go 依赖、导出接口、平台差异或有明确的绑定兼容性风险时，才额外验证 Android 绑定模块的独立依赖图；普通共享核心逻辑改动不自动重复执行同一组测试。优先筛选受影响用例，以下为需要扩大范围时的参考，保留缓存且默认不启用 race：
 
 ```bash
 (cd android/corebridge/gobuild && go test hole/core hole/mobile)
 ```
 
-只有并发 / 传输风险较高、依赖或导出 API 变化，或发布前需要提高把握时，再对相关包追加 `-race -count=1` 和 `go vet`。Android JVM 测试需已有 JDK 21+。
+`-race`、`go vet` 和禁用测试缓存均需对应具体风险，不因发布或泛泛的“提高把握”默认追加。Android JVM 测试需已有 JDK 21+。
 命令及 APK 验证入口见 `docs/BUILDING.md`。不要仅凭已有 AAR、APK 或旧测试报告判定当前源码通过。
