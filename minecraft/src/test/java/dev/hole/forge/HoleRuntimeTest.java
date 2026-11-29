@@ -11,6 +11,39 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HoleRuntimeTest {
+    @Test public void devicePreferencesPreserveUnreadableConfigUntilExplicitRepair()throws Exception {
+        Path directory=Files.createTempDirectory("hole-damaged-device-settings"),config=directory.resolve("hole.json");FakeCore core=new FakeCore();
+        HoleSettings repaired=new HoleSettings();repaired.serverUrl="wss://fixture.invalid/ws";repaired.password="signal";repaired.room="room";repaired.token="secret";
+        JsonObject damaged=new Gson().toJsonTree(repaired).getAsJsonObject();damaged.add("voiceInputDevice",JsonNull.INSTANCE);
+        String original=damaged.toString();Files.writeString(config,original);
+        try(HoleRuntime runtime=new HoleRuntime(config,()->core)){
+            ExecutionException failure=assertThrows(ExecutionException.class,()->runtime.selectVoiceDevices("mic","speaker").get(3,TimeUnit.SECONDS));
+            assertTrue(failure.getCause().getMessage().contains("配置读取失败"));
+            assertEquals(original,Files.readString(config));assertNull(core.request);assertFalse(runtime.voice.active());
+            assertEquals("",runtime.settings().voiceInputDevice);
+            assertThrows(ExecutionException.class,()->runtime.configure(runtime.settings()).get(3,TimeUnit.SECONDS));
+            assertThrows(ExecutionException.class,()->runtime.selectVoiceDevices("mic","speaker").get(3,TimeUnit.SECONDS));
+            assertEquals(original,Files.readString(config));
+            runtime.configure(repaired).get(3,TimeUnit.SECONDS);
+            runtime.selectVoiceDevices("mic","speaker").get(3,TimeUnit.SECONDS);
+            HoleSettings saved=HoleSettings.load(config);
+            assertEquals(repaired.deviceId,saved.deviceId);assertEquals(repaired.password,saved.password);assertEquals(repaired.token,saved.token);assertEquals(repaired.room,saved.room);
+            assertEquals("mic",saved.voiceInputDevice);assertEquals("speaker",saved.voiceOutputDevice);
+        }finally{Files.deleteIfExists(config);Files.delete(directory);}
+    }
+    @Test public void devicePreferencesSaveWithoutConnectingOrReconfiguringCore()throws Exception {
+        Path directory=Files.createTempDirectory("hole-device-settings"),config=directory.resolve("hole.json");FakeCore core=new FakeCore();
+        try(HoleRuntime runtime=new HoleRuntime(config,()->core)){
+            runtime.selectVoiceDevices("mic","speaker").get(3,TimeUnit.SECONDS);
+            assertNull(core.request);assertFalse(runtime.voice.active());
+            assertEquals("mic",HoleSettings.load(config).voiceInputDevice);
+            configure(runtime);JsonObject request=core.request;
+            runtime.selectVoiceDevices("","headphones").get(3,TimeUnit.SECONDS);
+            assertSame(request,core.request);assertFalse(core.closed);
+            assertEquals("headphones",runtime.settings().voiceOutputDevice);
+            assertFalse(request.toString().contains("voiceOutputDevice"));
+        }finally{Files.deleteIfExists(config);Files.delete(directory);}
+    }
     static final class FakeCore implements CoreClient {
         volatile JsonObject request;
         volatile boolean closed;

@@ -27,6 +27,7 @@ public final class HoleRuntime implements AutoCloseable {
     private WorldEntry selected;
     private WorldInfo hostInfo=WorldInfo.UNKNOWN;
     private volatile HoleSettings settings;
+    private boolean configLoadFailed;
     private volatile List<WorldEntry> worlds=List.of();
     private volatile String status="未连接";
     private volatile boolean hosting;
@@ -50,7 +51,7 @@ public final class HoleRuntime implements AutoCloseable {
         this.factory=factory;
         configPath=path;
         try { settings=HoleSettings.load(path); }
-        catch(Exception e) { settings=new HoleSettings(); status="Hole 配置读取失败，请修正 "+path.getFileName(); }
+        catch(Exception e) { settings=new HoleSettings(); configLoadFailed=true; status="Hole 配置读取失败，请修正 "+path.getFileName(); }
         worker.scheduleWithFixedDelay(this::poll,0,1,TimeUnit.SECONDS);
     }
     public HoleSettings settings() { return settings.copy(); }
@@ -83,7 +84,23 @@ public final class HoleRuntime implements AutoCloseable {
         });
     }
     public CompletableFuture<Void> configure(HoleSettings next) {
-        return task(()->{ next.validate(); next.save(configPath); settings=next.copy(); disconnectCore(); connectNow(); return null; });
+        return task(()->{ next.validate(); next.save(configPath); settings=next.copy(); configLoadFailed=false; disconnectCore(); connectNow(); return null; });
+    }
+    public CompletableFuture<VoiceDevices> voiceDevices(){
+        return task(()->{
+            if(NativeCore.android() && core==null)core=factory.create();
+            return VoiceAudio.devices(core);
+        });
+    }
+    public CompletableFuture<Void> selectVoiceDevices(String input,String output){
+        return task(()->{
+            Objects.requireNonNull(input);Objects.requireNonNull(output);
+            if(configLoadFailed)throw new IllegalStateException("Hole 配置读取失败，请先在房间设置中重新保存，或修复配置文件后重启游戏");
+            HoleSettings next=settings.copy();next.voiceInputDevice=input;next.voiceOutputDevice=output;
+            next.save(configPath);settings=next;
+            voice.reopen(input,output);
+            return null;
+        });
     }
     public CompletableFuture<Void> connect() { return task(()->{connectNow();return null;}); }
     public CompletableFuture<Void> publish(String address,int port,String title) {
@@ -195,7 +212,7 @@ public final class HoleRuntime implements AutoCloseable {
                 network=key;
             }
             JsonObject snapshot=core.invoke("snapshot",new JsonObject());
-            if(voiceWanted && !voiceGroup.isEmpty() && !voice.active() && voice.error().isEmpty() && snapshot.has("voice") && snapshot.getAsJsonObject("voice").get("enabled").getAsBoolean())voice.start(core);
+            if(voiceWanted && !voiceGroup.isEmpty() && !voice.active() && voice.error().isEmpty() && snapshot.has("voice") && snapshot.getAsJsonObject("voice").get("enabled").getAsBoolean())voice.start(core,settings.voiceInputDevice,settings.voiceOutputDevice);
             String signal=snapshot.get("signal_state").getAsString();
             boolean online=signal.equals("joined") || signal.equals("delegated");
             worlds=online?WorldEntry.fromSnapshot(snapshot,settings.deviceId):List.of();

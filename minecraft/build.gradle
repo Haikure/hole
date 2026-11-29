@@ -24,6 +24,11 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
 }
 sourceSets.main.resources.srcDir layout.buildDirectory.dir('generated/resources')
+// Compile the platform-free capture guard into JVM tests, without Android stubs.
+sourceSets.test.java {
+    srcDir 'android/src'
+    exclude '**/AudioBridge.java', '**/NetworkBridge.java'
+}
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.named('jar') {
     from('../LICENSE')

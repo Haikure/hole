@@ -17,9 +17,10 @@ public final class VoiceScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("关闭麦克风"),b->runtime.voice.mode(WorldVoice.Mode.LISTEN)).bounds(width/2-140,116,136,20).build());
         addRenderableWidget(Button.builder(Component.literal("持续开启麦克风"),b->runtime.voice.mode(WorldVoice.Mode.OPEN)).bounds(width/2+4,116,136,20).build());
         addRenderableWidget(Button.builder(Component.literal("按键说话（按住 "+ClientVoiceKeys.TALK.getTranslatedKeyMessage().getString()+"）"),b->runtime.voice.mode(WorldVoice.Mode.PUSH_TO_TALK)).bounds(width/2-140,142,280,20).build());
-        addRenderableWidget(new AbstractSliderButton(width/2-140,168,280,20,Component.empty(),runtime.voice.volume()/150.0){
+        addRenderableWidget(new AbstractSliderButton(width/2-140,168,136,20,Component.empty(),runtime.voice.volume()/150.0){
             {updateMessage();}protected void updateMessage(){setMessage(Component.literal("语音音量："+(int)Math.round(value*150)+"%"));}protected void applyValue(){runtime.voice.volume((int)Math.round(value*150));}
         });
+        addRenderableWidget(Button.builder(Component.literal("输入 / 输出设备"),b->minecraft.setScreen(new VoiceDevicesScreen(this))).bounds(width/2+4,168,136,20).build());
         addRenderableWidget(Button.builder(Component.literal("返回"),b->onClose()).bounds(width/2-140,height-30,280,20).build());
     }
     public void render(GuiGraphics graphics,int x,int y,float partial){

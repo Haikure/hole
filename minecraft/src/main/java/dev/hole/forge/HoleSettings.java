@@ -15,6 +15,8 @@ public final class HoleSettings {
     public String room = "";
     public String token = "";
     public String relayDevice = "";
+    public String voiceInputDevice = "";
+    public String voiceOutputDevice = "";
     public String deviceId = "mc-" + UUID.randomUUID().toString().replace("-", "");
 
     public boolean ready() { return !serverUrl.isBlank() && !password.isEmpty() && !room.isBlank() && !token.isEmpty(); }
@@ -34,6 +36,7 @@ public final class HoleSettings {
             HoleSettings settings = JSON.fromJson(Files.readString(path), HoleSettings.class);
             if (settings == null || settings.serverUrl == null || settings.password == null || settings.room == null || settings.token == null || settings.relayDevice == null || settings.deviceId == null || !settings.deviceId.matches("mc-[a-f0-9]{32}"))
                 throw new IOException("Hole 配置字段无效");
+            if(settings.voiceInputDevice==null || settings.voiceOutputDevice==null)throw new IOException("Hole 音频设备字段无效");
             return settings;
         } catch (com.google.gson.JsonParseException e) { throw new IOException("Hole 配置 JSON 无效",e); }
     }
