@@ -491,6 +491,7 @@ func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platfor
 	join.PunchSchedule = natPunchSchedule
 	join.PunchCalibration = natPunchCalibration
 	join.PunchConePool = natPunchConePool
+	join.PunchStart = natPunchStart
 	join.HoleVersion = HoleRelayVersion
 	join.HoleDevice = r.Config.Relay.Device
 	// Keep the legacy relay-disabled wire contract unless Hole is requested.
@@ -691,6 +692,9 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			}
 			if m.PunchConePool != "" && (m.PunchConePool != natPunchConePool || m.PunchCalibration != natPunchCalibration) {
 				return &Fault{Code: "protocol_mismatch", Message: "协调服务返回了无效的锥形地址池能力"}
+			}
+			if m.PunchStart != "" && (m.PunchStart != natPunchStart || m.PunchCalibration != natPunchCalibration) {
+				return &Fault{Code: "protocol_mismatch", Message: "协调服务返回了无效的打洞启动能力"}
 			}
 			if m.RelayPolicy != "" && m.RelayPolicy != RelayPolicyUDPTCPTLS {
 				return &Fault{Code: "protocol_mismatch", Message: "协调服务返回了不受支持的中继策略"}

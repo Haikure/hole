@@ -66,6 +66,8 @@ type natPunchAttempt struct {
 	selected   int
 	diagnostic NATPunchDiagnostic // populated after run has joined its readers
 	observed   []*punchSocketObservation
+	start      func(context.Context) error // called after listeners/readers are ready
+	runTimeout time.Duration               // starts only after the coordinated start
 }
 
 func newNATPunchAttempt(sockets []net.PacketConn) *natPunchAttempt {
@@ -230,6 +232,17 @@ func (a *natPunchAttempt) run(ctx context.Context, dialer bool, round int, key [
 		}
 	}
 	selected := -1
+	if a.start != nil {
+		if err := a.start(ctx); err != nil {
+			return nil, err
+		}
+	}
+	runCtx := ctx
+	if a.runTimeout > 0 {
+		var stop context.CancelFunc
+		runCtx, stop = context.WithTimeout(ctx, a.runTimeout)
+		defer stop()
+	}
 	// Keep each socket to five packets per second, including both probes and
 	// ACKs. A socket may have many candidate targets, so per-slot pacing alone
 	// would multiply its actual send rate by the scan width.
@@ -239,8 +252,8 @@ func (a *natPunchAttempt) run(ctx context.Context, dialer bool, round int, key [
 	lastWasACK := make([]bool, len(a.sockets))
 	for {
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-runCtx.Done():
+			return nil, runCtx.Err()
 		case r := <-completed:
 			if r.err != nil {
 				return nil, r.err
@@ -284,7 +297,7 @@ func (a *natPunchAttempt) run(ctx context.Context, dialer bool, round int, key [
 					SocketID: socketIDs[ev.index], RemoteAddress: targets[ev.target].String()})
 				a.process.record(NATPunchProcessEvent{Kind: "stage", Stage: "quic", Title: "执行 QUIC 握手", Round: round})
 				wg.Go(func() {
-					c, e := a.transports[ev.index].Dial(ctx, targets[ev.target], tlsConfig, iceQUICConfig("direct"))
+					c, e := a.transports[ev.index].Dial(runCtx, targets[ev.target], tlsConfig, iceQUICConfig("direct"))
 					completed <- result{c, ev.index, e}
 				})
 			}

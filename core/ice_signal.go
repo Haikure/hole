@@ -43,6 +43,7 @@ type iceSignalMessage struct {
 	PunchModelReuse  bool              `json:"punch_model_reuse,omitempty"`
 	PunchCalibration string            `json:"punch_calibration,omitempty"`
 	PunchConePool    string            `json:"punch_cone_pool,omitempty"`
+	PunchStart       string            `json:"punch_start,omitempty"`
 	PunchVersion     string            `json:"punch_version,omitempty"`
 	Punch            *natPunchSignal   `json:"punch,omitempty"`
 	NAT              *natPlan          `json:"nat,omitempty"`

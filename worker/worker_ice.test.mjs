@@ -626,6 +626,75 @@ test('calibration capability requires ordered ICE first peers and resets generat
  assert.equal(b.messages.filter(m=>m.type==='transport_ready').at(-1).punch_calibration,'barrier-v1');
 });
 
+test('Worker start is explicitly negotiated, including modern clients',async()=>{
+ const caps={punch_version:'nat-punch-v1',punch_schedule:'ordered-v1',direct_order:'ice-first-v1',punch_calibration:'barrier-v1',punch_start:'worker-rtt-v1'};
+ assert.equal(iceJoinFields({...join('alpha'),...caps}).punch_start,'worker-rtt-v1');
+ assert.equal(iceJoinFields({...join('alpha'),...caps,punch_start:'unknown'}),null);
+ assert.equal(iceJoinFields(modernJoin('alpha')).punch_start,undefined);
+ const f=fixture(),r=new Room(f.state,{}),a=f.socket(),b=f.socket();
+ const old={...caps};delete old.punch_start;
+ await r.webSocketMessage(a,JSON.stringify({...join('alpha',['one']),...caps}));
+ await r.webSocketMessage(b,JSON.stringify({...join('beta',[],['one']),...old}));
+ const record=[...r.ice.records.values()][0],generation=record.generation;
+ assert.equal(record.punch_start,'');
+ const replacement=f.socket();
+ await r.webSocketMessage(replacement,JSON.stringify({...join('beta',[],['one']),...caps}));
+ assert.notEqual(record.generation,generation);
+ assert.equal(replacement.messages.filter(m=>m.type==='transport_ready').at(-1).punch_start,'worker-rtt-v1');
+});
+
+for(const scenario of ['start','expired','failed']) test(`Worker starts both prepared peers with half-RTT compensation: ${scenario}`,async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const f=fixture();let r=new Room(f.state,{});const a=f.socket(),b=f.socket();
+ const caps={punch_version:'nat-punch-v1',punch_schedule:'ordered-v1',direct_order:'ice-first-v1',punch_calibration:'barrier-v1',punch_start:'worker-rtt-v1'};
+ await r.webSocketMessage(a,JSON.stringify({...join('alpha',['one']),...caps}));
+ await r.webSocketMessage(b,JSON.stringify({...join('beta',[],['one']),...caps}));
+ const record=[...r.ice.records.values()][0];
+ await r.webSocketMessage(a,JSON.stringify({type:'transport_restart',transport_id:record.id,expected_generation:record.generation,phase:'relay_udp',reason:'ice_failed'}));
+ assert.equal(record.direct_stage,'punch');
+ const send=(ws,punch,generation=record.generation)=>r.webSocketMessage(ws,JSON.stringify({type:'nat_punch',transport_id:record.id,transport_generation:generation,to_peer_id:ws===a?'beta':'alpha',punch}));
+ const messages=(ws,kind)=>ws.messages.filter(m=>m.type==='nat_punch' && m.punch.kind===kind);
+ const probe={kind:'start_probe',round:1,trial:1,nonce:'a'.repeat(64)};
+ await send(a,probe);assert.equal(messages(a,'start_echo').length,0);
+ await send(a,{kind:'reserve'});await send(b,{kind:'reserved'});
+ const snapshot={status:'complete',type:'symmetric',mapping_behavior:'endpoint_dependent',predictability:'incremental',samples:9};
+ const plan={ip:'198.51.100.1',port:40001,target:40017,width:1,sockets:32};
+ for(const ws of [a,b]) await send(ws,{kind:'model',round:1,snapshot});
+ for(const ws of [a,b]) await send(ws,{kind:'calibrate',round:1,trial:1});
+ const calibrated={kind:'calibrated',round:1,trial:1,result:'ok',mode:'fixed',plan};
+ await send(a,calibrated);await send(a,probe);assert.equal(messages(a,'start_echo').length,0);
+ await send(b,calibrated);
+ await send(a,{kind:'go',round:1,trial:1});assert.equal(messages(b,'go').length,0);
+ await send(a,{...probe,trial:2});await send(a,probe,'1');assert.equal(messages(a,'start_echo').length,0);
+ await send(a,probe);await send(b,{...probe,nonce:'b'.repeat(64)});
+ assert.equal(messages(a,'start_echo').length,1);assert.equal(messages(b,'start_echo').length,1);
+ assert.equal(messages(a,'start_echo')[0].punch.nonce,probe.nonce);
+ assert.equal(messages(a,'start_probe').length+messages(b,'start_probe').length,0);
+ await send(a,probe);assert.equal(messages(a,'start_echo').length,1);
+ const ready={...probe,kind:'start_ready',rtt_ms:800};
+ await send(a,{...ready,nonce:'c'.repeat(64)});
+ await send(a,{...ready,rtt_ms:10001});
+ assert.equal(record.ice.alpha.punch.some(v=>v.kind==='start_ready'),false);
+ await send(a,ready);assert.equal(messages(a,'go').length+messages(b,'go').length,0);
+ // Persisted preparation survives a Durable Object reload; GO remains live-only.
+ r=new Room(f.state,{});
+ if(scenario==='expired') now+=15001;
+ if(scenario==='failed') await send(a,{kind:'failed',round:1});
+ await send(b,{...ready,nonce:'b'.repeat(64),rtt_ms:1200});
+ if(scenario!=='start') {
+  assert.equal(messages(a,'go').length+messages(b,'go').length,0);return;
+ }
+ assert.equal(messages(a,'go').length,1);assert.equal(messages(b,'go').length,1);
+ assert.equal(messages(a,'go')[0].punch.delay_ms,200);
+ assert.equal(messages(b,'go')[0].punch.delay_ms,0);
+ assert.equal(messages(a,'go')[0].punch.nonce,'a'.repeat(64));
+ assert.equal(messages(b,'go')[0].punch.nonce,'b'.repeat(64));
+ await send(b,{...ready,nonce:'b'.repeat(64),rtt_ms:1200});
+ await r.webSocketMessage(a,JSON.stringify({type:'transport_sync'}));
+ await r.webSocketMessage(b,JSON.stringify({type:'transport_sync'}));
+ assert.equal(messages(a,'go').length,1);assert.equal(messages(b,'go').length,1);
+});
+
 for (const modelReuse of [false,true]) test(`calibration barriers gate bilateral retries and GO and survive complete replay (model reuse: ${modelReuse})`,async()=>{
  const f=fixture(),r=new Room(f.state,{}),a=f.socket(),b=f.socket();
  const caps={punch_version:'nat-punch-v1',punch_schedule:'ordered-v1',direct_order:'ice-first-v1',punch_calibration:'barrier-v1'};

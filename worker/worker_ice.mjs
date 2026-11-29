@@ -8,13 +8,14 @@ export const PUNCH_VERSION = "nat-punch-v1";
 export const PUNCH_SCHEDULE = "ordered-v1";
 export const PUNCH_CALIBRATION = "barrier-v1";
 export const PUNCH_CONE_POOL = "retained-v1";
+export const PUNCH_START = "worker-rtt-v1";
 export const DIRECT_ORDER = "ice-first-v1";
 export const PEER_RELAY_VERSION = "peer-relay-v1";
 const ipv4 = value => typeof value==='string' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && value.split('.').every(v=>Number(v)<=255) && value!=='0.0.0.0' && Number(value.split('.')[0])<224;
 const integer = (v,lo,hi) => Number.isSafeInteger(v) && v>=lo && v<=hi;
 export function validPunch(p) {
   if (!p || JSON.stringify(p).length>4096) return false;
-  if (p.trial!==undefined && (!['calibrate','calibrated','ready','go'].includes(p.kind) || !integer(p.trial,1,3))) return false;
+  if (p.trial!==undefined && (!['calibrate','calibrated','ready','go','start_probe','start_ready'].includes(p.kind) || !integer(p.trial,1,3))) return false;
   if (p.kind==='offer') {
     const c=p.config;
     const duration=v=>typeof v==='string' && /^(?:\d+(?:\.\d+)?)(?:ms|s)$/.test(v) ? parseFloat(v)*(v.endsWith('ms')?1:1000) : NaN;
@@ -22,6 +23,8 @@ export function validPunch(p) {
   }
   if (['abort','ice_start','reserve','reserved'].includes(p.kind)) return p.round===undefined;
   if (!integer(p.round,1,6)) return false;
+  if (['start_probe','start_ready'].includes(p.kind)) return integer(p.trial,1,3) && /^[a-f0-9]{64}$/.test(p.nonce??'') &&
+    (p.kind==='start_probe' ? p.rtt_ms===undefined : integer(p.rtt_ms,1,10000));
   if (p.kind==='pool_select') return p.round>=4 && p.trial===undefined && validPunch({...p,kind:'ready'}) && p.plan.sockets===1 && p.plan.width===1 && p.plan.target===p.plan.port;
   if (p.kind==='calibrate') return integer(p.trial,1,3) && p.result===undefined;
   if (p.kind==='calibrated') return integer(p.trial,1,3) && ['ok','retry','refresh','exhausted'].includes(p.result) && ['single','fixed','next','pool'].includes(p.mode) && (p.result==='ok' ? validPunch({...p,kind:'ready'}) : p.plan===undefined);
@@ -215,6 +218,8 @@ export function iceJoinFields(message) {
   if (message.punch_schedule!==undefined && (message.punch_version!==PUNCH_VERSION || message.punch_schedule!==PUNCH_SCHEDULE)) return null;
   if (message.punch_calibration!==undefined && (message.punch_calibration!==PUNCH_CALIBRATION || message.punch_schedule!==PUNCH_SCHEDULE || message.direct_order!==DIRECT_ORDER)) return null;
   if (message.punch_cone_pool!==undefined && (message.punch_cone_pool!==PUNCH_CONE_POOL || message.punch_calibration!==PUNCH_CALIBRATION)) return null;
+  // Explicit opt-in: older modern clients do not implement coordinated GO.
+  if (message.punch_start!==undefined && (message.punch_start!==PUNCH_START || message.punch_calibration!==PUNCH_CALIBRATION)) return null;
   if (message.hole_version!==undefined && !hole) return null;
   if (message.hole_device!==undefined && (!hole || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.hole_device) || message.hole_device===message.device_name)) return null;
   if (message.hole_serve!==undefined && (!hole || !message.fixed_endpoint || message.hole_serve.enabled!==true || !Number.isSafeInteger(message.hole_serve.max_pairs) || message.hole_serve.max_pairs<1 || message.hole_serve.max_pairs>128 || !Number.isSafeInteger(message.hole_serve.bandwidth_mbps) || message.hole_serve.bandwidth_mbps<0)) return null;
@@ -231,7 +236,7 @@ export function iceJoinFields(message) {
   if (message.peer_relay_version !== undefined && message.peer_relay_version !== PEER_RELAY_VERSION) return null;
   if (message.path_upgrade !== undefined && typeof message.path_upgrade !== 'boolean') return null;
   if (message.parallel_start !== undefined && typeof message.parallel_start !== 'boolean') return null;
-  return { parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: "shared-secret", runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
+  return { parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_start?{punch_start:PUNCH_START}:{}), ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: "shared-secret", runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
 }
 export function negotiateProfile(left, right) {
   if (modernMember(left) !== modernMember(right)) return null;
@@ -348,6 +353,7 @@ export class RoomICE {
     const punchSchedule=punchVersion && a.member.punch_schedule===PUNCH_SCHEDULE && b.member.punch_schedule===PUNCH_SCHEDULE ? PUNCH_SCHEDULE : "";
     const punchCalibration=directOrder && punchSchedule && a.member.punch_calibration===PUNCH_CALIBRATION && b.member.punch_calibration===PUNCH_CALIBRATION ? PUNCH_CALIBRATION : "";
     const punchConePool=punchCalibration && a.member.punch_cone_pool===PUNCH_CONE_POOL && b.member.punch_cone_pool===PUNCH_CONE_POOL ? PUNCH_CONE_POOL : "";
+    const punchStart=punchCalibration && a.member.punch_start===PUNCH_START && b.member.punch_start===PUNCH_START ? PUNCH_START : "";
     const wantsHole=profile!==FIXED_PROFILE && !!(a.member.hole_device || b.member.hole_device);
     if (wantsHole && (a.member.hole_version!==HOLE_VERSION || b.member.hole_version!==HOLE_VERSION || !roundMode || pairing!==ALL_PAIRS)) {
       for (const entry of [a,b]) fault(entry.ws,'peer_upgrade_required','Hole 中继需要双方更新客户端');
@@ -392,7 +398,7 @@ export class RoomICE {
       record = { id: crypto.randomUUID(), pair_key: key, a: a.member.device_name, b: b.member.device_name, generation: "1", phase: "direct", round: 0, round_mode: roundMode, relay_orders: relayOrders, runtime, fingerprints, epochs, mappings, voice, ice: {}, retry: 0 };
       changed = true;
       resetPath = true;
-    } else if ((record.parallel_start??false)!==parallelStart || (record.path_upgrade??false)!==pathUpgrade || (record.punch_cone_pool??"")!==punchConePool || (record.live_config ?? false) !== liveConfig || (record.punch_calibration??"")!==punchCalibration || (record.direct_order??"")!==directOrder || (record.punch_schedule??"")!==punchSchedule || (record.punch_version??"")!==punchVersion || (record.hole && !localManagement && record.lease_until<=Date.now()) || !same(record.hole_devices??null,holeDevices) || selectedHoleChanged || (record.profile ?? ICE_PROFILE) !== profile || !same(record.fixed_endpoints ?? ["", ""], fixedEndpoints) || (voiceChanged && !liveConfig) || !same(record.runtime, runtime) || !same(record.fingerprints, fingerprints) || !same(record.epochs, epochs) || !same(record.relay_only ?? [false,false], relayOnly) || (record.relay_policy ?? "") !== relayPolicy || (record.round_mode ?? false) !== roundMode || (record.relay_pairing ?? "") !== pairing || (roundMode && !same(record.relay_orders, relayOrders))) {
+    } else if ((record.punch_start??"")!==punchStart || (record.parallel_start??false)!==parallelStart || (record.path_upgrade??false)!==pathUpgrade || (record.punch_cone_pool??"")!==punchConePool || (record.live_config ?? false) !== liveConfig || (record.punch_calibration??"")!==punchCalibration || (record.direct_order??"")!==directOrder || (record.punch_schedule??"")!==punchSchedule || (record.punch_version??"")!==punchVersion || (record.hole && !localManagement && record.lease_until<=Date.now()) || !same(record.hole_devices??null,holeDevices) || selectedHoleChanged || (record.profile ?? ICE_PROFILE) !== profile || !same(record.fixed_endpoints ?? ["", ""], fixedEndpoints) || (voiceChanged && !liveConfig) || !same(record.runtime, runtime) || !same(record.fingerprints, fingerprints) || !same(record.epochs, epochs) || !same(record.relay_only ?? [false,false], relayOnly) || (record.relay_policy ?? "") !== relayPolicy || (record.round_mode ?? false) !== roundMode || (record.relay_pairing ?? "") !== pairing || (roundMode && !same(record.relay_orders, relayOrders))) {
       record.generation = this.nextGeneration(record); record.phase = "direct"; record.round = 0; record.ice = {}; record.retry = 0;
       record.runtime = runtime; record.fingerprints = fingerprints; record.epochs = epochs; record.blocked = null; record.voice = voice; changed = true;
       resetPath = true;
@@ -450,6 +456,7 @@ export class RoomICE {
     record.punch_schedule = punchSchedule;
     record.punch_calibration = punchCalibration;
     record.punch_cone_pool = punchConePool;
+    record.punch_start = punchStart;
     record.fixed_endpoints = fixedEndpoints;
     if (resetPath) {
       record.manual_probe = false;
@@ -583,6 +590,7 @@ export class RoomICE {
     if (record.direct_order) Object.assign(ready,{direct_order:record.direct_order,direct_stage:record.direct_stage??'ice'});
     if (record.punch_schedule) ready.punch_schedule = record.punch_schedule;
     if (record.punch_calibration) ready.punch_calibration = record.punch_calibration;
+    if (record.punch_start) ready.punch_start = record.punch_start;
     if (record.punch_calibration===PUNCH_CALIBRATION && record.punch_schedule===PUNCH_SCHEDULE) ready.punch_model_reuse = true;
     if (record.punch_cone_pool) ready.punch_cone_pool = record.punch_cone_pool;
     if (record.hole_version) Object.assign(ready,{hole_version:HOLE_VERSION,hole_device:record.hole_devices[index],peer_hole_device:record.hole_devices[1-index],relay_plan:record.relay_plan,hole:record.hole});
@@ -599,7 +607,12 @@ export class RoomICE {
       if (cached.description) send(ws, { ...common, type: "ice_description", ...cached.description });
       for (const candidate of cached.candidates ?? []) send(ws, { ...common, type: "ice_candidate", candidate });
       if (cached.end) send(ws, { ...common, type: "ice_candidate", end_of_candidates: true });
-      for (const punch of cached.punch ?? []) send(ws, {...common,type:'nat_punch',punch});
+      // Relative start delays are valid only for the original live broadcast.
+      // Replaying GO after reconnect would restart an already elapsed window.
+      for (const punch of cached.punch ?? []) {
+        if (record.punch_start && ['start_probe','start_ready','go'].includes(punch.kind)) continue;
+        send(ws, {...common,type:'nat_punch',punch});
+      }
       if (cached.nat_status) send(ws, {...common,type:'nat_status',nat:cached.nat_status});
   }
   async finish(seen, resumeNames = new Set()) {
@@ -869,6 +882,8 @@ export class RoomICE {
     let outgoing;
     if(message.type==='nat_punch') {
       const index=record.a===name?0:1, p=message.punch;
+      const starting=['start_probe','start_ready'].includes(p?.kind);
+      if (starting && record.punch_start!==PUNCH_START || p?.kind==='go' && record.punch_start===PUNCH_START) return true;
       const direct=record.round_mode?record.round===0:record.phase==='direct';
       if(!record.punch_version || !direct || record.relay_required || (!record.local_management && record.lease_until<=Date.now()) || record.runtime[index]!==member.runtime_id || record.epochs[index]!==member.transport_epoch) return true;
       const rejectCalibration=reason=>{
@@ -880,21 +895,21 @@ export class RoomICE {
       if(!validPunch(p)) return rejectCalibration('结果格式或端口计划无效');
       if(record.direct_order===DIRECT_ORDER && record.direct_stage!=='punch') return true;
       cached.punch??=[];
-      const previous=cached.punch.find(v=>v.kind===p.kind && v.round===p.round && (!['calibrate','calibrated'].includes(p.kind) || v.trial===p.trial));
+      const previous=cached.punch.find(v=>v.kind===p.kind && v.round===p.round && (!['calibrate','calibrated','start_probe','start_ready'].includes(p.kind) || v.trial===p.trial));
       if(previous) return true;
-      if(cached.punch.length>=(record.punch_cone_pool?80:record.punch_calibration?40:record.punch_schedule?20:12)) return rejectCalibration('本代次协调消息达到上限');
+      if(cached.punch.length>=(record.punch_start?112:record.punch_cone_pool?80:record.punch_calibration?40:record.punch_schedule?20:12)) return rejectCalibration('本代次协调消息达到上限');
       const other=record.ice[peerName]?.punch??[];
       const both=[cached.punch,other];
       const modelReuse=record.punch_calibration===PUNCH_CALIBRATION && record.punch_schedule===PUNCH_SCHEDULE && reusePunchModels(both);
       const refreshModels=modelReuse && both.some(list=>list.some(v=>v.kind==='failed' && v.round===p.round-1 && v.result==='refresh'));
       if (p.kind==='failed' && p.result==='refresh' && !modelReuse) return true;
-      if (modelReuse && ['model','calibrate','calibrated','ready','go'].includes(p.kind)) {
+      if (modelReuse && (starting || ['model','calibrate','calibrated','ready','go'].includes(p.kind))) {
         if (p.round>1 && !both.every(list=>list.some(v=>v.kind==='failed' && v.round===p.round-1))) return rejectCalibration('双方上一轮尚未结束');
         if (p.kind==='model' && !refreshModels) return true;
       }
       let pool;
       if (p.round>3) {
-        if (record.punch_cone_pool!==PUNCH_CONE_POOL || !['pool_select','calibrate','calibrated','go','failed'].includes(p.kind)) return true;
+        if (record.punch_cone_pool!==PUNCH_CONE_POOL || !starting && !['pool_select','calibrate','calibrated','go','failed'].includes(p.kind)) return true;
         pool=conePoolState(both,p.round);
         if (!pool || p.mode!==undefined && p.mode!==pool.mode) return rejectCalibration('换 IP 条件或双方模式不一致');
         if (p.kind==='pool_select') {
@@ -908,14 +923,14 @@ export class RoomICE {
       if(['reserve','reserved','model'].includes(p.kind) && record.punch_schedule!==PUNCH_SCHEDULE) return true;
       if(p.kind==='reserve' && name!==record.a) return true;
       if(p.kind==='reserved' && (name!==record.b || !other.some(v=>v.kind==='reserve'))) return true;
-      if(record.punch_schedule && ['model','calibrate','calibrated','ready','go'].includes(p.kind)) {
+      if(record.punch_schedule && (starting || ['model','calibrate','calibrated','ready','go'].includes(p.kind))) {
         const first=name===record.a?cached.punch:other, second=name===record.b?cached.punch:other;
         if(!first.some(v=>v.kind==='reserve') || !second.some(v=>v.kind==='reserved')) return rejectCalibration('双方打洞时段预约尚未完成');
       }
       if (['calibrate','calibrated'].includes(p.kind) || p.trial!==undefined) {
         if (record.punch_calibration!==PUNCH_CALIBRATION) return rejectCalibration('双方未协商同步校准能力');
       }
-      if (record.punch_calibration && ['calibrate','calibrated','ready','go'].includes(p.kind)) {
+      if (record.punch_calibration && (starting || ['calibrate','calibrated','ready','go'].includes(p.kind))) {
         if (p.kind==='ready') return true; // Successful calibrated messages carry the plans.
         if (!integer(p.trial,1,3)) return true;
         const at=(list,kind,trial=p.trial)=>list.find(v=>v.kind===kind && v.round===p.round && (kind==='model' || v.trial===trial));
@@ -932,10 +947,46 @@ export class RoomICE {
         } else {
           if (!both.every(list=>at(list,'calibrated')?.result==='ok')) return true;
           if (both.some(list=>list.some(v=>v.round===p.round && v.trial>p.trial))) return true;
+          if (starting && both.some(list=>at(list,'go'))) return true;
         }
       }
       if(p.kind==='go' && (name!==record.a || !record.punch_calibration && (!cached.punch.some(v=>v.kind==='ready' && v.round===p.round) || !other.some(v=>v.kind==='ready' && v.round===p.round)))) return true;
       if(p.kind==='ice_start' && name!==record.a) return true;
+      if (starting) {
+        const generation=record.generation,iceState=record.ice;
+        const current=()=>record.generation===generation && record.ice===iceState &&
+          ![record.a,record.b].some(n=>record.ice[n]?.punch?.some(v=>v.kind==='abort' || v.kind==='failed' && v.round===p.round));
+        const probe=cached.punch.find(v=>v.kind==='start_probe' && v.round===p.round && v.trial===p.trial);
+        if(p.kind==='start_ready' && (!probe || probe.nonce!==p.nonce || Date.now()-cached.start_probe_at>15000 || Date.now()<cached.start_probe_at)) return true;
+        const value={kind:p.kind,round:p.round,trial:p.trial,nonce:p.nonce};
+        if(p.kind==='start_ready') value.rtt_ms=p.rtt_ms;
+        else cached.start_probe_at=Date.now();
+        cached.punch.push(value);
+        record.ice[name]=cached;
+        if(p.kind==='start_probe') {
+          await this.persist(record);
+          if(!current()) return true;
+          send(ws,{type:'nat_punch',transport_id:record.id,transport_generation:record.generation,peer_device:peerName,
+            punch:{kind:'start_echo',round:p.round,trial:p.trial,nonce:p.nonce}});
+          return true;
+        }
+        const names=[record.a,record.b];
+        const ready=names.map(n=>record.ice[n]?.punch?.find(v=>v.kind==='start_ready' && v.round===p.round && v.trial===p.trial));
+        const endpoints=names.map(n=>this.member(n));
+        const complete=ready.every(Boolean) && endpoints.every(Boolean) && names.every(n=>{
+          const age=Date.now()-record.ice[n].start_probe_at;
+          return age>=0 && age<=15000;
+        });
+        if(complete) record.ice[record.a].punch.push({kind:'go',round:p.round,trial:p.trial});
+        await this.persist(record);
+        if(complete && current()) {
+          const maxRTT=Math.max(...ready.map(v=>v.rtt_ms));
+          // Persist once, then enqueue both commands without intervening awaits.
+          for(let i=0;i<2;i++) send(endpoints[i].ws,{type:'nat_punch',transport_id:record.id,transport_generation:record.generation,peer_device:names[1-i],
+            punch:{kind:'go',round:p.round,trial:p.trial,nonce:ready[i].nonce,delay_ms:Math.ceil((maxRTT-ready[i].rtt_ms)/2)}});
+        }
+        return true;
+      }
       cached.punch.push(p); outgoing={type:'nat_punch',punch:p};
     } else if(message.type==='nat_status') {
       const index=record.a===name?0:1;

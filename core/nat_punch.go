@@ -28,6 +28,8 @@ type natPunchSignal struct {
 	Plan           *natPunchPlan   `json:"plan,omitempty"`
 	PoolPrediction bool            `json:"pool_prediction,omitempty"`
 	ModelReuse     bool            `json:"model_reuse,omitempty"`
+	RTTMS          int64           `json:"rtt_ms,omitempty"`
+	DelayMS        int64           `json:"delay_ms,omitempty"`
 }
 
 type natPunchPlan struct {
@@ -431,6 +433,7 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			executionDeadline = executionDeadline.Add(natPunchSignalGrace)
 		}
 		live, roundErr := func() (_ *liveICETransport, roundError error) {
+			parentCtx := ctx
 			diagnostic := NATPunchDiagnostic{Generation: a.ready.TransportGeneration, Round: round, Mode: s.mode,
 				StartedAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: "calibration"}
 			defer func() {
@@ -580,7 +583,18 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			}
 			a.process.plans(round, trial, plan, peerPlan)
 			controlling := a.ready.InitiatorID == p.coordinator.deviceID()
-			if controlling {
+			workerStart := a.ready.PunchStart == natPunchStart
+			if workerStart {
+				// Calibration keeps its original deadline. Starting and probing
+				// then have separate bounded budgets, even on slow signaling.
+				if e = ctx.Err(); e != nil {
+					return nil, e
+				}
+				stopAttempt()
+				var stopExecution context.CancelFunc
+				ctx, stopExecution = context.WithTimeout(parentCtx, natPunchStartTimeout+s.config.RoundTimeout.Duration())
+				defer stopExecution()
+			} else if controlling {
 				e = p.sendNATPunch(a, natPunchSignal{Kind: "go", Round: round, Trial: trial})
 			} else {
 				_, e = p.waitNATPunchTrial(ctx, a, "go", round, trial)
@@ -608,6 +622,17 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			}
 			attempt := newNATPunchAttempt(sockets)
 			attempt.process = a.process
+			if workerStart {
+				attempt.start = func(startCtx context.Context) error {
+					attempt.diagnostic.Stage = "coordination"
+					if err := p.startNATPunch(startCtx, a, round, trial); err != nil {
+						return err
+					}
+					attempt.diagnostic.Stage = "udp"
+					return nil
+				}
+				attempt.runTimeout = s.config.RoundTimeout.Duration()
+			}
 			for _, pc := range sockets {
 				a.process.socket(pc, "business", round, trial)
 			}
@@ -616,7 +641,11 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			diagnostic.Stage, diagnostic.Dialer = "udp", dialer
 			diagnostic.TargetFirst, diagnostic.TargetLast = targets[0].String(), targets[len(targets)-1].String()
 			attempt.diagnostic = diagnostic
-			roundCtx, stopRound := context.WithTimeout(ctx, s.config.RoundTimeout.Duration())
+			roundCtx, stopRound := context.WithCancel(ctx)
+			if !workerStart {
+				stopRound()
+				roundCtx, stopRound = context.WithTimeout(ctx, s.config.RoundTimeout.Duration())
+			}
 			connection, e := attempt.run(roundCtx, dialer, round, s.key, targets, p.punchTLS(a))
 			stopRound()
 			diagnostic = attempt.diagnostic
@@ -690,7 +719,11 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			// executing this round. Its full budget plus signaling grace is
 			// independent of our expired DNS/calibration/UDP deadline.
 			a.processStep("coordination", "等待双方本轮结束，准备下一轮", round, 0)
-			waitCtx, stop := context.WithTimeout(ctx, s.config.Timeout.Duration()+2*natPunchSignalGrace)
+			finishBudget := s.config.Timeout.Duration() + 2*natPunchSignalGrace
+			if a.ready.PunchStart == natPunchStart {
+				finishBudget += natPunchStartTimeout + s.config.RoundTimeout.Duration()
+			}
+			waitCtx, stop := context.WithTimeout(ctx, finishBudget)
 			peer, e := p.waitNATPunch(waitCtx, a, "failed", round)
 			stop()
 			if e != nil {

@@ -239,6 +239,7 @@ func TestNATPunchActualWorkerAndSharedMux(t *testing.T) {
 					peer.mu.Lock()
 					schedule := peer.ready.PunchSchedule
 					calibration := peer.ready.PunchCalibration
+					start := peer.ready.PunchStart
 					connection := peer.active.session
 					peer.mu.Unlock()
 					if s.RemoteAddress != connection.RemoteAddr().String() {
@@ -249,6 +250,9 @@ func TestNATPunchActualWorkerAndSharedMux(t *testing.T) {
 					}
 					if calibration != natPunchCalibration {
 						t.Fatalf("Worker did not negotiate calibration barrier: %q", calibration)
+					}
+					if start != natPunchStart {
+						t.Fatalf("Worker did not negotiate coordinated start: %q", start)
 					}
 				}
 			}
