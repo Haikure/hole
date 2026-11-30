@@ -4,9 +4,9 @@
 
 <h1 align="center">Hole</h1>
 
-<p align="center"><strong>把另一台设备的服务，接到你的本地端口。</strong></p>
+<p align="center"><strong>Hole 是一个不使用 VPN 的具有中继能力的点对点端口映射工具。</strong></p>
 
-<p align="center">TCP / UDP 端口映射 · QUIC 加密传输 · 多端共用核心</p>
+<p align="center">TCP / UDP 端口映射 · 对称型 NAT 打洞 · QUIC 加密传输 · 多端共用核心</p>
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
