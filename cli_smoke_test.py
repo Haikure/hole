@@ -77,7 +77,7 @@ async def main():
     server = await serve(handler, "127.0.0.1", 0)
     worker = asyncio.create_task(pump())
     try:
-        base = dict(server_url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws", room="fixture", password="PRIVATE_PASSWORD", token="PRIVATE_ROOM_TOKEN", session_timeout="10m", transport=dict(allow_insecure_signal=True), ice=dict(stun_urls=[], include_loopback=True, interface_allowlist=["lo"], direct_probe_timeout="5s"))
+        base = dict(server=dict(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws", password="PRIVATE_PASSWORD"), room=dict(name="fixture", password="PRIVATE_ROOM_TOKEN"), session_timeout="10m", transport=dict(allow_insecure_signal=True), ice=dict(stun_urls=[], include_loopback=True, interface_allowlist=["lo"], direct_probe_timeout="5s"))
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             local_port = sock.getsockname()[1]
@@ -89,7 +89,7 @@ async def main():
             missing.write_text("{}")
             check = await asyncio.create_subprocess_exec(str(BINARY), "-config", str(missing), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
             result, _ = await asyncio.wait_for(check.communicate(), 5)
-            assert check.returncode != 0 and b"server_url" in result and "【启动】".encode() not in result
+            assert check.returncode != 0 and b"server.url" in result and "【启动】".encode() not in result
             for name in ("alpha", "beta"):
                 config = dict(base, device_name=name, provide=[], consume=[])
                 if name == "alpha":

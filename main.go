@@ -75,7 +75,7 @@ func cliRequest(data []byte, options cliOptions) (core.Request, error) {
 	}
 	serverURL := strings.TrimSpace(cfg.ServerURL)
 	if serverURL == "" {
-		return core.Request{}, fmt.Errorf("配置缺少 server_url, 在 YAML 中填写 server_url: wss://HOST/ws")
+		return core.Request{}, fmt.Errorf("配置缺少 server.url, 在 YAML 中填写 server:\n  url: wss://HOST/ws")
 	}
 	// The request envelope is the single authority inside the shared engine.
 	cfg.ServerURL = ""

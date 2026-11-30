@@ -26,7 +26,7 @@ func TestCLIConfigReloadValidationOverridesAndRetry(t *testing.T) {
 	r.debug = true
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	options := cliOptions{allowLocalWS: true}
-	data := "server_url: ws://127.0.0.1/ws\n" + cliFixtureConfig
+	data := cliServerConfig("ws://127.0.0.1/ws") + cliFixtureConfig
 	initial, err := cliRequest([]byte(data), options)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestCLIConfigReloadValidationOverridesAndRetry(t *testing.T) {
 		applied = append(applied, next)
 		return nil
 	}}
-	for _, invalid := range []string{"", "room: [", data + "session_timeout: PRIVATE_INVALID_VALUE\n", strings.Replace(data, "token: PRIVATE_ROOM_TOKEN", "token: ''", 1)} {
+	for _, invalid := range []string{"", "room: [", data + "session_timeout: PRIVATE_INVALID_VALUE\n", strings.Replace(data, "password: PRIVATE_ROOM_TOKEN", "password: ''", 1)} {
 		writeCLIConfig(t, path, invalid)
 		reloader.reload()
 	}
@@ -92,7 +92,7 @@ func TestCLIConfigReloadValidationOverridesAndRetry(t *testing.T) {
 func TestCLIConfigWatcherSavesAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	data := "server_url: wss://fixture.invalid/ws\n" + cliFixtureConfig
+	data := cliServerConfig("wss://fixture.invalid/ws") + cliFixtureConfig
 	writeCLIConfig(t, path, data)
 	w, err := newCLIConfigWatcher(path)
 	if err != nil {

@@ -571,7 +571,7 @@ pub fn to_run_request(cfg: &StoredConfig, secrets: &Secrets) -> Result<Value, St
     }))
 }
 
-/// 便携文档（decode_cli_config 结果 / encode_cli_config 输入），顶层含 server_url。
+/// 便携文档（decode_cli_config 结果 / encode_cli_config 输入），使用嵌套 server / room。
 pub fn to_portable_document(cfg: &StoredConfig, secrets: &Secrets, include_secrets: bool) -> Result<Value, String> {
     // 用占位值走一遍严格校验，只为提前发现映射/传输问题；占位值不写入文档。
     let mut draft = cfg.clone();
@@ -591,14 +591,19 @@ pub fn to_portable_document(cfg: &StoredConfig, secrets: &Secrets, include_secre
     };
     let mut request = to_run_request(&draft, &placeholder)?;
     let mut config = request["config"].take();
-    config["room"] = json!(cfg.connection.room.trim());
+    let room_password = if include_secrets { secrets.token.as_str() } else { "" };
+    config["room"] = json!({ "name": cfg.connection.room.trim(), "password": room_password });
     config["device_name"] = json!(cfg.connection.device_name.trim());
-    config["password"] = json!(if include_secrets { secrets.password.as_str() } else { "" });
-    config["token"] = json!(if include_secrets { secrets.token.as_str() } else { "" });
+    config["server"] = json!({
+        "url": cfg.connection.server_url.trim(),
+        "password": if include_secrets { secrets.password.as_str() } else { "" },
+    });
+    let object = config.as_object_mut().unwrap();
+    let _ = object.remove("password");
+    let _ = object.remove("token");
     if cfg.connection.turn.mode == "manual" {
         config["turn"]["credential"] = json!(if include_secrets { secrets.turn_credential.as_str() } else { "" });
     }
-    config["server_url"] = json!(cfg.connection.server_url.trim());
     Ok(config)
 }
 
@@ -622,11 +627,14 @@ pub fn from_portable_document(doc: &Value, current: &StoredConfig) -> Result<(St
         if t.is_empty() { dflt.to_string() } else { t }
     };
     let ice_defaults = IceSettings::default();
-    let server_url = s(&doc["server_url"]);
+    let server_url = s(&doc["server"]["url"]);
+    let server_url = if server_url.is_empty() { s(&doc["server_url"]) } else { server_url };
+    let room_name = s(&doc["room"]["name"]);
+    let room_name = if room_name.is_empty() { s(&doc["room"]) } else { room_name };
     let device_name = s(&doc["device_name"]);
     let connection = ConnectionSettings {
         server_url: if server_url.is_empty() { current.connection.server_url.clone() } else { server_url },
-        room: s(&doc["room"]),
+        room: room_name,
         device_name: if device_name.is_empty() { current.connection.device_name.clone() } else { device_name },
         session_timeout: dur(&doc["session_timeout"], "10m"),
         candidate_interfaces: list(&doc["candidate_interfaces"]),
@@ -668,7 +676,13 @@ pub fn from_portable_document(doc: &Value, current: &StoredConfig) -> Result<(St
     }
     let voice = serde_json::from_value(doc.get("voice").cloned().unwrap_or(json!({}))).map_err(|_| "语音配置格式无效")?;
     let config = StoredConfig { schema_version: SCHEMA_VERSION, prefs: current.prefs.clone(), connection, voice, provide, consume };
-    let secrets = Secrets { password: s(&doc["password"]), token: s(&doc["token"]), turn_credential: s(&turn["credential"]) };
+    let server_password = s(&doc["server"]["password"]);
+    let token = s(&doc["room"]["password"]);
+    let secrets = Secrets {
+        password: if server_password.is_empty() { s(&doc["password"]) } else { server_password },
+        token: if token.is_empty() { s(&doc["token"]) } else { token },
+        turn_credential: s(&turn["credential"]),
+    };
     validate_draft(&config)?;
     Ok((config, secrets))
 }
@@ -929,8 +943,8 @@ mod tests {
         let (mut cfg, secrets) = sample();
         cfg.connection.turn.order = vec!["tls".into(), "udp".into()];
         let doc = to_portable_document(&cfg, &secrets, false).unwrap();
-        assert_eq!(doc["password"], "");
-        assert_eq!(doc["server_url"], "wss://host/ws");
+        assert_eq!(doc["server"]["password"], "");
+        assert_eq!(doc["server"]["url"], "wss://host/ws");
         assert_eq!(doc["turn"]["order"], json!(["tls", "udp"]));
         let (back, back_secrets) = from_portable_document(&doc, &StoredConfig::default()).unwrap();
         assert_eq!(back.provide.len(), 1);

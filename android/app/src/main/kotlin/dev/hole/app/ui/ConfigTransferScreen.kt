@@ -106,7 +106,7 @@ fun ConfigTransferScreen(config: ConfigUiState, onImport: suspend (ImportPreview
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HoleSettingsGroup("导出内容") {
                 HoleSwitchPreference("包含连接凭据", "默认关闭。开启后文件包含明文信令密码、房间密码和手动 TURN 凭据。", checked = includeSecrets, onCheckedChange = { includeSecrets = it })
-                HoleHelp("文件格式", "CLI YAML 包含信令服务器 server_url 和当前启用项；未包含的凭据需在使用前补齐。导入旧版未填写服务器的 YAML 时保留本机服务器设置。Android 备份同时保留停用项、列表顺序、外观和开机恢复选项。")
+                HoleHelp("文件格式", "CLI YAML 使用 server.url / server.password 和 room.name / room.password，并包含当前启用项；未包含的凭据需在使用前补齐。导入未填写服务器的 YAML 时保留本机服务器设置。Android 备份同时保留停用项、列表顺序、外观和开机恢复选项。")
                 HoleButton("导出 CLI YAML", { exportDocument(false) }, enabled = config.loaded && !busy)
                 HoleButton("导出完整备份", { exportDocument(true) }, enabled = config.loaded && !busy, secondary = true)
             }

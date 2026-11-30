@@ -202,7 +202,7 @@ decode_cli_config / encode_cli_config 复用核心解析器，交换字段与 An
 | --- | --- |
 | 草稿导入 | 可缺服务器或凭据，运行前仍须 validate |
 | 导出凭据 | include_secrets 默认 false，显式 true 才保留 |
-| 转运行请求 | 顶层 server_url 移入 params，其余核心字段放 config |
+| 配置结构 | CLI 文档使用 `server.url` / `server.password` 与 `room.name` / `room.password`；转运行请求仍按上节协议拆分信令地址 |
 | 转换副作用 | 不读写配置文件、不应用或启动 Engine |
 | 导入确认 | 前端停止当前连接后替换本机配置，保持停止 |
 | 文档大小 | 导入文本、导出对象和 YAML 各最多 128 KiB |

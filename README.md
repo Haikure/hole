@@ -69,10 +69,12 @@ cp -n config.example.yaml config.yaml
 两端的服务器、房间和密码保持一致，设备名各不相同：
 
 ```yaml
-server_url: wss://HOST/ws
-room: my-room
-password: SIGNAL_PASSWORD  # Worker 信令密码
-token: ROOM_PASSWORD       # 房间口令
+server:
+  url: wss://HOST/ws
+  password: SIGNAL_PASSWORD  # Worker 信令密码
+room:
+  name: my-room
+  password: ROOM_PASSWORD   # 房间口令
 device_name: device-a      # 设备 B 填 device-b
 ```
 

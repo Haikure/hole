@@ -27,15 +27,13 @@ type portableConsume struct {
 	Expose string `json:"expose" yaml:"expose"`
 }
 type portableConfig struct {
-	ServerURL           string               `json:"server_url" yaml:"server_url"`
+	Server              core.ServerSettings  `json:"server" yaml:"server"`
+	Room                core.RoomSettings    `json:"room" yaml:"room"`
 	Transport           core.TransportConfig `json:"transport" yaml:"transport"`
 	ICE                 core.ICEConfig       `json:"ice" yaml:"ice"`
 	TURN                core.TURNConfig      `json:"turn" yaml:"turn"`
 	Relay               core.RelayConfig     `json:"relay" yaml:"relay"`
 	Voice               core.VoiceConfig     `json:"voice" yaml:"voice"`
-	Room                string               `json:"room" yaml:"room"`
-	Password            string               `json:"password" yaml:"password,omitempty"`
-	Token               string               `json:"token" yaml:"token,omitempty"`
 	DeviceName          string               `json:"device_name" yaml:"device_name"`
 	SessionTimeout      string               `json:"session_timeout" yaml:"session_timeout"`
 	CandidateInterfaces []string             `json:"candidate_interfaces" yaml:"candidate_interfaces,omitempty"`
@@ -83,8 +81,10 @@ func portableDocument(data []byte) (portableConfig, *rpcError) {
 		return portableConfig{}, documentFault()
 	}
 	doc := portableConfig{
-		ServerURL: cfg.ServerURL, Transport: cfg.Transport, ICE: cfg.ICE, TURN: cfg.TURN, Relay: cfg.Relay, Voice: cfg.Voice,
-		Room: cfg.Room, Password: cfg.Password, Token: cfg.Token, DeviceName: cfg.DeviceName,
+		Server:    core.ServerSettings{URL: cfg.ServerURL, Password: cfg.Password},
+		Room:      core.RoomSettings{Name: cfg.Room, Password: cfg.Token},
+		Transport: cfg.Transport, ICE: cfg.ICE, TURN: cfg.TURN, Relay: cfg.Relay, Voice: cfg.Voice,
+		DeviceName:     cfg.DeviceName,
 		SessionTimeout: cfg.SessionTimeout.String(), CandidateInterfaces: append([]string{}, cfg.CandidateInterfaces...),
 		CandidateAddresses: append([]string{}, cfg.CandidateAddresses...), Provide: []portableProvide{}, Consume: []portableConsume{},
 	}
@@ -130,7 +130,7 @@ func exchangeConfig(method string, raw json.RawMessage) (any, *rpcError) {
 		return nil, fault
 	}
 	if !params.IncludeSecrets {
-		doc.Password, doc.Token, doc.TURN.Credential = "", "", ""
+		doc.Server.Password, doc.Room.Password, doc.TURN.Credential = "", "", ""
 	}
 	encoded, err := yaml.Marshal(doc)
 	if err != nil || len(encoded) > MaxConfigBytes {

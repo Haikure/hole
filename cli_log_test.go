@@ -17,7 +17,7 @@ import (
 
 func testReporter(t *testing.T) (*cliReporter, *bytes.Buffer) {
 	t.Helper()
-	r, err := cliRequest([]byte("server_url: wss://fixture.invalid/ws?hidden=PRIVATE_URL_QUERY\n"+cliFixtureConfig), cliOptions{})
+	r, err := cliRequest([]byte(cliServerConfig("wss://fixture.invalid/ws?hidden=PRIVATE_URL_QUERY")+cliFixtureConfig), cliOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

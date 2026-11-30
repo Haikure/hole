@@ -70,16 +70,18 @@ class NativeBridgeTest {
             assertFalse(snapshot.getBoolean("run_requested"))
             assertEquals(1, snapshot.getInt("api_version"))
             val document = """
-                server_url: wss://example.invalid/ws
-                room: 中文房间
-                password: 密码
-                token: 房间密码
+                server:
+                  url: wss://example.invalid/ws
+                  password: 密码
+                room:
+                  name: 中文房间
+                  password: 房间密码
                 device_name: desktop-test
                 provide: []
                 consume: []
             """.trimIndent()
             val normalized = NativeCore.invoke(0, "decode", document)
-            assertEquals("中文房间", JSONObject(normalized).getString("room"))
+            assertEquals("中文房间", JSONObject(normalized).getJSONObject("room").getString("name"))
             val yaml = NativeCore.invoke(0, "encode", normalized)
             assertFalse(yaml.contains("密码"))
             NativeCore.invoke(handle, "stop")
@@ -108,10 +110,12 @@ class NativeBridgeTest {
     }
     @Test fun minecraftCLIFieldsSurviveNativeImportStorageExportAndValidation() {
         val document = """
-            server_url: wss://example.invalid/ws
-            room: room
-            password: password
-            token: token
+            server:
+              url: wss://example.invalid/ws
+              password: password
+            room:
+              name: room
+              password: token
             device_name: desktop-test
             ice: {punch: {sockets: 12, scan_width: 24, timeout: 12s}}
             voice: {enabled: true, group: ${"a".repeat(64)}}

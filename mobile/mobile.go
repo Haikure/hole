@@ -256,7 +256,7 @@ func parseRequest(text string) (core.Request, error) {
 		return core.Request{}, fmt.Errorf("config must be an object")
 	}
 	// JSON is a YAML subset; use the same strict field and endpoint parser as CLI.
-	config, err := core.ParseConfig(wire.Config)
+	config, err := core.ParseRuntimeConfig(wire.Config)
 	if err != nil {
 		return core.Request{}, err
 	}

@@ -198,7 +198,7 @@ func TestCLIExchangeOmitsCredentialsAndRoundTripsFormats(t *testing.T) {
 	if json.Unmarshal([]byte(decoded), &result) != nil {
 		t.Fatal("invalid JSON")
 	}
-	if result.ServerURL != "wss://fixture.invalid/ws" || result.Provide[0].Service != "tcp://[::1]:22" || result.Consume == nil || result.SessionTimeout != "1.5s" {
+	if result.Server.URL != "wss://fixture.invalid/ws" || result.Provide[0].Service != "tcp://[::1]:22" || result.Consume == nil || result.SessionTimeout != "1.5s" {
 		t.Fatal(result)
 	}
 	full, err := EncodeCLIConfig(input, true)

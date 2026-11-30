@@ -27,15 +27,13 @@ type exchangeConsume struct {
 	Expose string `json:"expose" yaml:"expose"`
 }
 type exchangeConfig struct {
-	ServerURL           string               `json:"server_url" yaml:"server_url"`
+	Server              core.ServerSettings  `json:"server" yaml:"server"`
+	Room                core.RoomSettings    `json:"room" yaml:"room"`
 	Transport           core.TransportConfig `json:"transport" yaml:"transport"`
 	ICE                 core.ICEConfig       `json:"ice" yaml:"ice"`
 	TURN                core.TURNConfig      `json:"turn" yaml:"turn"`
 	Relay               core.RelayConfig     `json:"relay" yaml:"relay"`
 	Voice               core.VoiceConfig     `json:"voice" yaml:"voice"`
-	Room                string               `json:"room" yaml:"room"`
-	Password            string               `json:"password" yaml:"password,omitempty"`
-	Token               string               `json:"token" yaml:"token,omitempty"`
 	DeviceName          string               `json:"device_name" yaml:"device_name"`
 	SessionTimeout      string               `json:"session_timeout" yaml:"session_timeout"`
 	CandidateInterfaces []string             `json:"candidate_interfaces" yaml:"candidate_interfaces,omitempty"`
@@ -84,11 +82,13 @@ func exchangeDocument(text string) (exchangeConfig, error) {
 	}
 	if cfg.ServerURL != "" {
 		if err := (core.Request{ServerURL: cfg.ServerURL, Config: validation}).Validate(); err != nil {
-			return exchangeConfig{}, errors.New("CLI server_url 需要有效的信令服务器地址，并与连接方式匹配")
+			return exchangeConfig{}, errors.New("CLI server.url 需要有效的信令服务器地址，并与连接方式匹配")
 		}
 	}
-	doc := exchangeConfig{ServerURL: cfg.ServerURL, Transport: cfg.Transport, ICE: cfg.ICE, TURN: cfg.TURN, Relay: cfg.Relay, Voice: cfg.Voice,
-		Room: cfg.Room, Password: cfg.Password, Token: cfg.Token, DeviceName: cfg.DeviceName,
+	doc := exchangeConfig{Server: core.ServerSettings{URL: cfg.ServerURL, Password: cfg.Password},
+		Room:      core.RoomSettings{Name: cfg.Room, Password: cfg.Token},
+		Transport: cfg.Transport, ICE: cfg.ICE, TURN: cfg.TURN, Relay: cfg.Relay, Voice: cfg.Voice,
+		DeviceName:     cfg.DeviceName,
 		SessionTimeout: cfg.SessionTimeout.String(), CandidateInterfaces: append([]string{}, cfg.CandidateInterfaces...),
 		CandidateAddresses: append([]string{}, cfg.CandidateAddresses...), Provide: []exchangeProvide{}, Consume: []exchangeConsume{},
 	}
@@ -118,7 +118,7 @@ func EncodeCLIConfig(configJSON string, includeSecrets bool) (string, error) {
 		return "", bridgeError(err)
 	}
 	if !includeSecrets {
-		doc.Password, doc.Token = "", ""
+		doc.Server.Password, doc.Room.Password = "", ""
 		doc.TURN.Credential = ""
 	}
 	data, err := yaml.Marshal(doc)

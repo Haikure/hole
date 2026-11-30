@@ -236,7 +236,7 @@ func engineRequest(raw json.RawMessage) (core.Request, *rpcError) {
 	}
 	// Share configuration parsing, defaults and validation with every client;
 	// only the desktop envelope is implemented here.
-	config, err := core.ParseConfig(configJSON)
+	config, err := core.ParseRuntimeConfig(configJSON)
 	if err != nil {
 		return bad("配置格式无效，请检查字段、协议、地址与时长")
 	}

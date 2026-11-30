@@ -78,8 +78,20 @@ object ConfigExchange {
     // request continues to have one authoritative server_url in its envelope.
     internal fun readCLIJSON(text: String, current: StoredConfig): ImportPreview {
         val document = coreJson.parseToJsonElement(text).jsonObject
-        val serverUrl = document["server_url"]?.jsonPrimitive?.content.orEmpty().trim()
-        val cli = coreJson.decodeFromJsonElement<CoreConfig>(JsonObject(document - "server_url"))
+        val server = document["server"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val room = document["room"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val serverUrl = (server?.get("url") ?: document["server_url"])?.jsonPrimitive?.content.orEmpty().trim()
+        val flat = if (server != null || room != null) {
+            val roomSettings = room ?: JsonObject(emptyMap())
+            JsonObject(document - "server" - "room" + mapOf(
+                "room" to (roomSettings["name"] ?: JsonPrimitive("")),
+                "password" to (server?.get("password") ?: JsonPrimitive("")),
+                "token" to (roomSettings["password"] ?: JsonPrimitive("")),
+            ))
+        } else {
+            JsonObject(document - "server_url")
+        }
+        val cli = coreJson.decodeFromJsonElement<CoreConfig>(flat)
         require(!cli.relay.serve.enabled) { "中继服务仅 CLI 支持" }
         require(document["transport"]?.jsonObject?.containsKey("allow_legacy") != true) { "allow_legacy 已移除" }
         require(document["candidate_addresses"]?.jsonArray?.isEmpty() != false) { "手动 IPv6 候选地址已移除" }
@@ -115,8 +127,19 @@ object ConfigExchange {
         // Validation helpers use temporary required values; never export those.
         val effective = request.config.copy(room = config.connection.room, deviceName = config.connection.deviceName,
             password = if (includeSecrets) password else "", token = if (includeSecrets) token else "", turn = config.connection.coreTurn(if (includeSecrets) turnCredential else ""))
-        val document = coreJson.encodeToJsonElement(effective).jsonObject
-        return coreJson.encodeToString(JsonObject(document + ("server_url" to JsonPrimitive(config.connection.serverUrl.trim()))))
+        val document = coreJson.encodeToJsonElement(effective).jsonObject.toMutableMap()
+        val roomName = document.remove("room")?.jsonPrimitive?.content.orEmpty()
+        val serverPassword = document.remove("password")?.jsonPrimitive?.content.orEmpty()
+        val roomPassword = document.remove("token")?.jsonPrimitive?.content.orEmpty()
+        document["server"] = JsonObject(mapOf(
+            "url" to JsonPrimitive(config.connection.serverUrl.trim()),
+            "password" to JsonPrimitive(serverPassword),
+        ))
+        document["room"] = JsonObject(mapOf(
+            "name" to JsonPrimitive(roomName),
+            "password" to JsonPrimitive(roomPassword),
+        ))
+        return coreJson.encodeToString(JsonObject(document))
     }
 
     fun validateDraft(config: StoredConfig) { validatedDraftRequest(config, "", "") }

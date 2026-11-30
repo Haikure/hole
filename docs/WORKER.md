@@ -33,9 +33,9 @@ wrangler deploy
 
 | 设置 | 作用 |
 | --- | --- |
-| 客户端 `server_url` | `wss://HOST/ws` |
-| Worker secret `PASSWORD` | 对应客户端 `password` |
-| 客户端 `token` | 房间口令，与 TURN API Token 分开 |
+| 客户端 `server.url` | `wss://HOST/ws` |
+| Worker secret `PASSWORD` | 对应客户端 `server.password` |
+| 客户端 `room.password` | 房间口令，与 TURN API Token 分开 |
 | Worker 变量 `PANEL_PATH` | 面板入口，默认 `/panel`；`off` 关闭 |
 | `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` | 仅保存在 Worker，客户端获取短期凭据 |
 

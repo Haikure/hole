@@ -18,7 +18,7 @@ func run(ctx context.Context, data []byte) error {
     if err != nil {
         return err
     }
-    serverURL := cfg.ServerURL
+    serverURL := cfg.ServerURL // 从 server.url 读取
     cfg.ServerURL = "" // 服务器地址只放在运行请求外层
 
     engine := core.NewEngine(core.Options{})
@@ -37,7 +37,7 @@ func run(ctx context.Context, data []byte) error {
 
 | API | 行为 |
 | --- | --- |
-| `ParseConfig` / `Config.Validate` / `Request.Validate` | 严格解析与校验，不联网 |
+| `ParseConfig` / `ParseRuntimeConfig` / `Config.Validate` / `Request.Validate` | 严格解析嵌套 CLI 配置或版本化运行配置，不联网 |
 | `NewEngine` | 创建独立实例，不联网 |
 | `Start` | 接受请求后异步连接 |
 | `ApplyConfig` | 停止态暂存；运行态按配置差异应用 |

@@ -139,6 +139,32 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+func TestParseConfigUsesNestedServerAndRoomSettings(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`server:
+  url: wss://signal.example/ws
+  password: signal-secret
+room:
+  name: room-name
+  password: room-secret
+device_name: laptop
+provide: []
+consume: []
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerURL != "wss://signal.example/ws" || cfg.Password != "signal-secret" || cfg.Room != "room-name" || cfg.Token != "room-secret" {
+		t.Fatalf("nested identity mapping failed: %+v", cfg)
+	}
+	legacy, err := ParseConfig([]byte("server_url: wss://signal.example/ws\nroom: room-name\npassword: signal-secret\ntoken: room-secret\n"))
+	if err != nil || legacy.ServerURL != cfg.ServerURL || legacy.Password != cfg.Password || legacy.Room != cfg.Room || legacy.Token != cfg.Token {
+		t.Fatalf("legacy identity migration failed: %+v %v", legacy, err)
+	}
+	if _, err := ParseConfig([]byte("room:\n  name: new-room\n  unknown: value\n")); err == nil {
+		t.Fatal("unknown nested room field accepted")
+	}
+}
+
 func TestProvideDiscoveryRequiresExplicitMinecraftTCP(t *testing.T) {
 	for _, tc := range []struct {
 		discovery, protocol string

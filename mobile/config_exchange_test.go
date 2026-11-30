@@ -73,8 +73,11 @@ func TestOldCLIImportRetainsEmptyServerAndWorkerDefaults(t *testing.T) {
 	if err = json.Unmarshal([]byte(text), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.ServerURL != "" || doc.TURN.Mode != "worker" || doc.TURN.TTL.Duration() != 6*time.Hour || doc.TURN.URLs == nil {
+	if doc.Server.URL != "" || doc.TURN.Mode != "worker" || doc.TURN.TTL.Duration() != 6*time.Hour || doc.TURN.URLs == nil {
 		t.Fatal("old draft import changed defaults")
+	}
+	if doc.Room.Name != "fixture" || !strings.Contains(text, `"server":{"url":""`) || strings.Contains(text, `"server_url"`) || strings.Contains(text, `"token"`) {
+		t.Fatal("CLI exchange did not use nested server and room objects", text)
 	}
 	if doc.ICE.InterfaceAllowlist == nil {
 		t.Fatal("CLI JSON must encode the GUI interface allowlist as an array")

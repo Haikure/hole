@@ -14,11 +14,12 @@ import (
 )
 
 type Config struct {
-	// CLI documents carry the signaling URL; hosts pass it to Request.ServerURL.
-	ServerURL           string          `yaml:"server_url"`
-	Room                string          `yaml:"room"`
-	Token               string          `yaml:"token"`
-	Password            string          `yaml:"password"`
+	// CLI documents carry signaling settings under server and room settings under room.
+	// Runtime requests keep their versioned flat identity fields at the host boundary.
+	ServerURL           string          `yaml:"-"`
+	Room                string          `yaml:"-"`
+	Token               string          `yaml:"-"`
+	Password            string          `yaml:"-"`
 	DeviceName          string          `yaml:"device_name"`
 	CandidateInterfaces []string        `yaml:"candidate_interfaces"`
 	CandidateAddresses  []string        `yaml:"candidate_addresses"`
@@ -30,6 +31,17 @@ type Config struct {
 	TURN                TURNConfig      `yaml:"turn"`
 	Relay               RelayConfig     `yaml:"relay" json:"relay"`
 	Voice               VoiceConfig     `yaml:"voice" json:"voice"`
+}
+
+// ServerSettings and RoomSettings are the identity blocks in portable CLI documents.
+type ServerSettings struct {
+	URL      string `json:"url" yaml:"url"`
+	Password string `json:"password,omitempty" yaml:"password,omitempty"`
+}
+
+type RoomSettings struct {
+	Name     string `json:"name" yaml:"name"`
+	Password string `json:"password,omitempty" yaml:"password,omitempty"`
 }
 
 // VoiceConfig controls the optional room voice mesh. Media format and
@@ -119,18 +131,39 @@ func (e *HostPort) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// ParseConfig 严格解析配置：未知字段直接报错（带行号），避免拼写错误或
-// 旧格式的残留字段被静默忽略后出现"看起来配了但没生效"的隧道。
-func ParseConfig(data []byte) (Config, error) {
-	var cfg Config
+type configFields Config
+
+type configDocument struct {
+	configFields       `yaml:",inline"`
+	Server             ServerSettings `yaml:"server"`
+	Room               yaml.Node      `yaml:"room"`
+	LegacyServerURL    string         `yaml:"server_url"`
+	LegacyServerPass   string         `yaml:"password"`
+	LegacyRoomPassword string         `yaml:"token"`
+}
+
+type runtimeConfigDocument struct {
+	configFields `yaml:",inline"`
+	ServerURL    string `yaml:"server_url"`
+	Room         string `yaml:"room"`
+	Token        string `yaml:"token"`
+	Password     string `yaml:"password"`
+}
+
+// parseDocument strictly decodes one YAML/JSON document and rejects unknown fields.
+func parseDocument(data []byte, target any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, err
+	if err := decoder.Decode(target); err != nil {
+		return err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Config{}, errors.New("配置必须只包含一个 YAML/JSON 文档")
+		return errors.New("配置必须只包含一个 YAML/JSON 文档")
 	}
+	return nil
+}
+
+func completeConfig(cfg Config) Config {
 	// join 消息里 provide/consume 必须以数组出现（空列表也要发 []），
 	// 否则信令服务器会把缺字段当成非法 join 拒掉。
 	if cfg.Provide == nil {
@@ -142,7 +175,71 @@ func ParseConfig(data []byte) (Config, error) {
 	if cfg.SessionTimeout == 0 {
 		cfg.SessionTimeout = defaultSessionTimeout
 	}
-	return cfg.normalized(), nil
+	return cfg.normalized()
+}
+
+// ParseConfig parses a portable CLI document. Signaling credentials live in
+// server; room identity and its password live in room. Legacy top-level identity
+// fields remain readable so existing config files can be re-exported in this shape.
+func ParseConfig(data []byte) (Config, error) {
+	var doc configDocument
+	if err := parseDocument(data, &doc); err != nil {
+		return Config{}, err
+	}
+	var room RoomSettings
+	switch doc.Room.Kind {
+	case 0, yaml.ScalarNode:
+		if doc.Room.Kind == yaml.ScalarNode {
+			if err := doc.Room.Decode(&room.Name); err != nil {
+				return Config{}, errors.New("room 必须是对象")
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(doc.Room.Content); i += 2 {
+			key := doc.Room.Content[i].Value
+			if key != "name" && key != "password" {
+				return Config{}, fmt.Errorf("line %d: field room.%s not found", doc.Room.Content[i].Line, key)
+			}
+		}
+		if err := doc.Room.Decode(&room); err != nil {
+			return Config{}, err
+		}
+	default:
+		return Config{}, errors.New("room 必须是对象或旧格式的房间名")
+	}
+	if doc.Server.URL != "" && doc.LegacyServerURL != "" || doc.Server.Password != "" && doc.LegacyServerPass != "" || room.Password != "" && doc.LegacyRoomPassword != "" {
+		return Config{}, errors.New("新旧 server/room 配置字段不能同时填写")
+	}
+	cfg := Config(doc.configFields)
+	cfg.ServerURL = doc.Server.URL
+	if cfg.ServerURL == "" {
+		cfg.ServerURL = doc.LegacyServerURL
+	}
+	cfg.Password = doc.Server.Password
+	if cfg.Password == "" {
+		cfg.Password = doc.LegacyServerPass
+	}
+	cfg.Room = room.Name
+	cfg.Token = room.Password
+	if cfg.Token == "" {
+		cfg.Token = doc.LegacyRoomPassword
+	}
+	return completeConfig(cfg), nil
+}
+
+// ParseRuntimeConfig parses the existing versioned host request config shape.
+// It is intentionally separate from ParseConfig, which is the user-facing CLI format.
+func ParseRuntimeConfig(data []byte) (Config, error) {
+	var doc runtimeConfigDocument
+	if err := parseDocument(data, &doc); err != nil {
+		return Config{}, err
+	}
+	cfg := Config(doc.configFields)
+	cfg.ServerURL = doc.ServerURL
+	cfg.Room = doc.Room
+	cfg.Password = doc.Password
+	cfg.Token = doc.Token
+	return completeConfig(cfg), nil
 }
 
 // validate 检查跨字段的约束。单字段的格式（protocol://host:port、host:port、
@@ -165,7 +262,7 @@ func (cfg Config) Validate() error {
 		return errors.New("session_timeout 必须为正时长，例如 10m")
 	}
 	if cfg.Room == "" || cfg.Token == "" || cfg.Password == "" || cfg.DeviceName == "" {
-		return errors.New("room、token、password 和 device_name 都是必填项")
+		return errors.New("server.password、room.name、room.password 和 device_name 都是必填项")
 	}
 	for _, value := range cfg.CandidateAddresses {
 		ip := net.ParseIP(strings.TrimSpace(value))

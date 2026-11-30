@@ -44,7 +44,7 @@ Android 使用带 `NetworkBinding` 的构造方法；另两个构造入口保留
 | 约束 | 说明 |
 | --- | --- |
 | 请求大小 | 最多 128 KiB；拒绝未知字段和多个 JSON 对象 |
-| `server_url` | 只放在请求外层 |
+| `server_url` | 运行请求只放在外层；CLI 配置文件使用 `server.url` 和 `server.password` |
 | 配置 | 完整核心配置；应用的 `enabled` / `entry_id` 等字段不传入 |
 | `config_revision` | 兼容接收但忽略，无需发送 |
 | 代次、序号、64 位计数 | 使用十进制字符串 |
@@ -117,7 +117,7 @@ fd 只在同步回调期间借用，所有权属于 Go。Network 失效须返回
 
 ## 配置交换与构建
 
-`Mobile.decodeCLIConfig` / `Mobile.encodeCLIConfig` 复用核心解析器，CLI 文档包含顶层 `server_url`。
+`Mobile.decodeCLIConfig` / `Mobile.encodeCLIConfig` 复用核心解析器。CLI 文档将信令配置放在 `server`，房间名和房间口令放在 `room`；运行请求仍使用上面的独立信令地址字段。
 NAT、中继和高级打洞字段保留；`relay.serve.enabled: true` 明确返回“仅 CLI 支持”。
 
 完整应用备份由 Kotlin 管理，包含停用条目和界面设置，不复制 Android Keystore 密文。

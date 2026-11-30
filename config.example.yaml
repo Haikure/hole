@@ -1,8 +1,10 @@
 # CLI: hole -config config.yaml
-server_url: wss://HOST/ws   # 信令服务器地址，必填
-room: ROOM  # 房间号，同一房间内设备允许进行连接
-password: SIGNAL_PASSWORD   # 信令服务器密码
-token: ROOM_TOKEN   # 房间密码
+server:
+  url: wss://HOST/ws   # 信令服务器地址，必填
+  password: SIGNAL_PASSWORD   # 信令服务器密码
+room:
+  name: ROOM  # 房间号，同一房间内设备允许进行连接
+  password: ROOM_PASSWORD   # 房间密码
 device_name: desktop    # 当前设备名，房间内唯一，用于区分设备
 session_timeout: 10m    # 断开会话重建超时时间
 transport:

@@ -57,7 +57,10 @@ class ConfigExchangeTest {
         val configured = original.copy(connection = original.connection.copy(turn = TurnSettings(order = order)))
         val text = ConfigExchange.cliJSON(configured, "PRIVATE_PASSWORD", "PRIVATE_TOKEN", false)
         assertFalse(text.contains("PRIVATE_"))
-        assertTrue(text.contains("\"server_url\":\"wss://fixture.invalid/ws\""))
+        assertTrue(text.contains("\"server\":{\"url\":\"wss://fixture.invalid/ws\""))
+        assertTrue(text.contains("\"room\":{\"name\":\"fixture\""))
+        assertFalse(text.contains("\"server_url\""))
+        assertFalse(text.contains("\"token\""))
         assertTrue(text.contains("\"order\":[\"tls\",\"udp\"]"))
         val current = original.copy(connection = original.connection.copy(serverUrl = "wss://previous.invalid/ws"))
         val restored = ConfigExchange.readCLIJSON(text, current)
@@ -70,11 +73,11 @@ class ConfigExchangeTest {
     }
     @Test fun oldCliDocumentRetainsTheCurrentServerAndDoesNotInventOne() {
         val document = Json.parseToJsonElement(ConfigExchange.cliJSON(original, "", "", false)).jsonObject
-        val old = Json.encodeToString(JsonObject(document - "server_url"))
+        val old = Json.encodeToString(JsonObject(document - "server"))
         assertEquals(original.connection.serverUrl, ConfigExchange.readCLIJSON(old, original).config.connection.serverUrl)
         assertEquals("", ConfigExchange.readCLIJSON(old, StoredConfig()).config.connection.serverUrl)
         val blank = ConfigExchange.cliJSON(original.copy(connection = original.connection.copy(serverUrl = "")), "", "", false)
-        assertTrue(blank.contains("\"server_url\":\"\""))
+        assertTrue(blank.contains("\"url\":\"\""))
         assertFalse(blank.contains("wss://HOST"))
     }
     @Test fun cliRejectsRemovedStrategyField() {
