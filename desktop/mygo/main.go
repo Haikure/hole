@@ -54,6 +54,7 @@ type desktopApp struct {
 	resumeRequest     bool
 	configPath        string
 	prefsPath         string
+	audioOpMu         sync.Mutex
 	audioMu           sync.Mutex
 	audio             *voiceAudio
 	audioMuted        bool
@@ -78,6 +79,14 @@ type desktopApp struct {
 	service           serviceForm
 	serviceOpen       bool
 	serviceError      string
+
+	audioInput          voiceAudioDevice
+	audioOutput         voiceAudioDevice
+	audioInputs         []voiceAudioDevice
+	audioOutputs        []voiceAudioDevice
+	audioDevicesLoaded  bool
+	audioDevicesLoading bool
+	audioDevicesError   string
 }
 
 func main() {
@@ -152,6 +161,7 @@ func main() {
 		mygo.GlobalShortcut.Register("CmdOrCtrl+Q", func() { go app.quit() })
 		if !*preview {
 			app.installTray()
+			app.refreshAudioDevices()
 			go app.poll()
 			if app.resumeOnOpen && app.resumeRequest {
 				text := app.configText
@@ -300,6 +310,7 @@ func (a *desktopApp) toggleConnection(text string) {
 func (a *desktopApp) quit() {
 	a.mu.Lock()
 	a.resumeRequest = a.resumeOnOpen && a.snapshot.RunRequested
+	a.audioDesired = false
 	a.mu.Unlock()
 	a.savePreferences()
 	a.closeAudio()
@@ -475,6 +486,12 @@ func (a *desktopApp) currentAudio() *voiceAudio {
 }
 
 func (a *desktopApp) closeAudio() {
+	a.audioOpMu.Lock()
+	defer a.audioOpMu.Unlock()
+	a.closeAudioLocked()
+}
+
+func (a *desktopApp) closeAudioLocked() {
 	a.audioMu.Lock()
 	current := a.audio
 	a.audio = nil
@@ -485,20 +502,27 @@ func (a *desktopApp) closeAudio() {
 }
 
 func (a *desktopApp) restartAudio() {
+	a.audioOpMu.Lock()
+	defer a.audioOpMu.Unlock()
 	a.mu.Lock()
 	desired := a.audioDesired
+	muted, input, output := a.audioMuted, a.audioInput, a.audioOutput
 	a.mu.Unlock()
 	if a.engine == nil || !desired {
-		a.setVoiceError("请先启动连接")
+		a.setVoiceError("请先启动连接并启用语音")
 		return
 	}
-	a.closeAudio()
-	a.mu.Lock()
-	muted := a.audioMuted
-	a.mu.Unlock()
-	device, err := openVoiceAudio(a.engine, muted)
+	a.closeAudioLocked()
+	device, err := openVoiceAudio(a.engine, muted, input, output)
 	if err != nil {
 		a.setVoiceError(err.Error())
+		return
+	}
+	a.mu.Lock()
+	current := a.audioDesired && a.audioInput.ID == input.ID && a.audioOutput.ID == output.ID
+	a.mu.Unlock()
+	if !current {
+		device.Close()
 		return
 	}
 	a.audioMu.Lock()
@@ -519,6 +543,8 @@ func (a *desktopApp) setVoiceError(message string) {
 }
 
 func (a *desktopApp) toggleMute() {
+	a.audioOpMu.Lock()
+	defer a.audioOpMu.Unlock()
 	device := a.currentAudio()
 	if device == nil {
 		return
@@ -593,10 +619,14 @@ func (a *desktopApp) loadPreferences() {
 		ReduceMotion  bool `json:"reduce_motion"`
 		ResumeOnOpen  bool `json:"resume_on_open"`
 		ResumeRequest bool `json:"resume_requested"`
+
+		AudioInput  voiceAudioDevice `json:"voice_input_device"`
+		AudioOutput voiceAudioDevice `json:"voice_output_device"`
 	}
 	if json.Unmarshal(data, &prefs) == nil {
 		a.dark, a.reduceMotion = prefs.Dark, prefs.ReduceMotion
 		a.resumeOnOpen, a.resumeRequest = prefs.ResumeOnOpen, prefs.ResumeRequest
+		a.audioInput, a.audioOutput = prefs.AudioInput, prefs.AudioOutput
 	}
 }
 
@@ -610,13 +640,17 @@ func (a *desktopApp) savePreferences() {
 	}
 	a.mu.Lock()
 	resumeRequest := a.resumeRequest
+	input, output := a.audioInput, a.audioOutput
 	a.mu.Unlock()
 	prefs := struct {
 		Dark          bool `json:"dark"`
 		ReduceMotion  bool `json:"reduce_motion"`
 		ResumeOnOpen  bool `json:"resume_on_open"`
 		ResumeRequest bool `json:"resume_requested"`
-	}{Dark: a.dark, ReduceMotion: a.reduceMotion, ResumeOnOpen: a.resumeOnOpen, ResumeRequest: resumeRequest}
+
+		AudioInput  voiceAudioDevice `json:"voice_input_device"`
+		AudioOutput voiceAudioDevice `json:"voice_output_device"`
+	}{Dark: a.dark, ReduceMotion: a.reduceMotion, ResumeOnOpen: a.resumeOnOpen, ResumeRequest: resumeRequest, AudioInput: input, AudioOutput: output}
 	data, err := json.MarshalIndent(prefs, "", "  ")
 	if err == nil {
 		err = os.WriteFile(a.prefsPath, append(data, '\n'), 0600)
@@ -1127,7 +1161,7 @@ func voiceStatus(s string) string {
 }
 func voiceIntro(s core.Snapshot) string {
 	if s.Voice.Enabled {
-		return "同一房间内启用语音的设备会自动加入通话；可通过默认麦克风讲话并在此静音。"
+		return "同一房间内启用语音的设备会自动加入通话；可在此选择音频设备和控制静音。"
 	}
 	return "在连接配置中开启 voice.enabled，让同一房间内的设备自动加入语音。"
 }

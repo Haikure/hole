@@ -316,7 +316,7 @@ func (a *desktopApp) voiceSummary(c *ui.Context) {
 		})
 		text := "在设置中启用，同一房间自动通话。"
 		if a.snapshot.Voice.Enabled {
-			text = fmt.Sprintf("%d 位成员 · 默认麦克风与扬声器", len(a.snapshot.Voice.Members))
+			text = fmt.Sprintf("%d 位成员 · 可选择麦克风与扬声器", len(a.snapshot.Voice.Members))
 		}
 		label(c, text, 12, muted(a.dark))
 		ui.Spacer(c)

@@ -128,32 +128,42 @@ func (a *desktopApp) voice(c *ui.Context) {
 			}
 			actionButton(c, iconPower, title, false, a.dark, func() { a.setVoiceEnabled(!a.snapshot.Voice.Enabled) })
 		})
-		label(c, voiceIntro(a.snapshot), 12, muted(a.dark))
-		status := "默认麦克风与扬声器尚未打开"
-		if audio != nil {
-			status = audio.Status()
-		}
-		if a.preview {
-			status = "界面预览 · 未打开真实音频设备"
-		}
-		if a.voiceError != "" {
-			status = a.voiceError
-		}
-		label(c, status, 12, ink(a.dark))
-		ui.Row(c).Gap(10).Children(func() {
-			if audio != nil {
-				title, icon := "静音麦克风", iconMic
-				if audio.Muted() {
-					title, icon = "恢复麦克风", iconMuted
-				}
-				actionButton(c, icon, title, true, a.dark, func() { go a.toggleMute() })
-			}
-			actionButton(c, iconRefresh, "重新打开音频", false, a.dark, func() { go a.restartAudio() })
-		})
-		separator(c, a.dark)
-		kicker(c, fmt.Sprintf("房间成员 · %d", len(a.snapshot.Voice.Members)), a.dark)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Column(c).FillWidth().Gap(14).Children(func() {
+				label(c, voiceIntro(a.snapshot), 12, muted(a.dark))
+				status := "麦克风与扬声器尚未打开"
+				if audio != nil {
+					status = audio.Status()
+				}
+				if a.preview {
+					status = "界面预览 · 未打开真实音频设备"
+				}
+				if a.voiceError != "" {
+					status = a.voiceError
+				}
+				label(c, status, 12, ink(a.dark))
+				ui.Row(c).FillWidth().Gap(14).Children(func() {
+					a.voiceDeviceSelect(c, true)
+					a.voiceDeviceSelect(c, false)
+				})
+				if a.audioDevicesLoading {
+					label(c, "正在读取音频设备…", 12, muted(a.dark))
+				} else if a.audioDevicesError != "" {
+					label(c, a.audioDevicesError, 12, ui.Hex("#AA7650"))
+				}
+				ui.Row(c).Gap(10).Children(func() {
+					if audio != nil {
+						title, icon := "静音麦克风", iconMic
+						if audio.Muted() {
+							title, icon = "恢复麦克风", iconMuted
+						}
+						actionButton(c, icon, title, true, a.dark, func() { go a.toggleMute() })
+					}
+					actionButton(c, iconRefresh, "重新打开音频", false, a.dark, func() { go a.restartAudio() })
+					actionButton(c, iconRefresh, "刷新设备", false, a.dark, a.refreshAudioDevices).Disabled(a.audioDevicesLoading || a.preview)
+				})
+				separator(c, a.dark)
+				kicker(c, fmt.Sprintf("房间成员 · %d", len(a.snapshot.Voice.Members)), a.dark)
 				if len(a.snapshot.Voice.Members) == 0 {
 					label(c, "同一房间的设备启用语音后会出现在这里。", 13, muted(a.dark))
 				}

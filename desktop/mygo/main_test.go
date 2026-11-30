@@ -243,13 +243,50 @@ func TestLegacyDesktopBackupConversionKeepsSecretsAndService(t *testing.T) {
 
 func TestPreferencesPersistMotionThemeAndResumeChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	app := &desktopApp{prefsPath: path, dark: true, reduceMotion: true, resumeOnOpen: true, resumeRequest: true}
+	app := &desktopApp{prefsPath: path, dark: true, reduceMotion: true, resumeOnOpen: true, resumeRequest: true,
+		audioInput: voiceAudioDevice{ID: "capture-id", Name: "USB 麦克风"}, audioOutput: voiceAudioDevice{ID: "playback-id", Name: "USB 耳机"}}
 	app.savePreferences()
 
 	loaded := &desktopApp{prefsPath: path}
 	loaded.loadPreferences()
 	if !loaded.dark || !loaded.reduceMotion || !loaded.resumeOnOpen || !loaded.resumeRequest {
 		t.Fatalf("preferences did not persist: %#v", loaded)
+	}
+	if loaded.audioInput != app.audioInput || loaded.audioOutput != app.audioOutput {
+		t.Fatalf("audio device choices did not persist: input=%+v output=%+v", loaded.audioInput, loaded.audioOutput)
+	}
+}
+
+func TestVoiceDeviceSelectionKeepsInputAndOutputIndependent(t *testing.T) {
+	app := &desktopApp{preview: true, reduceMotion: true, snapshot: previewSnapshot(), boardFocus: "voice", audioDesired: true, audioDevicesLoaded: true,
+		audioInputs:  []voiceAudioDevice{{ID: "input-1", Name: "USB 麦克风"}, {ID: "input-2", Name: "USB 麦克风"}},
+		audioOutputs: []voiceAudioDevice{{ID: "output-1", Name: "USB 耳机"}, {ID: "output-2", Name: "USB 耳机"}}}
+	view := ui.NewTester(app.view, 900, 620)
+	click := func(name string) {
+		t.Helper()
+		if err := view.Click(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("语音输入设备")
+	click("USB 麦克风（2）")
+	if app.audioInput.ID != "input-2" || app.audioOutput.ID != "" {
+		t.Fatalf("input selection changed the output: input=%+v output=%+v", app.audioInput, app.audioOutput)
+	}
+	click("语音输出设备")
+	click("USB 耳机（2）")
+	if app.audioInput.ID != "input-2" || app.audioOutput.ID != "output-2" {
+		t.Fatalf("output selection changed the input: input=%+v output=%+v", app.audioInput, app.audioOutput)
+	}
+	app.audioInputs = nil
+	view.Frame()
+	if !view.HasText("USB 麦克风（未连接）") {
+		t.Fatal("a disconnected device must retain its choice and show that it is unavailable")
+	}
+	click("语音输入设备")
+	click("跟随系统默认")
+	if app.audioInput.ID != "" || app.audioOutput.ID != "output-2" || app.currentAudio() != nil {
+		t.Fatal("restoring the default input must preserve the output and keep preview audio closed")
 	}
 }
 

@@ -1,5 +1,8 @@
 package main
 
+// #include <stdlib.h>
+import "C"
+
 import (
 	"fmt"
 	"strings"
@@ -9,6 +12,56 @@ import (
 	"github.com/gen2brain/malgo"
 	"hole/mobile"
 )
+
+type voiceAudioDevice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func listVoiceAudioDevices() (inputs, outputs []voiceAudioDevice, err error) {
+	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法读取音频设备：%w", err)
+	}
+	defer ctx.Free()
+	defer ctx.Uninit()
+	list := func(kind malgo.DeviceType) ([]voiceAudioDevice, error) {
+		devices, err := ctx.Devices(kind)
+		if err != nil {
+			return nil, err
+		}
+		choices := make([]voiceAudioDevice, 0, len(devices))
+		for _, device := range devices {
+			choices = append(choices, voiceAudioDevice{ID: device.ID.String(), Name: device.Name()})
+		}
+		return choices, nil
+	}
+	inputs, err = list(malgo.Capture)
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法读取麦克风列表：%w", err)
+	}
+	outputs, err = list(malgo.Playback)
+	if err != nil {
+		return nil, nil, fmt.Errorf("无法读取扬声器列表：%w", err)
+	}
+	return inputs, outputs, nil
+}
+
+func resolveVoiceAudioDevice(ctx malgo.Context, kind malgo.DeviceType, choice voiceAudioDevice) (*malgo.DeviceID, error) {
+	if choice.ID == "" {
+		return nil, nil
+	}
+	devices, err := ctx.Devices(kind)
+	if err != nil {
+		return nil, err
+	}
+	for _, device := range devices {
+		if device.ID.String() == choice.ID {
+			return &device.ID, nil
+		}
+	}
+	return nil, fmt.Errorf("设备“%s”未连接，请刷新设备列表或选择系统默认", valueOr(choice.Name, "已选择的设备"))
+}
 
 type voiceAudio struct {
 	engine      *mobile.Engine
@@ -25,7 +78,7 @@ type voiceAudio struct {
 	failure     string
 }
 
-func openVoiceAudio(engine *mobile.Engine, muted bool) (*voiceAudio, error) {
+func openVoiceAudio(engine *mobile.Engine, muted bool, input, output voiceAudioDevice) (*voiceAudio, error) {
 	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("无法初始化桌面音频：%w", err)
@@ -39,11 +92,29 @@ func openVoiceAudio(engine *mobile.Engine, muted bool) (*voiceAudio, error) {
 	config.Capture.Channels = 1
 	config.Playback.Format = malgo.FormatS16
 	config.Playback.Channels = 1
+	inputID, err := resolveVoiceAudioDevice(ctx.Context, malgo.Capture, input)
+	if err != nil {
+		a.Close()
+		return nil, fmt.Errorf("无法选择麦克风：%w", err)
+	}
+	outputID, err := resolveVoiceAudioDevice(ctx.Context, malgo.Playback, output)
+	if err != nil {
+		a.Close()
+		return nil, fmt.Errorf("无法选择扬声器：%w", err)
+	}
+	// Pointer allocates C memory; InitDevice copies the IDs into the device.
+	if inputID != nil {
+		config.Capture.DeviceID = inputID.Pointer()
+		defer C.free(config.Capture.DeviceID)
+	}
+	if outputID != nil {
+		config.Playback.DeviceID = outputID.Pointer()
+		defer C.free(config.Playback.DeviceID)
+	}
 	device, err := malgo.InitDevice(ctx.Context, config, malgo.DeviceCallbacks{Data: a.onFrames})
 	if err != nil {
-		_ = ctx.Uninit()
-		ctx.Free()
-		return nil, fmt.Errorf("无法打开默认麦克风和扬声器：%w", err)
+		a.Close()
+		return nil, fmt.Errorf("无法打开麦克风和扬声器：%w", err)
 	}
 	a.device = device
 	if err := device.Start(); err != nil {
@@ -114,7 +185,7 @@ func (a *voiceAudio) Status() string {
 		return "异常：" + a.failure
 	}
 	if a.active.Load() {
-		return "默认麦克风与扬声器已打开"
+		return "麦克风与扬声器已打开"
 	}
 	return "音频设备未启动"
 }
