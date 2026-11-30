@@ -85,4 +85,4 @@ cp -n signing.env.example signing.env
 构建自动生成 Go AAR；工具链和签名要求见 [构建指南](../docs/BUILDING.md)。
 
 模块分为手机 `app`、手表 `wear` 和网络桥接 `corebridge`。
-接入接口见 [mobile API](../mobile/README.md)，共用界面的桌面版本见 [Kotlin 桌面端](../desktop/compose/README.md)。
+接入接口见 [mobile API](../mobile/README.md)，共用 Go 核心的桌面版本见 [MyGo 桌面端](../desktop/mygo/README.md)。

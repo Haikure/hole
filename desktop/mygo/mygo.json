@@ -1,0 +1,16 @@
+{
+  "name": "Hole",
+  "slug": "hole",
+  "identifier": "dev.hole.desktop",
+  "version": "0.1.7",
+  "icon": "../gui/ui/assets/app-icon.png",
+  "main": ".",
+  "webview": false,
+  "linux": {
+    "comment": "Private device network",
+    "categories": [
+      "Network"
+    ],
+    "formats": []
+  }
+}

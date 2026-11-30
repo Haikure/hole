@@ -28,6 +28,11 @@ def desired_files():
     desktop_version = frontend_version("desktop_gui")
     plugin_version = frontend_version("penmods")
 
+    mygo_config = ROOT / "desktop/mygo/mygo.json"
+    mygo_metadata = json.loads(mygo_config.read_text(encoding="utf-8"))
+    mygo_metadata["version"] = desktop_version
+    mygo_text = json.dumps(mygo_metadata, ensure_ascii=False, indent=2) + "\n"
+
     cargo_manifest = ROOT / "desktop/gui/Cargo.toml"
     cargo_text = cargo_manifest.read_text(encoding="utf-8")
     package = re.search(r"(?ms)^\[package\]\n(.*?)(?=^\[|\Z)", cargo_text)
@@ -65,6 +70,7 @@ def desired_files():
     metadata_text = json.dumps(metadata_doc, ensure_ascii=False, indent=2) + "\n"
 
     return {
+        mygo_config: mygo_text,
         cargo_manifest: cargo_text,
         lockfile: lock_text,
         xmake: xmake_text,

@@ -3,29 +3,6 @@
 HOLE_DESKTOP_APPIMAGETOOL_VERSION=1.9.1
 HOLE_DESKTOP_APPIMAGE_RUNTIME_VERSION=20251108
 
-hole_require_desktop_go() {
-  command -v go >/dev/null || { echo '请先安装 Go 1.27.4' >&2; return 1; }
-  [[ "$(go env GOVERSION)" == go1.27.4 ]] || { echo '需要 Go 1.27.4' >&2; return 1; }
-}
-
-hole_load_desktop_toolchain() {
-  local desktop_java_bin
-  : "${HOLE_ROOT:?请先加载 scripts/build-env.sh}"
-  JAVA_HOME=$(python3 "$HOLE_ROOT/desktop/scripts/toolchain.py") || return 1
-  export JAVA_HOME
-  desktop_java_bin="$JAVA_HOME/bin"
-  if command -v cygpath >/dev/null 2>&1; then
-    desktop_java_bin=$(cygpath -u "$desktop_java_bin")
-    # Java's lookup of "bash" on Windows can select the WSL launcher.
-    if [[ -z "${HOLE_DESKTOP_BASH:-}" ]]; then
-      HOLE_DESKTOP_BASH=$(cygpath -m "${BASH:-$(command -v bash)}")
-    fi
-    export HOLE_DESKTOP_BASH
-  fi
-  export PATH="$desktop_java_bin:$PATH"
-  hole_use_project_cache
-}
-
 hole_desktop_appimage_arch() {
   case "$1" in
     amd64|x86_64) printf 'x86_64\n' ;;

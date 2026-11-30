@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | CLI | `./build.sh cli` | `dist/cli/` |
 | stdio 核心宿主 | `./build.sh core` | `dist/core/` |
-| Kotlin 桌面 | `./build.sh desktop` | `dist/desktop/` |
+| MyGo 桌面 | `./build.sh desktop` | `dist/desktop/<goos>-<goarch>/` |
 | 旧 Rust 桌面 | `./build.sh desktop-rust` | `dist/desktop-rust/` |
 | Minecraft Forge 1.20.1 | `./build.sh minecraft` | `dist/minecraft/` |
 | Android 手机 | `./build.sh android` | `dist/android/` |
@@ -17,36 +17,31 @@ PenMods 使用 [插件构建入口](../penmods/README.md#构建)。
 
 ## 工具链
 
-普通构建使用已有工具链，首次在线运行会下载 Go / Cargo / Maven 依赖及 Gradle Wrapper。
+普通构建使用已有工具链，首次在线运行会下载 Go、MyGo CLI、Cargo、Maven 依赖及 Gradle Wrapper。
 
 | 目标 | 要求 |
 | --- | --- |
 | CLI / `core` | Bash、Python 3、Go 1.27.4 |
-| Kotlin 桌面 | Go 1.27.4、完整 JDK 21+、本机 C 编译器；Kotlin 2.4.0 / Compose 1.12.2 |
-| Linux 桌面 | 系统 GCC、appimagetool、本架构 type2-runtime |
-| Windows 桌面 | Git Bash、MinGW-w64 GCC、WiX 3 |
+| MyGo 桌面 | Go 1.27.4、本机 cgo 编译器；Linux 需 GTK 3 开发文件、ALSA、AppIndicator、AppImage 工具与本架构 runtime；Windows 需 MinGW-w64 GCC |
 | 旧 Rust 桌面 | Rust 1.95+ / Cargo；Linux 需 ALSA 开发库和 pkg-config |
 | Minecraft | Linux x64 构建机、Go 1.27.4、JDK 17、Gradle 8、下表 SDK / NDK |
 
-### 桌面
+### MyGo 桌面
 
-Kotlin 桌面只在目标系统和架构上构建，字节码目标为 JVM 21。JDK 须包含 JNI 头文件和 `jmods`，支持完整 JDK 25。
-
-JDK 选择顺序：
-
-1. `HOLE_DESKTOP_JAVA_HOME`。
-2. 合格的 `JAVA_HOME`、`JDK25_HOME` / `JDK21_HOME`。
-3. PATH 和系统常见安装目录。
-
-桌面构建不加载 Android JDK 17。开发任务用 `bash desktop/scripts/gradle.sh <任务>`。
-Linux 可显式准备 AppImage 工具，也可提供 `HOLE_APPIMAGETOOL` / `HOLE_APPIMAGE_RUNTIME`：
+桌面 GUI 使用 MyGo 原生 UI 和共享 Go 核心。桌面构建启用 cgo，只支持在目标系统和架构上构建。
+Linux 需要 GCC、`pkg-config`、GTK 3 开发文件、ALSA 与 AppIndicator 运行库、`appimagetool` 和对应架构的 type2 runtime。Ubuntu 可安装 `gcc pkg-config libgtk-3-dev libasound2-dev libayatana-appindicator3-1 desktop-file-utils`；首次准备 AppImage 工具：
 
 ```bash
 bash desktop/scripts/setup-appimage.sh
 ./build.sh desktop
 ```
 
-工具下载到项目 `.cache/`。旧 Rust 交叉构建需预装目标 Rust target、linker / sysroot 和目标 ALSA 库。
+工具存放在根 `.cache/`。Windows 使用 MinGW-w64 GCC，静态链接编译器运行库，生成免安装 exe；构建跳过安装程序，不需要 NSIS。
+MyGo CLI 位于独立的 `desktop/mygo/tools` 模块，避免把打包工具依赖加入应用依赖图。
+
+Windows 与 Linux 均只交付一个可运行文件，另附 SHA-256 校验文件。文件名和应用元数据使用 `frontends.desktop_gui.version`，嵌入的核心使用 `core.version`。Linux AppImage 打包 GTK、托盘、ALSA 及其依赖和模块，保留宿主 glibc、显示服务与图形驱动；最低 glibc 版本由构建机决定，Actions 使用 Ubuntu 24.04。
+
+可用 `HOLE_APPIMAGETOOL` / `HOLE_APPIMAGE_RUNTIME` 指定已有工具。旧 Rust 交叉构建需预装目标 Rust target、linker / sysroot 和目标 ALSA 库。
 
 ### Android
 
@@ -94,7 +89,7 @@ Minecraft 用 `HOLE_MINECRAFT_JAVA_HOME` / `HOLE_MINECRAFT_GRADLE` 指定已有�
 | `--offline` | 只使用缓存依赖，缺项时报错 |
 | `-h` / `--help` | 显示帮助；无参数时同样显示 |
 
-CLI、`core` 和旧 Rust 可交叉构建；Kotlin 桌面必须匹配宿主。
+CLI、`core` 和旧 Rust 可交叉构建；MyGo 桌面必须匹配宿主。
 Minecraft 一次打包 Windows x64、Linux x64 / ARM64 和 FCL Android ARM64，不接受 `--os` / `--arch`。
 
 显式输出目录和配置文件相对调用目录解析，密钥库相对仓库根目录解析。
@@ -116,12 +111,12 @@ Release 保留 APK / JAR 原名，不上传校验文件；资产 SHA-256 可在 
 | --- | --- |
 | Android | 手机 ARM64 |
 | Wear | 一个 ARM32 + ARM64 APK |
-| Kotlin 桌面 | Linux AMD64 / ARM64、Windows AMD64 |
+| MyGo 桌面 | Linux AMD64 / ARM64、Windows AMD64 |
 | Minecraft | 一个包含全部支持平台核心的 JAR |
 | CLI / `core` | Linux / Windows AMD64 / ARM64 |
 
 手动 `type` 可选 `all/android/wear/desktop/minecraft/core/cli`，`arch` / `os` 只筛选 CLI、`core` 和桌面矩阵。
-Windows ARM64 Kotlin 桌面需本机工具链，尚无 CI runner。PenMods 独立构建。
+Windows ARM64 桌面需本机工具链，尚无 CI runner。PenMods 独立构建。
 
 每个任务单独上传 Artifact，压缩级别为 0；Minecraft Artifact 只含一个 JAR，手机和手表各只含对应 APK。
 模组任务使用 Gradle 8.14.3，执行 `build.sh minecraft`，其中 Gradle `build` 包含 JVM 测试。
@@ -141,13 +136,13 @@ Android 与 Wear 共用以下 Actions secrets：
 | --- | --- |
 | `core.version` | CLI、stdio 宿主、Android AAR |
 | `frontends.android` | 手机与 Wear 的版本名 / 版本码 |
-| `frontends.desktop_gui` | Kotlin 与旧 Rust 桌面 |
+| `frontends.desktop_gui` | MyGo 与旧 Rust 桌面 |
 | `frontends.minecraft` | Minecraft 模组 |
 | `frontends.penmods` | PenMods 插件 |
 | `worker.version` | Worker 软件版本 |
 
-修改后运行 `python3 scripts/sync_versions.py`，同步 Rust 和 PenMods 元数据；
-`--check` 只检查同步状态。Android、Kotlin 桌面、Minecraft 和 Worker 直接读取版本清单。
+修改后运行 `python3 scripts/sync_versions.py`，同步 MyGo、Rust 和 PenMods 元数据；
+`--check` 只检查同步状态。Android、Minecraft 和 Worker 直接读取版本清单。
 
 核心构建标识由提交及核心源码 / 依赖摘要自动生成，与软件版本分别记录。
 
@@ -186,6 +181,7 @@ HOLE_SIGNING_KEY_PASSWORD='KEY_PASSWORD'
 | `.cache/go/`、`.cache/go/pkg/mod/` | GOPATH、模块及 gomobile 工作数据 |
 | `.cache/cargo-home/`、`.cache/cargo-target/` | Rust 依赖与构建 |
 | `.cache/gradle/`、`.cache/gradle-project/` | Gradle 依赖与项目状态 |
+| `.cache/desktop-tools/appimage/` | Linux AppImage 工具与运行时 |
 | `.cache/kotlin/` | Kotlin 状态 |
 | `.cache/tmp/` | 临时文件 |
 | `.cache/python/`、`.cache/xdg/` | Python / XDG 缓存 |
@@ -199,7 +195,7 @@ SDK、NDK、JDK、工具可执行文件和密钥保留在安装位置。
 dist/
   cli/hole-<goos>-<goarch>[.exe]
   core/hole-core-<goos>-<goarch>[.exe]
-  desktop/windows-<goarch>/Hole-<version>.exe
+  desktop/windows-<goarch>/Hole-<version>-windows-<goarch>.exe
   desktop/linux-<goarch>/Hole-<version>-<appimage-arch>.AppImage
   desktop-rust/<goos>-<goarch>/hole-desktop[.exe]
   minecraft/hole-forge-1.20.1-<version>.jar
@@ -207,7 +203,7 @@ dist/
   wear/hole-<version>-wear-release.apk
 ```
 
-CLI、核心宿主、旧 Rust 和模组另有校验文件。Android / Wear 目录还包含 R8 mapping、`build-manifest.json` 和 `SHA256SUMS`。
+CLI、核心宿主、MyGo 桌面、旧 Rust 和模组另有校验文件。Android / Wear 目录还包含 R8 mapping、`build-manifest.json` 和 `SHA256SUMS`。
 构建不会覆盖根目录旧二进制或删除 `android/dist/` 留存包。
 
 ### 优化与自动检查
@@ -215,7 +211,7 @@ CLI、核心宿主、旧 Rust 和模组另有校验文件。Android / Wear 目�
 | 目标 | Release 处理 |
 | --- | --- |
 | CLI / stdio 宿主 | `CGO_ENABLED=0`、`-trimpath`、`-s -w` |
-| Kotlin 桌面 | ProGuard、裁剪 Java 运行时、stripped JNI 库；Windows exe / Linux AppImage |
+| MyGo 桌面 | `-trimpath`、`-s -w`；Windows 免安装单文件 exe / Linux AppImage；Actions 校验产物与原生窗口启动 |
 | 旧 Rust | Cargo Release，压缩嵌入同架构 Go 宿主 |
 | Android / Wear | Go strip、R8、资源收缩、native strip、16 KiB 对齐 |
 
@@ -223,7 +219,7 @@ Android 构建自动检查签名、版本、ABI、设备声明、对齐、核心
 普通构建不运行单元测试或完整 lint；Minecraft 的 Gradle `build` 包含测试。
 
 `desktop/` 和 `cmd/hole-core/` 不属于共享 AAR 的源码摘要输入。
-运行与桥接细节见 [Kotlin 桌面](../desktop/compose/README.md) 和 [stdio 宿主](../desktop/README.md)。
+运行与桥接细节见 [MyGo 桌面](../desktop/mygo/README.md) 和 [stdio 宿主](../desktop/README.md)。
 
 ## 回归测试
 
@@ -238,7 +234,7 @@ Android 构建自动检查签名、版本、ABI、设备声明、对齐、核心
 | 构建脚本 | `python3 -m unittest discover -s scripts -p 'test_build.py'` |
 | 发布工作流 | `python3 -m unittest discover -s scripts -p 'test_release_workflow.py'` |
 | APK 验证脚本 | `python3 -m unittest discover -s android/scripts -p 'verify_apk_test.py'` |
-| Kotlin 桌面 | `bash desktop/scripts/gradle.sh test --tests '完整类名'` |
+| MyGo 桌面 | `(cd desktop/mygo && go test .)`；Linux 产物检查：`xvfb-run -a python3 desktop/mygo/packaging/smoke.py dist/desktop/linux-amd64`（需要 `xvfb xauth x11-utils`） |
 | Minecraft | `bash minecraft/scripts/gradle.sh test --tests '完整类名'` |
 
 Go 保留测试缓存。只有具体并发风险才追加 `-race`；`go vet`、禁用缓存和扩大测试范围也须有对应疑点。

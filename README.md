@@ -37,7 +37,7 @@
 | [CLI](#快速开始) | 命令行，也可运行固定入口和 Hole 中继 | `./build.sh cli` |
 | [Android](android/README.md) | Android 8.0+，ARM64 | `./build.sh android` |
 | [Wear OS](android/wear/README.md) | 独立手表应用，双 ARM ABI | `./build.sh wear` |
-| [桌面](desktop/compose/README.md) | Windows 安装包 / Linux AppImage | `./build.sh desktop` |
+| [桌面](desktop/mygo/README.md) | MyGo 原生 GUI；Windows 免安装 exe / Linux AppImage | `./build.sh desktop` |
 | [旧 Rust 桌面](desktop/README.md) | 保留的 Rust 前端 | `./build.sh desktop-rust` |
 | [PenMods](penmods/README.md) | 词典笔插件 | [插件构建](penmods/README.md#构建) |
 | [Minecraft Forge](minecraft/README.md) | 实验版 1.20.1 联机模组 | `./build.sh minecraft` |

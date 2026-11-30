@@ -15,15 +15,22 @@ TOOL = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
-keys = ("GOCACHE", "GOPATH", "GOMODCACHE", "GRADLE_USER_HOME", "CARGO_HOME", "TMPDIR", "GOPROXY", "GOOS", "GOARCH", "CGO_ENABLED", "HOLE_EMBED_CORE", "HOLE_SIGNING_KEY_ALIAS", "HOLE_SIGNING_STORE_FILE")
+keys = ("GOCACHE", "GOPATH", "GOMODCACHE", "GRADLE_USER_HOME", "CARGO_HOME", "TMPDIR", "GOPROXY", "GOOS", "GOARCH", "CGO_ENABLED", "MYGO_LDFLAGS", "HOLE_EMBED_CORE", "HOLE_SIGNING_KEY_ALIAS", "HOLE_SIGNING_STORE_FILE")
 with open(os.environ["BUILD_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": name, "args": args, "env": {key: os.environ.get(key) for key in keys}}) + "\n")
 if name == "go":
     if args[:1] == ["env"]:
-        values = {"GOVERSION": "go1.27.4", "GOHOSTOS": "linux", "GOHOSTARCH": "amd64"}
+        values = {"GOVERSION": "go1.27.4", "GOHOSTOS": os.environ.get("BUILD_TEST_HOST_OS", "linux"), "GOHOSTARCH": "amd64"}
         print("\n".join(values[key] for key in args[1:]))
     elif args == ["tool", "dist", "list"]:
         print("linux/amd64\nlinux/arm64\nwindows/amd64\ndarwin/arm64")
+    elif args[:3] == ["tool", "mygo", "build"]:
+        if os.environ.get("FAIL_GO"): sys.exit(9)
+        assert "-skip-installer" in args
+        target = args[args.index("-platform") + 1]
+        output = pathlib.Path(args[args.index("-o") + 1]) / target.replace("/", "-")
+        output.mkdir(parents=True)
+        (output / ("Hole.exe" if target.startswith("windows/") else "hole")).write_text("mygo-release-fixture")
     elif args[:1] == ["build"]:
         if os.environ.get("FAIL_GO"): sys.exit(9)
         path = pathlib.Path(args[args.index("-o") + 1])
@@ -89,6 +96,7 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         for relative in (
             "build.sh", "scripts/build-env.sh", "scripts/build_meta.py", "scripts/sync_versions.py", "versions.json",
             "desktop/gui/Cargo.toml", "desktop/gui/Cargo.lock", "penmods/xmake.lua", "penmods/metadata.json",
+            "desktop/mygo/mygo.json",
         ):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +133,7 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         self.log = self.root / "calls.jsonl"
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GO", "HOLE_", "GRADLE_", "FAIL_"))}
         self.env.update(PATH=f"{binary_dir}:/usr/bin:/bin", HOLE_TOOLCHAIN_ENV=str(self.toolchain), BUILD_TEST_LOG=str(self.log))
+        (self.root / "desktop/mygo/tools").mkdir()
 
     def invoke(self, *args, success=True, **env):
         result = subprocess.run(["bash", str(self.root / "build.sh"), *args], cwd=self.temporary.name,
@@ -302,22 +311,29 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         self.assertIsNone(cargo["env"]["GOARCH"])
         self.assertFalse(self.calls("gradlew"))
 
-    def test_compose_desktop_dispatch_does_not_build_stdio_or_load_android(self):
+    def test_mygo_windows_delivers_portable_exe_with_frontend_version_and_preserves_on_failure(self):
         self.toolchain.write_text("exit 93\n")
-        (self.root / "signing.env").write_text("exit 94\n")
-        script = self.root / "desktop/scripts/package.sh"
-        script.parent.mkdir(parents=True)
-        fixture = script.with_suffix(".py")
-        fixture.write_text(TOOL.replace('name = pathlib.Path(sys.argv[0]).name', 'name = "package.sh"'))
-        script.write_text('#!/usr/bin/env bash\nexec python3 "${BASH_SOURCE[0]%.sh}.py" "$@"\n')
-        self.invoke("desktop", "desktop", "--offline", "--os", "linux", "--arch", "amd64")
-        calls = self.calls("package.sh")
+        package = self.root / "dist/desktop/windows-amd64"
+        package.mkdir(parents=True)
+        (package / "old-installer.exe").write_text("old")
+        self.invoke("desktop", "desktop", BUILD_TEST_HOST_OS="windows")
+        versions = json.loads((self.root / "versions.json").read_text())
+        filename = f"Hole-{versions['frontends']['desktop_gui']['version']}-windows-amd64.exe"
+        self.assertEqual({filename, filename + ".sha256"}, {p.name for p in package.iterdir()})
+        calls = [c for c in self.calls("go") if c["args"][:3] == ["tool", "mygo", "build"]]
         self.assertEqual(1, len(calls))
-        self.assertEqual([str(self.root / "dist"), "linux", "amd64"], calls[0]["args"])
-        self.assertEqual("off", calls[0]["env"]["GOPROXY"])
-        self.assertFalse([call for call in self.calls("go") if call["args"][0] == "build"])
-        self.assertFalse(self.calls("cargo"))
+        self.assertEqual("1", calls[0]["env"]["CGO_ENABLED"])
+        self.assertIn(f"hole/core.CoreVersion={versions['core']['version']}", calls[0]["env"]["MYGO_LDFLAGS"])
+        self.assertIn("-extldflags=-static", calls[0]["env"]["MYGO_LDFLAGS"])
+        before = {p.name: p.read_bytes() for p in package.iterdir()}
+        self.invoke("desktop", BUILD_TEST_HOST_OS="windows", FAIL_GO="1", success=False)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in package.iterdir()})
         self.assertFalse(self.calls("gradlew"))
+        self.assertFalse(self.calls("cargo"))
+
+    def test_mygo_rejects_cross_build_before_compilation(self):
+        self.invoke("desktop", "--os", "windows", success=False)
+        self.assertFalse([c for c in self.calls("go") if c["args"][:3] == ["tool", "mygo", "build"]])
 
     def test_desktop_cross_target_and_combined_target_are_deduplicated(self):
         self.invoke("desktop-rust", "core", "--os", "windows", "--arch", "amd64")

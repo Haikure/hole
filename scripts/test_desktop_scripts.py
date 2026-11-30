@@ -18,8 +18,7 @@ class DesktopScriptsTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         for relative in (
-            "scripts/build-env.sh", "desktop/scripts/toolchain.sh", "desktop/scripts/toolchain.py",
-            "desktop/scripts/gradle.sh", "desktop/scripts/setup-appimage.sh",
+            "scripts/build-env.sh", "desktop/scripts/toolchain.sh", "desktop/scripts/setup-appimage.sh",
         ):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -110,50 +109,6 @@ class DesktopScriptsTests(unittest.TestCase):
         result = self.script("setup-appimage.sh", HOLE_BUILD_OFFLINE="1")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("离线模式", result.stderr)
-
-    def prepare_gradle(self):
-        jdk = self.root / "jdk 25"
-        (jdk / "bin").mkdir(parents=True)
-        (jdk / "include").mkdir()
-        (jdk / "jmods").mkdir()
-        (jdk / "release").write_text('JAVA_VERSION="25.0.1"\n')
-        (jdk / "include/jni.h").touch()
-        (jdk / "jmods/java.base.jmod").touch()
-        for name in ("java", "javac", "jlink", "jpackage"):
-            tool = jdk / "bin" / name
-            tool.write_text("#!/bin/sh\nexit 91\n")
-            tool.chmod(0o755)
-        wrapper = self.root / "android/gradlew"
-        wrapper.parent.mkdir()
-        wrapper.write_text('''#!/usr/bin/env bash
-printf '%s\\0' "$@" > "$DESKTOP_TEST_ARGS"
-printf '%s\\n' "$JAVA_HOME" "$GRADLE_USER_HOME" "$TMPDIR" > "$DESKTOP_TEST_ENV"
-exit "${DESKTOP_TEST_EXIT:-0}"
-''')
-        self.env.update(HOLE_DESKTOP_JAVA_HOME=str(jdk), DESKTOP_TEST_ARGS=str(self.root / "args"),
-                        DESKTOP_TEST_ENV=str(self.root / "env"))
-        return jdk
-
-    def test_gradle_entry_selects_jdk_and_project_caches_and_preserves_task_arguments(self):
-        jdk = self.prepare_gradle()
-        result = self.script("gradle.sh", "compileKotlin", "-Pfixture=has spaces", HOLE_BUILD_OFFLINE="1")
-        self.assertEqual(0, result.returncode, result.stderr)
-        arguments = (self.root / "args").read_bytes().decode().rstrip("\0").split("\0")
-        self.assertIn("--offline", arguments)
-        self.assertEqual(["compileKotlin", "-Pfixture=has spaces"], arguments[-2:])
-        self.assertEqual(str(self.root / ".cache/gradle-project-desktop"), arguments[arguments.index("--project-cache-dir") + 1])
-        self.assertEqual([str(jdk), str(self.root / ".cache/gradle"), str(self.root / ".cache/tmp")],
-                         (self.root / "env").read_text().splitlines())
-
-    def test_gradle_failure_exposes_jpackage_log_and_preserves_exit_status(self):
-        self.prepare_gradle()
-        log = self.root / "desktop/compose/build/compose/logs/packageReleaseExe/jpackage-err.txt"
-        log.parent.mkdir(parents=True)
-        log.write_text("packaging error fixture\n")
-        result = self.script("gradle.sh", "packageReleaseExe", DESKTOP_TEST_EXIT="17")
-        self.assertEqual(17, result.returncode)
-        self.assertIn("packaging error fixture", result.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

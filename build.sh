@@ -10,7 +10,7 @@ usage() {
 目标（可组合，重复目标只构建一次）：
   cli                Go CLI，CGO_ENABLED=0、trimpath、-s -w
   core               独立 Go stdio 核心宿主，Release；不需要 Qt
-  desktop            Kotlin Compose，原生 Go 桥接；Windows exe 安装包 / Linux AppImage
+  desktop            MyGo 原生 GUI；Windows 免安装 exe / Linux AppImage
   desktop-rust       旧 Rust + Yororen UI 单文件 GUI，保留 stdio 宿主
   minecraft          Forge 1.20.1 JAR；桌面与 FCL ARM64 核心
   android / phone    Android 手机 Release，ARM64、R8、资源收缩、native strip
@@ -31,9 +31,8 @@ Android 签名使用四个环境变量；已设置的非空变量优先于签名
   HOLE_SIGNING_KEY_ALIAS、HOLE_SIGNING_KEY_PASSWORD
 密钥库相对路径以仓库根目录为基准。脚本不生成或替换签名密钥。
 所有构建缓存固定在仓库 .cache/；SDK、JDK 和签名密钥保留原位置。
-desktop 自动选择已安装的完整 JDK 21+（含 JDK 25）；可用 HOLE_DESKTOP_JAVA_HOME 指定。
-Linux 本机使用系统 GCC；可先运行 bash desktop/scripts/setup-appimage.sh 准备 AppImage 工具。
-也可自行提供 appimagetool 与 HOLE_APPIMAGE_RUNTIME；普通构建不自动下载安装工具。
+MyGo 桌面需要 Go、cgo 和目标系统的 C 编译器；Linux 还需 GTK 3、appimagetool 与本架构 runtime。
+Linux 首次构建可运行 bash desktop/scripts/setup-appimage.sh；也可提供 HOLE_APPIMAGETOOL 与 HOLE_APPIMAGE_RUNTIME。
 
 示例：
   ./build.sh cli --os linux --arch arm64
@@ -45,7 +44,7 @@ EOF
 
 die() { printf '构建失败：%s\n' "$*" >&2; exit 1; }
 need_value() { [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 需要参数"; }
-BUILD_CLI=0 BUILD_CORE=0 BUILD_DESKTOP=0 BUILD_COMPOSE=0 BUILD_ANDROID=0 BUILD_WEAR=0 BUILD_MINECRAFT=0
+BUILD_CLI=0 BUILD_CORE=0 BUILD_DESKTOP=0 BUILD_MYGO=0 BUILD_ANDROID=0 BUILD_WEAR=0 BUILD_MINECRAFT=0
 TARGET_OS="${GOOS:-}" TARGET_ARCH="${GOARCH:-}"
 OUTPUT="$ROOT/dist"
 SIGNING_CONFIG="$ROOT/signing.env"
@@ -55,7 +54,7 @@ add_target() {
   case "$1" in
     cli) BUILD_CLI=1 ;;
     core) BUILD_CORE=1 ;;
-    desktop) BUILD_COMPOSE=1 ;;
+    desktop) BUILD_MYGO=1 ;;
     desktop-rust) BUILD_DESKTOP=1; BUILD_CORE=1 ;;
     minecraft) BUILD_MINECRAFT=1 ;;
     android|phone) BUILD_ANDROID=1 ;;
@@ -79,7 +78,7 @@ while [[ $# -gt 0 ]]; do
     *) add_target "$1"; shift ;;
   esac
 done
-(( BUILD_CLI || BUILD_CORE || BUILD_DESKTOP || BUILD_COMPOSE || BUILD_ANDROID || BUILD_WEAR || BUILD_MINECRAFT )) || die '请选择至少一个构建目标'
+(( BUILD_CLI || BUILD_CORE || BUILD_DESKTOP || BUILD_MYGO || BUILD_ANDROID || BUILD_WEAR || BUILD_MINECRAFT )) || die '请选择至少一个构建目标'
 command -v python3 >/dev/null || die '请安装 Python 3'
 OUTPUT=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve())' "$OUTPUT")
 if [[ -f "$SIGNING_CONFIG" ]]; then
@@ -117,12 +116,6 @@ load_signing() {
   export HOLE_SIGNING_STORE_FILE
   [[ -f "$HOLE_SIGNING_STORE_FILE" ]] || die 'HOLE_SIGNING_STORE_FILE 指定的密钥库不存在'
 }
-
-# Compose selects an installed desktop JDK in a child process, before Android loads JDK 17.
-if (( BUILD_COMPOSE )); then
-  if (( OFFLINE )); then export HOLE_BUILD_OFFLINE=1 GOPROXY=off; fi
-  bash "$ROOT/desktop/scripts/package.sh" "$OUTPUT" "$TARGET_OS" "$TARGET_ARCH"
-fi
 
 if (( BUILD_ANDROID || BUILD_WEAR )); then
   hole_load_android_toolchain
@@ -174,8 +167,67 @@ resolve_desktop_target() {
   fi
 }
 
-if (( BUILD_DESKTOP )); then resolve_desktop_target; fi
+if (( BUILD_DESKTOP || BUILD_MYGO )); then resolve_desktop_target; fi
 if (( BUILD_DESKTOP )); then python3 "$ROOT/scripts/sync_versions.py" --check; fi
+if (( BUILD_MYGO )); then
+  python3 "$ROOT/scripts/sync_versions.py" --check
+  go tool dist list | grep -Fx "$DESKTOP_OS/$DESKTOP_ARCH" >/dev/null || die "Go 不支持桌面目标 $DESKTOP_OS/$DESKTOP_ARCH"
+  [[ "$DESKTOP_OS/$DESKTOP_ARCH" == "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]] || die 'MyGo 桌面音频依赖 cgo，请在目标系统和架构上构建'
+  version=$(python3 "$ROOT/scripts/build_meta.py" version)
+  desktop_version=$(python3 "$ROOT/scripts/build_meta.py" frontend-version desktop_gui)
+  build_id=$(python3 "$ROOT/scripts/build_meta.py" build-id)
+  printf '\n[MyGo Desktop] %s/%s · Release\n' "$DESKTOP_OS" "$DESKTOP_ARCH"
+  if [[ "$DESKTOP_OS" == linux ]]; then
+    source "$ROOT/desktop/scripts/toolchain.sh"
+    hole_load_desktop_appimage_tools "$DESKTOP_ARCH"
+    appimage_arch=$(hole_desktop_appimage_arch "$DESKTOP_ARCH")
+  fi
+  package_parent="$OUTPUT/desktop"
+  package_dir="$package_parent/$DESKTOP_OS-$DESKTOP_ARCH"
+  mkdir -p "$package_parent"
+  (
+    work=$(mktemp -d "$HOLE_CACHE_ROOT/tmp/mygo-build.XXXXXXXX")
+    stage=$(mktemp -d "$package_parent/.$DESKTOP_OS-$DESKTOP_ARCH.XXXXXXXX")
+    backup=""
+    cleanup_mygo() {
+      if [[ -n "$backup" && -d "$backup" && ! -e "$package_dir" ]]; then mv "$backup" "$package_dir"; fi
+      rm -rf -- "$work" "$stage"
+      if [[ -n "$backup" && -d "$backup" ]]; then rm -rf -- "$backup"; fi
+    }
+    trap cleanup_mygo EXIT
+    mygo_ldflags="-s -w -X hole/core.CoreVersion=$version -X hole/core.CoreBuildID=$build_id"
+    if [[ "$DESKTOP_OS" == windows ]]; then mygo_ldflags+=' -extldflags=-static'; fi
+    (
+      cd "$ROOT/desktop/mygo/tools"
+      CGO_ENABLED=1 MYGO_LDFLAGS="$mygo_ldflags" \
+        go tool mygo build -skip-installer -platform "$DESKTOP_OS/$DESKTOP_ARCH" \
+          -o "$work" "$ROOT/desktop/mygo"
+    )
+    if [[ "$DESKTOP_OS" == windows ]]; then
+      package="$stage/Hole-$desktop_version-windows-$DESKTOP_ARCH.exe"
+      cp "$work/$DESKTOP_OS-$DESKTOP_ARCH/Hole.exe" "$package"
+    else
+      package="$stage/Hole-$desktop_version-$appimage_arch.AppImage"
+      appdir="$work/Hole.AppDir"
+      mkdir -p "$appdir/usr/bin"
+      install -m 0755 "$work/$DESKTOP_OS-$DESKTOP_ARCH/hole" "$appdir/usr/bin/hole"
+      install -m 0755 "$ROOT/desktop/mygo/packaging/AppRun" "$appdir/AppRun"
+      install -m 0644 "$ROOT/desktop/mygo/packaging/hole.desktop" "$appdir/hole.desktop"
+      install -m 0644 "$ROOT/desktop/gui/ui/assets/app-icon.png" "$appdir/hole.png"
+      python3 "$ROOT/desktop/mygo/packaging/bundle-linux.py" "$appdir"
+      ARCH="$appimage_arch" "$HOLE_APPIMAGETOOL" --runtime-file "$HOLE_APPIMAGE_RUNTIME" \
+        "$appdir" "$package"
+    fi
+    python3 "$ROOT/scripts/build_meta.py" checksum "$package"
+    if [[ -e "$package_dir" ]]; then
+      backup=$(mktemp -d "$package_parent/.$DESKTOP_OS-$DESKTOP_ARCH.backup.XXXXXXXX")
+      rmdir "$backup"
+      mv "$package_dir" "$backup"
+    fi
+    mv "$stage" "$package_dir"
+    printf 'MyGo Desktop: %s/%s\n' "$package_dir" "$(basename "$package")"
+  )
+fi
 mkdir -p "$OUTPUT"
 
 build_cli() (

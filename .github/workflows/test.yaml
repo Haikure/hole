@@ -1,4 +1,4 @@
-name: Test desktop
+name: Test MyGo desktop
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   desktop:
-    name: Desktop / ${{ matrix.os }} / amd64
+    name: MyGo / ${{ matrix.os }} / amd64
     strategy:
       fail-fast: false
       matrix:
@@ -45,9 +45,8 @@ jobs:
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
-      CARGO_TERM_COLOR: always
       GOTOOLCHAIN: local
       GOWORK: off
       PYTHONUTF8: '1'
@@ -66,40 +65,38 @@ jobs:
         with:
           python-version: '3.x'
 
-      - uses: dtolnay/rust-toolchain@stable
-
       - uses: actions/cache@v5
         with:
           path: |
             .cache/go-build
             .cache/go/pkg/mod
-            .cache/cargo-home
-            .cache/cargo-target
-          key: test-desktop-${{ runner.os }}-${{ hashFiles('go.sum', 'desktop/gui/Cargo.lock') }}
+          key: test-mygo-${{ runner.os }}-${{ hashFiles('go.sum', 'desktop/mygo/go.sum') }}
           restore-keys: |
-            test-desktop-${{ runner.os }}-
+            test-mygo-${{ runner.os }}-
 
-      - name: Install Linux libraries
+      - name: Install Linux compiler
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends pkg-config libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers xvfb libxtst6 python3-pil
+          sudo apt-get install --yes --no-install-recommends gcc
 
-      - name: Set up MSVC
+      - name: Set up Windows C compiler
+        id: mygo_msys2
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        env:
-          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+        uses: msys2/setup-msys2@v2
         with:
-          arch: x64
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
 
       - name: Configure Windows tools
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MYGO_MSYS2_LOCATION: ${{ steps.mygo_msys2.outputs.msys2-location }}
         run: |
-          $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
-          if (-not (Test-Path $linker)) { throw 'MSVC linker is missing' }
-          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $gccBin = Join-Path $env:MYGO_MSYS2_LOCATION 'ucrt64\bin'
+          $gccBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          ('CC=' + (Join-Path $gccBin 'gcc.exe').Replace('\', '/')) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Make python3 available on Windows
         if: runner.os == 'Windows'
@@ -111,41 +108,16 @@ jobs:
             echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Build embedded desktop Release
-        run: bash ./build.sh desktop-rust --os '${{ matrix.os }}' --arch amd64
-
-      - name: Test Rust, platform contracts and Yororen UI data
+      - name: Test MyGo desktop and shared core boundary
         run: |
           set -euo pipefail
           source scripts/build-env.sh
-          core_binary="$PWD/dist/core/hole-core-${{ matrix.os }}-amd64"
-          if [[ '${{ matrix.os }}' == windows ]]; then core_binary+=.exe; fi
-          export HOLE_EMBED_CORE="$core_binary"
-          cd desktop/gui
-          cargo test --locked --release --no-default-features --features embedded-core
+          cd desktop/mygo
+          go test .
 
-      - name: Test Linux window and embedded core lifecycle
+      - name: Test desktop packaging scripts
         if: runner.os == 'Linux'
         run: |
-          source scripts/build-env.sh
-          xvfb-run -a -s '-screen 0 1600x1100x24' /usr/bin/python3 desktop/gui/tests/ui_x11.py dist/desktop-rust/linux-amd64/hole-desktop
-          xvfb-run -a /usr/bin/python3 desktop/gui/tests/embedded_core_linux.py dist/desktop-rust/linux-amd64/hole-desktop
-
-      - name: Test NAT timestamps in UTC, Shanghai and New York
-        run: |
           set -euo pipefail
           source scripts/build-env.sh
-          core_binary="$PWD/dist/core/hole-core-${{ matrix.os }}-amd64"
-          if [[ '${{ matrix.os }}' == windows ]]; then core_binary+=.exe; fi
-          export HOLE_EMBED_CORE="$core_binary"
-          python3 scripts/test_desktop_timezones.py
-
-      - name: Upload tested executable
-        if: success()
-        uses: actions/upload-artifact@v6
-        with:
-          name: tested-desktop-${{ matrix.os }}-amd64
-          path: dist/desktop-rust/${{ matrix.os }}-amd64/
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
+          python3 -m unittest scripts.test_build.BuildTests.test_mygo_windows_delivers_portable_exe_with_frontend_version_and_preserves_on_failure scripts.test_build.BuildTests.test_mygo_rejects_cross_build_before_compilation scripts.test_desktop_scripts

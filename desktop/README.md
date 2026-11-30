@@ -1,6 +1,6 @@
-# 旧 Rust 桌面客户端与 stdio 桥接
+# Rust 桌面客户端与 stdio 桥接
 
-当前桌面入口为 [Kotlin Compose](compose/README.md)。本文描述保留的 Rust 前端，以及 Rust / PenMods 使用的 Go stdio 宿主。
+当前桌面入口为 [MyGo 原生 GUI](mygo/README.md)。本文描述的 Rust 前端作为旧版保留；Rust / PenMods 继续使用下方 Go stdio 宿主。
 
 ```mermaid
 flowchart LR

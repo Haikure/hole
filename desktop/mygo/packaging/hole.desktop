@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hole
+Comment=Private device network
+Exec=AppRun
+Icon=hole
+Terminal=false
+Categories=Network;

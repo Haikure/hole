@@ -74,7 +74,9 @@ if __name__ == "__main__":
         print(core_version())
     elif sys.argv[1:] == ["build-id"]:
         print(core_build_id())
+    elif len(sys.argv) == 3 and sys.argv[1] == "frontend-version":
+        print(frontend_version(sys.argv[2]))
     elif len(sys.argv) == 3 and sys.argv[1] == "checksum":
         write_checksum(sys.argv[2])
     else:
-        sys.exit("Usage: build_meta.py version | build-id | checksum FILE")
+        sys.exit("Usage: build_meta.py version | frontend-version NAME | build-id | checksum FILE")
