@@ -1269,7 +1269,7 @@ test('a socket cannot join again while its first membership write is pending',as
  assert.equal(f.values.has('member:beta'),false);
 });
 
-test('stale room graphs cannot abort current updates or restore old network epochs',async()=>{
+test('stale room graphs cannot abort current updates or restore old network epochs',async t=>{
  const f=fixture(),r=new Room(f.state,{});
  await r.ice.setRoomName('fixture');
  const keys=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
@@ -1287,12 +1287,20 @@ test('stale room graphs cannot abort current updates or restore old network epoc
   return frame;
  };
  const [alpha,beta]=members,old=await signed(alpha,'1','1');
+ const verification=t.mock.method(webcrypto.subtle,'verify');
  assert.equal(await r.control.update([old]),true);
+ const writes=f.counts.puts;
+ assert.equal(await r.control.update([{...old,hops:15}]),false);
+ assert.equal(verification.mock.callCount(),1);
+ assert.equal(f.counts.puts,writes);
  alpha.transport_epoch='2';
  const current=await signed(alpha,'2','2');
  assert.equal(await r.control.update([old,current]),true);
  assert.equal(r.control.nodes.get('alpha').node.transport_epoch,'2');
  await assert.rejects(r.control.update([{...current,signature:Buffer.alloc(64).toString('base64')}]),/signature/);
+ for(const override of [{id:'f'.repeat(32)},{body:Buffer.from('{}').toString('base64')},{target:'beta'},{target_runtime:beta.runtime_id}]) {
+  await assert.rejects(r.control.update([{...current,...override}]),/signature/);
+ }
  assert.equal(r.control.nodes.get('alpha').frame,current);
  const pending=await signed(alpha,'3','2'),other=await signed(beta,'1','1');
  const certificate=r.control.certificate.bind(r.control);
@@ -1593,7 +1601,7 @@ test('panel page serializes logout after a delayed login and reports a failed lo
  assert.equal(offline.$('logout').disabled,false);
 });
 
-test('panel watches only an existing authenticated room and receives event-driven state across hibernation', async () => {
+test('panel watches only an existing authenticated room and receives event-driven state across hibernation', async t => {
  const f=fixture(), r=new Room(f.state,{}), empty=f.socket();
  empty.serializeAttachment({panel:'pending'});
  await r.webSocketMessage(empty,JSON.stringify({type:'watch',token:'room-secret'}));
@@ -1614,6 +1622,19 @@ test('panel watches only an existing authenticated room and receives event-drive
  assert.equal(snapshot.transports.length,1);
  assert.deepEqual(snapshot.transports[0].established,['','']);
  const record=[...r.ice.records.values()][0];
+ const snapshots=t.mock.method(r,'panelSnapshot');
+ const base={transport_id:record.id,transport_generation:record.generation,to_peer_id:'beta'};
+ const description={...base,type:'ice_description',ufrag:'abcd',pwd:'x'.repeat(32)};
+ const end={...base,type:'ice_candidate',end_of_candidates:true};
+ await r.webSocketMessage(a,JSON.stringify({...base,type:'ice_candidate',candidate:'1 1 udp 1 127.0.0.1 12345 typ host'}));
+ await r.webSocketMessage(a,JSON.stringify(description));
+ await r.webSocketMessage(a,JSON.stringify(end));
+ const writes=f.counts.puts,received=b.messages.length;
+ await r.webSocketMessage(a,JSON.stringify(description));
+ await r.webSocketMessage(a,JSON.stringify(end));
+ assert.equal(f.counts.puts,writes);
+ assert.equal(b.messages.length,received+2);
+ assert.equal(snapshots.mock.callCount(),0);
  for(const ws of [a,b]) await r.webSocketMessage(ws,JSON.stringify({type:'transport_established',transport_id:record.id,transport_generation:record.generation,path_type:'direct'}));
  snapshot=watch.messages.at(-1);
  assert.deepEqual(snapshot.transports[0].established,['direct','direct']);
@@ -2161,6 +2182,10 @@ test('hibernation restores generations and replays cached description first',asy
  await r.webSocketMessage(f.a,JSON.stringify({...base,type:'ice_description',ufrag:'abcd',pwd:'x'.repeat(32)}));
  const resumed=new Room(f.state,{});const before=f.b.messages.length;await resumed.webSocketMessage(f.b,JSON.stringify({type:'transport_sync'}));
  const messages=f.b.messages.slice(before);assert.equal(messages[0].type,'transport_ready');assert.equal(messages[1].type,'ice_description');assert.equal(messages[2].type,'ice_candidate');assert.equal(messages[0].transport_generation,'1');
+ const writes=f.counts.puts;
+ await resumed.webSocketMessage(f.a,JSON.stringify({...base,type:'ice_description',ufrag:'abcd',pwd:'x'.repeat(32)}));
+ assert.equal(f.counts.puts,writes);
+ assert.equal(f.b.messages.at(-1).type,'ice_description');
 });
 test('zero online members preserves room authentication and transport records',async()=>{
  const f=await pair();await f.r.webSocketClose(f.a);f.a.closed=true;await f.r.webSocketClose(f.b);f.b.closed=true;
@@ -2277,6 +2302,40 @@ test('TURN requests coalesce and cached credentials survive broker reconstructio
  const responses=await Promise.all([broker.fetch(request()),broker.fetch(request()),broker.fetch(request())]);const bodies=await Promise.all(responses.map(r=>r.text()));assert.equal(calls,1);assert.equal(new Set(bodies).size,1);assert.ok(!bodies[0].includes('MASTER_ONLY'));
  await new TurnBroker(f.state,env).fetch(request());assert.equal(calls,1);
  }finally{globalThis.fetch=original}
+});
+test('TURN cached replies bypass saturated issuance slots and failures release capacity',async t=>{
+ const f=fixture(),broker=new TurnBroker(f.state,{TURN_KEY_ID:'key',TURN_KEY_API_TOKEN:'test-token'});
+ const request=device=>new Request('https://turn-broker/credentials',{method:'POST',body:JSON.stringify({room:'r',device,ttl:21600})});
+ const upstream=t.mock.method(globalThis,'fetch',async()=>Response.json(payload));
+ assert.equal((await broker.fetch(request('cached'))).status,200);
+ const releases=[];
+ let started;
+ const allStarted=new Promise(resolve=>{started=resolve;});
+ upstream.mock.mockImplementation(()=>new Promise(resolve=>{
+  releases.push(resolve);
+  if(releases.length===8)started();
+ }));
+ const pending=Array.from({length:8},(_,i)=>broker.fetch(request('new-'+i)));
+ try {
+  await allStarted;
+  const writes=f.counts.puts;
+  assert.equal((await broker.fetch(request('cached'))).status,200);
+  assert.equal(f.counts.puts,writes);
+  assert.equal((await broker.fetch(request('overflow'))).status,429);
+  assert.equal(f.counts.puts,writes);
+  const coalesced=broker.fetch(request('new-0'));
+  // Let the duplicate request join while all issuance slots remain occupied.
+  await broker.fetch(request('cached'));
+  releases.forEach((release,i)=>release(i===0?new Response(null,{status:503}):Response.json(payload)));
+  assert.deepEqual((await Promise.all(pending)).map(r=>r.status),[503,200,200,200,200,200,200,200]);
+  assert.equal((await coalesced).status,503);
+  assert.equal(upstream.mock.callCount(),9);
+  upstream.mock.mockImplementation(async()=>Response.json(payload));
+  assert.equal((await broker.fetch(request('overflow'))).status,200);
+ } finally {
+  for(const release of releases)release(new Response(null,{status:503}));
+  await Promise.all(pending);
+ }
 });
 test('TURN unavailable is explicit and never returns fake empty credentials',async()=>{const f=fixture();const r=await new TurnBroker(f.state,{}).fetch(new Request('https://turn-broker/credentials',{method:'POST',body:'{}'}));assert.equal(r.status,503);assert.equal((await r.json()).code,'relay_unavailable')});
 test('late TURN response is discarded after requesting socket is replaced',async()=>{

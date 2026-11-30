@@ -271,13 +271,14 @@ export class RoomICE {
   async setRoomName(name) {
     if (!this.roomName && name) { this.roomName = name; await this.state.storage.put("room_name", name); }
   }
-  async persist(record) {
+  async persist(record, panelChanged = true) {
     if(record[relayParent]) {
       const parent=record[relayParent];
       if(!parent.upgrade?.bootstrap) return;
       parent.upgrade.active=snapshot(record);
       record=parent;
     }
+    if (panelChanged) this.room.panelDirty = true;
     await this.state.storage.put(`transport:${record.id}`, record);
   }
   nextGeneration(record) {
@@ -632,6 +633,7 @@ export class RoomICE {
           this.revokePeerRelay(record);
           for (const [own, peer] of [[a, record.b], [b, record.a]]) if (own) send(own.ws, {type:'peer_state',peer_device:peer,transport_id:record.id,reason:'revoked'});
           this.records.delete(key);
+          this.room.panelDirty = true;
           await this.state.storage.delete(`transport:${record.id}`);
           continue;
         }
@@ -668,7 +670,7 @@ export class RoomICE {
         record.expires_at = Date.now() + OFFLINE_RETENTION_MS;
         if (resumable) record.resume_until = Date.now() + SIGNAL_RESUME_GRACE_MS;
       }
-      if (removed || record.expires_at <= Date.now()) { this.records.delete(key); await this.state.storage.delete(`transport:${record.id}`); }
+      if (removed || record.expires_at <= Date.now()) { this.records.delete(key); this.room.panelDirty = true; await this.state.storage.delete(`transport:${record.id}`); }
       else if (wasOnline) await this.persist(record);
     }
     await this.scheduleCleanup();
@@ -879,7 +881,7 @@ export class RoomICE {
     if (record.profile === FIXED_PROFILE) { fault(ws, 'invalid_phase', '固定入口连接不接受 ICE 消息', message); return true; }
     if (message.to_peer_id !== peerName) { fault(ws, "transport_not_authorized", "ICE 消息目标不属于该传输", message); return true; }
     const cached = record.ice[name] ?? { candidates: [], candidate_bytes: 0 };
-    let outgoing;
+    let outgoing, changed = true;
     if(message.type==='nat_punch') {
       const index=record.a===name?0:1, p=message.punch;
       const starting=['start_probe','start_ready'].includes(p?.kind);
@@ -996,8 +998,9 @@ export class RoomICE {
       if (typeof message.ufrag !== "string" || !/^[A-Za-z0-9+/_=-]{4,256}$/.test(message.ufrag) || typeof message.pwd !== "string" || message.pwd.length < 22 || message.pwd.length > 256) { fault(ws,"invalid_ice_description","ICE 描述格式无效",message); return true; }
       const description = { ufrag: message.ufrag, pwd: message.pwd };
       if (cached.description && !same(cached.description, description)) { fault(ws,"invalid_ice_description","同一代次的 ICE 凭据已固定",message); return true; }
+      changed = !cached.description;
       cached.description = description; outgoing = { type: message.type, ...description };
-    } else if (message.end_of_candidates === true) { cached.end = true; outgoing = { type: message.type, end_of_candidates: true }; }
+    } else if (message.end_of_candidates === true) { changed = !cached.end; cached.end = true; outgoing = { type: message.type, end_of_candidates: true }; }
     else {
       const candidate = message.candidate;
       if (typeof candidate !== "string" || candidate.length > 2048 || candidate.length < 10 || /[\r\n]/.test(candidate)) { fault(ws,"invalid_ice_candidate","ICE 候选格式无效",message); return true; }
@@ -1006,7 +1009,10 @@ export class RoomICE {
       if (cached.end || cached.candidates.length >= MAX_CANDIDATES || cached.candidate_bytes + candidate.length > 16*1024) { fault(ws,"candidate_limit","ICE 候选达到本代次上限",message); return true; }
       cached.candidates.push(candidate); cached.candidate_bytes += candidate.length; outgoing = { type: message.type, candidate };
     }
-    record.ice[name] = cached; await this.persist(record);
+    record.ice[name] = cached;
+    // Candidates, credentials and NAT diagnostics do not change the panel.
+    // Repeated descriptions/end markers still replay to the peer without a write.
+    if (changed) await this.persist(record, message.type === 'nat_punch');
     const peer = this.member(peerName); if (peer) send(peer.ws, { ...outgoing, transport_id: record.id, transport_generation: record.generation, peer_device: name });
     return true;
   }
@@ -1057,7 +1063,7 @@ export function validateTurnResponse(data) {
 }
 
 export class TurnBroker {
-  constructor(state, env) { this.state = state; this.env = env; this.inflight = new Map(); }
+  constructor(state, env) { this.state = state; this.env = env; this.inflight = new Map(); this.issuing = 0; }
   async scheduleAt(at) {
     const current = await this.state.storage.getAlarm?.();
     if (current == null || current > at) await this.state.storage.setAlarm(at);
@@ -1075,7 +1081,6 @@ export class TurnBroker {
     const key=JSON.stringify([identityKey,ttl,RELAY_POLICY,"standard-ports-first"]);
     let job=this.inflight.get(key);
     if (!job) {
-      if(this.inflight.size>=8)return Response.json({code:"turn_rate_limited"},{status:429});
       job=this.issue(key,ttl,identityKey,input.room);this.inflight.set(key,job);
     }
     try{return Response.json(await job);}catch(error){return Response.json({code:error?.message==="rate_limited"?"turn_rate_limited":"relay_unavailable"},{status:error?.message==="rate_limited"?429:503});}
@@ -1084,30 +1089,33 @@ export class TurnBroker {
   async issue(key,ttl,identityKey,room) {
     const keyID=this.env.TURN_KEY_ID, policy=this.env.TURN_POLICY_VERSION??"1";
     const digest=async text=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)))].map(n=>n.toString(16).padStart(2,"0")).join("");
-    const deviceHash=await digest(identityKey), roomHash=await digest(room);
-    const encoded=new TextEncoder().encode(key);
-    const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",encoded))].map(n=>n.toString(16).padStart(2,"0")).join("");
-    const storageKey=`turn_cache:${hash}`, now=Date.now();
+    const storageKey=`turn_cache:${await digest(key)}`, now=Date.now();
     const cached=await this.state.storage.get(storageKey);
     if(cached&&cached.refresh_at>now+30_000)return cached;
-    await this.state.storage.transaction(async tx=>{
-      const take=async(k,window,limit)=>{let r=await tx.get(k);const w=Math.floor(now/window);if(!r||r.window!==w)r={window:w,count:0};if(r.count>=limit)throw new Error("rate_limited");r.count++;r.expire_at=now+window*2;await tx.put(k,r);};
-      await take("turn_rate:global",60_000,60);await take(`turn_rate:room:${roomHash}`,60_000,30);await take(`turn_rate:device:${deviceHash}`,300_000,3);
-    });
-    // Global/room rate rows expire first. The alarm subsequently schedules the
-    // next actual expiry instead of scanning a six-hour cache every five minutes.
-    await this.scheduleAt(now+120_000);
-    const response=await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyID)}/credentials/generate-ice-servers`,{
-      method:"POST",headers:{Authorization:`Bearer ${this.env.TURN_KEY_API_TOKEN}`,"Content-Type":"application/json"},body:JSON.stringify({ttl}),signal:AbortSignal.timeout(6000),
-    });
-    if(!response.ok)throw new Error("TURN API failed");
-    const data=await response.text();if(data.length>64*1024)throw new Error("TURN API response limit");
-    const ice_servers=validateTurnResponse(JSON.parse(data));
-    if(this.env.TURN_KEY_ID!==keyID||(this.env.TURN_POLICY_VERSION??"1")!==policy)throw new Error("key changed");
-    const result={ice_servers,expire_at:now+ttl*1000,refresh_at:now+Math.floor(ttl*1000*0.8)};
-    await this.state.storage.put(storageKey,result);
-    await this.scheduleAt(result.expire_at);
-    return result;
+    // Cached replies and coalesced callers do not consume issuance slots.
+    if(this.issuing>=8)throw new Error("rate_limited");
+    this.issuing++;
+    try {
+      const [deviceHash,roomHash]=await Promise.all([digest(identityKey),digest(room)]);
+      await this.state.storage.transaction(async tx=>{
+        const take=async(k,window,limit)=>{let r=await tx.get(k);const w=Math.floor(now/window);if(!r||r.window!==w)r={window:w,count:0};if(r.count>=limit)throw new Error("rate_limited");r.count++;r.expire_at=now+window*2;await tx.put(k,r);};
+        await take("turn_rate:global",60_000,60);await take(`turn_rate:room:${roomHash}`,60_000,30);await take(`turn_rate:device:${deviceHash}`,300_000,3);
+      });
+      // Global/room rate rows expire first. The alarm subsequently schedules the
+      // next actual expiry instead of scanning a six-hour cache every five minutes.
+      await this.scheduleAt(now+120_000);
+      const response=await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyID)}/credentials/generate-ice-servers`,{
+        method:"POST",headers:{Authorization:`Bearer ${this.env.TURN_KEY_API_TOKEN}`,"Content-Type":"application/json"},body:JSON.stringify({ttl}),signal:AbortSignal.timeout(6000),
+      });
+      if(!response.ok)throw new Error("TURN API failed");
+      const data=await response.text();if(data.length>64*1024)throw new Error("TURN API response limit");
+      const ice_servers=validateTurnResponse(JSON.parse(data));
+      if(this.env.TURN_KEY_ID!==keyID||(this.env.TURN_POLICY_VERSION??"1")!==policy)throw new Error("key changed");
+      const result={ice_servers,expire_at:now+ttl*1000,refresh_at:now+Math.floor(ttl*1000*0.8)};
+      await this.state.storage.put(storageKey,result);
+      await this.scheduleAt(result.expire_at);
+      return result;
+    } finally { this.issuing--; }
   }
   async alarm(){
     const entries=await this.state.storage.list({prefix:"turn_cache:"});const now=Date.now();

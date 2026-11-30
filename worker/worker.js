@@ -101,6 +101,7 @@ export class Room {
     this.roomToken = null;
     this.loaded = false;
     this.panelLast = '';
+    this.panelDirty = true;
   }
 
   async fetch(request) {
@@ -165,8 +166,8 @@ export class Room {
     for (const ws of this.state.getWebSockets()) {
       const name = memberName(ws);
       if (name === null || this.members.has(name)) continue;
-      const member = await this.state.storage.get(memberKey(name));
-      if (member && this.registered.has(name)) {
+      const member = this.registered.get(name)?.member;
+      if (member) {
         const entry = { ws, member };
         this.members.set(name, entry);
         this.registered.set(name, entry);
@@ -459,10 +460,12 @@ export class Room {
       return attachment.panel === 'watching';
     });
     if (!watchers.length) { this.panelLast = ''; return; }
+    if (!this.panelDirty && this.panelLast) return;
     const snapshot = this.panelSnapshot(), serialized = JSON.stringify(snapshot);
+    this.panelDirty = false;
     if (serialized === this.panelLast) return;
     this.panelLast = serialized;
-    for (const ws of watchers) send(ws, snapshot);
+    for (const ws of watchers) { try { ws.send(serialized); } catch {} }
   }
 
   // attachment may already be gone when the close callback arrives. Keep
@@ -503,7 +506,10 @@ export class Room {
       keys.push(memberKey(name));
     }
     if (keys.length) await this.state.storage.delete(keys);
-    if (graphChanged) await this.state.storage.put('room_nodes', [...this.control.nodes.values()].map(value => value.frame));
+    if (graphChanged) {
+      this.panelDirty = true;
+      await this.state.storage.put('room_nodes', [...this.control.nodes.values()].map(value => value.frame));
+    }
   }
 
   // room_members remains the legacy string list in joined messages. Voice

@@ -102,6 +102,7 @@ Worker 版本由根 `versions.json` 的 `worker.version` 定义。
 ## TURN broker
 
 broker 通过全局 Durable Object 缓存短期凭据并合并在途请求。
+有效缓存直接返回，不占用签发并发名额；只有需要实际签发凭据的请求计入并发和频率限制。
 
 | 项目 | 值 |
 | --- | --- |

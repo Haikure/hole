@@ -149,6 +149,10 @@ export class RoomControl {
 
   async acceptNode(frame, member, nodes = this.nodes) {
     if (!frame || frame.room !== this.room.ice.roomName || frame.origin !== member.device_name || frame.runtime !== member.runtime_id || frame.kind !== 'node' || !/^[a-f0-9]{32}$/.test(frame.id ?? '') || !Number.isInteger(frame.hops) || frame.hops < 0 || frame.hops > MAX_HOPS || JSON.stringify(frame).length > MAX_FRAME || frame.certificate !== member.certificate) throw new Error('invalid room node envelope');
+    const previous = nodes.get(member.device_name);
+    // Only an exact, previously authenticated envelope may bypass verification.
+    // Hops are mutable in transit and are checked separately above.
+    if (previous && ['room', 'id', 'origin', 'runtime', 'target', 'target_runtime', 'kind', 'body', 'certificate', 'signature'].every(key => frame[key] === previous.frame[key])) return false;
     const key = await this.certificate(member);
     if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key.verify, unb64(frame.signature, 64), roomSigningBytes(frame))) throw new Error('invalid room node signature');
     const node = JSON.parse(decoder.decode(unb64(frame.body)));
@@ -161,7 +165,6 @@ export class RoomControl {
     }
     const current = this.room.registered.get(member.device_name)?.member;
     if (!current || current.runtime_id !== member.runtime_id || current.cert_fingerprint !== member.cert_fingerprint || current.core_version !== node.core_version || BigInt(node.transport_epoch) < BigInt(current.transport_epoch)) return false;
-    const previous = nodes.get(member.device_name);
     if (previous?.node.runtime_id === node.runtime_id && BigInt(previous.node.revision) >= BigInt(node.revision)) return false;
     nodes.set(member.device_name, { node, frame });
     return true;
@@ -208,7 +211,7 @@ export class RoomControl {
 
   component(device) {
     const members = new Set([device]), queue = [device];
-    while (queue.length) for (const next of this.neighbours(queue.shift())) if (!members.has(next)) { members.add(next); queue.push(next); }
+    for (let i = 0; i < queue.length; i++) for (const next of this.neighbours(queue[i])) if (!members.has(next)) { members.add(next); queue.push(next); }
     return [...members].sort();
   }
 
@@ -218,8 +221,9 @@ export class RoomControl {
   }
 
   rebuild() {
+    this.room.panelDirty = true;
     const active = new Set();
-    for (const [device] of this.room.registered) if (this.direct(device)) for (const peer of this.component(device)) active.add(peer);
+    for (const [device] of this.room.registered) if (!active.has(device) && this.direct(device)) for (const peer of this.component(device)) active.add(peer);
     this.room.members.clear();
     for (const device of active) {
       const entry = this.room.registered.get(device);
@@ -248,8 +252,9 @@ export class RoomControl {
       group_id: groups.find(group => group.members.includes(member.device_name))?.group_id ?? member.device_name,
     })).sort((a, b) => a.device_name.localeCompare(b.device_name));
     const links = [];
-    for (const [device, value] of this.nodes) if (this.room.members.has(device)) for (const link of value.node.neighbours) {
-      if (device < link.peer_id && this.neighbours(device).includes(link.peer_id)) links.push({ from: device, to: link.peer_id, transport_id: link.transport_id, generation: link.generation });
+    for (const [device, value] of this.nodes) if (this.room.members.has(device)) {
+      const neighbours = new Set(this.neighbours(device));
+      for (const link of value.node.neighbours) if (device < link.peer_id && neighbours.has(link.peer_id)) links.push({ from: device, to: link.peer_id, transport_id: link.transport_id, generation: link.generation });
     }
     return { worker_version: WORKER_VERSION, members, groups, links };
   }
