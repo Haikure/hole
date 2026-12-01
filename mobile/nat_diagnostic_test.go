@@ -25,7 +25,7 @@ func (waitingNATPlatform) ListenPacket(ctx context.Context, _, _ string) (net.Pa
 
 func TestManualNATEventsWhileStopped(t *testing.T) {
 	sink := natEventSink{events: make(chan string, 32)}
-	e := newEngine(sink, waitingNATPlatform{})
+	e := newEngine(sink, waitingNATPlatform{}, core.DevicePlatformPhone)
 	defer e.Close()
 	if err := e.StartNATProbe(`{"nat_stun_urls":["stun:127.0.0.1:9"]}`); err != nil {
 		t.Fatal(err)

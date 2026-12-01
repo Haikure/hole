@@ -127,7 +127,7 @@ func (e *Engine) execute(run *engineRun, initial Request) {
 }
 
 func (e *Engine) serveCycle(ctx context.Context, run *engineRun, epoch uint64, request Request, manager *sessionManager, identity *tls.Config) error {
-	c := newICECoordinator(ctx, request, e.platform, manager, identity, run.runtimeID, e.transportGeneration,
+	c := newICECoordinator(ctx, request, e.platform, e.devicePlatform, manager, identity, run.runtimeID, e.transportGeneration,
 		func(event Event) { e.agentEventEpoch(run, &epoch, event) }, func(network NetworkSnapshot) {
 			e.mu.Lock()
 			if e.run == run && run.epoch == epoch && ctx.Err() == nil {

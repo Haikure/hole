@@ -241,6 +241,7 @@ export class RoomControl {
     }
     const members = [...this.room.members.values()].map(({ member }) => ({
       device_name: member.device_name, voice: member.voice === true, runtime_id: member.runtime_id,
+      ...(member.platform ? { platform: member.platform } : {}),
       // Bound the signed directory even when all 16 devices declare 64 maps.
       // Only explicitly advertised names/protocols/kinds are discoverable.
       services: discoverableServices(member.provide),

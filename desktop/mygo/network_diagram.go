@@ -366,7 +366,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					p.Fill(ui.Rect{X: hub.X - 11, Y: hub.Y - 11, W: 22, H: 22}, col.Alpha(.14), 6)
 					icon := iconServer
 					if peer.PathType == "peer_relay" {
-						icon = iconMonitor
+						icon = a.deviceIcon(peer.RelayDevice, "")
 					}
 					p.Icon(icon, ui.Rect{X: hub.X - 7, Y: hub.Y - 7, W: 14, H: 14}, col)
 					if !mini {
@@ -384,9 +384,9 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					}
 				}
 				diagramDisc(p, end, 18+motion.focus*5, col.Alpha(.07))
-				diagramDisc(p, end, 11+motion.focus*2, col.Alpha(.14))
-				diagramDisc(p, end, 7, paper(dark))
-				diagramDisc(p, end, 4.5+motion.focus, col)
+				diagramDisc(p, end, 14+motion.focus*2, col.Alpha(.14))
+				diagramDisc(p, end, 11, paper(dark))
+				p.Icon(a.deviceIcon(peer.PeerID, peer.Platform), ui.Rect{X: end.X - 8, Y: end.Y - 8, W: 16, H: 16}, col)
 				if !reduced && packetCount(motion.upload) > 0 {
 					arrival := float32(cycle(motion.sendPhase * float64(packetCount(motion.upload))))
 					if arrival < .22 {
@@ -445,7 +445,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 				hub, _ := node.route.at(node.route.relayAt, 0)
 				p.Fill(ui.Rect{X: hub.X - 13, Y: hub.Y - 13, W: 26, H: 26}, paper(dark), 8)
 				p.Fill(ui.Rect{X: hub.X - 10, Y: hub.Y - 10, W: 20, H: 20}, node.color.Alpha(.18), 6)
-				p.Icon(iconMonitor, ui.Rect{X: hub.X - 7, Y: hub.Y - 7, W: 14, H: 14}, node.color)
+				p.Icon(a.deviceIcon(node.peer.RelayDevice, ""), ui.Rect{X: hub.X - 7, Y: hub.Y - 7, W: 14, H: 14}, node.color)
 				if !mini {
 					p.Text(hub.X+22, hub.Y-6, "转发节点", 9, node.color)
 				}
@@ -461,7 +461,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 				size = 18
 			}
 			diagramDisc(p, start, size, ink(dark))
-			p.Icon(iconMonitor, ui.Rect{X: start.X - 9, Y: start.Y - 9, W: 18, H: 18}, paper(dark))
+			p.Icon(platformIcon(a.snapshot.Platform), ui.Rect{X: start.X - 9, Y: start.Y - 9, W: 18, H: 18}, paper(dark))
 			if !mini {
 				p.Text(start.X-13, start.Y+29, "本机", 12, ink(dark))
 				p.Text(start.X-27, start.Y+49, "带宽总览", 9, muted(dark))

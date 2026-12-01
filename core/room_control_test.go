@@ -70,7 +70,7 @@ func roomTestCoordinator(t *testing.T, device string) *iceCoordinator {
 	}
 	r := iceFixtureRequest("ws://fixture.invalid/ws", device)
 	r.Config.Room = "room-control-test"
-	c := newICECoordinator(context.Background(), r, DefaultPlatform{}, nil, identity, strings.Repeat(device, 32), 1, func(Event) {}, func(NetworkSnapshot) {})
+	c := newICECoordinator(context.Background(), r, DefaultPlatform{}, DevicePlatformCLI, nil, identity, strings.Repeat(device, 32), 1, func(Event) {}, func(NetworkSnapshot) {})
 	t.Cleanup(c.cancel)
 	c.room.workerVersion = "1.1.0"
 	c.room.workerKey = &identity.Certificates[0].PrivateKey.(*ecdsa.PrivateKey).PublicKey
@@ -96,15 +96,16 @@ func TestRoomControlTransportReadyBindsOnlyAcceptedIdentity(t *testing.T) {
 			round := 0
 			ready := iceSignalMessage{
 				SignalMessage:   SignalMessage{Type: "transport_ready", PeerDevice: "b", PeerFingerprint: current.fingerprint},
+				PeerPlatform:    DevicePlatformCLI,
 				PeerCoreVersion: CoreVersion, TransportID: "ab", TransportGeneration: 2, PeerRuntimeID: current.runtimeID,
 				SessionVersion: sessionProtocol, Profile: ProfileICE, InitiatorID: "a", Phase: "direct",
 				RelayPolicy: RelayPolicyUDPTCPTLS, RelayPairing: relayPairingAll, RelayRound: &round,
 				RelayOrder: []string{}, PeerRelayOrder: []string{}, RoomControl: true,
 			}
-			p := &icePeer{coordinator: c, ctx: c.ctx, ready: ready, online: true, closed: tc.closed}
+			p := &icePeer{coordinator: c, ctx: c.ctx, ready: ready, online: true, closed: tc.closed, stats: PeerTransportSnapshot{Platform: DevicePlatformCLI}}
 			c.peers[ready.TransportID] = p
 			c.room.directory["b"] = voiceRoomMember{DeviceName: "b", RuntimeID: current.runtimeID, Certificate: current.room.certificate,
-				CertFingerprint: current.fingerprint, CoreVersion: CoreVersion, TransportEpoch: 1}
+				Platform: DevicePlatformCLI, CertFingerprint: current.fingerprint, CoreVersion: CoreVersion, TransportEpoch: 1}
 			c.room.nodes["b"] = roomNodeRecord{node: roomNode{DeviceName: "b", RuntimeID: current.runtimeID, CoreVersion: CoreVersion,
 				WorkerVersion: "1.1.0", Epoch: 1, Revision: 2, SignalOnline: true, Resident: true}}
 			c.room.peers["ab"] = &roomTestPeer{link: roomLink{PeerID: "b", RuntimeID: current.runtimeID, TransportID: "ab", Generation: 2}}
@@ -112,6 +113,7 @@ func TestRoomControlTransportReadyBindsOnlyAcceptedIdentity(t *testing.T) {
 				t.Fatal("fixture has no signaling route")
 			}
 			next := ready
+			next.PeerPlatform = DevicePlatformMinecraft
 			next.TransportGeneration = 1
 			next.PeerRuntimeID, next.PeerFingerprint = other.runtimeID, other.fingerprint
 			if tc.invalid || tc.closed || tc.accept {
@@ -125,7 +127,7 @@ func TestRoomControlTransportReadyBindsOnlyAcceptedIdentity(t *testing.T) {
 			}
 			member := c.room.directory["b"]
 			if tc.accept {
-				if p.ready.TransportGeneration != 3 || member.RuntimeID != other.runtimeID || member.CertFingerprint != other.fingerprint {
+				if p.ready.TransportGeneration != 3 || member.RuntimeID != other.runtimeID || member.CertFingerprint != other.fingerprint || member.Platform != DevicePlatformMinecraft || p.snapshot().Platform != DevicePlatformMinecraft {
 					t.Fatal("accepted generation did not update both identities")
 				}
 				if _, ok := c.room.nodes["b"]; ok {
@@ -136,7 +138,7 @@ func TestRoomControlTransportReadyBindsOnlyAcceptedIdentity(t *testing.T) {
 			if p.ready.TransportGeneration != 2 || p.ready.PeerRuntimeID != current.runtimeID {
 				t.Fatal("rejected update changed the transport identity")
 			}
-			if member.RuntimeID != current.runtimeID || member.CertFingerprint != current.fingerprint || !c.room.hasSignalVia() {
+			if member.RuntimeID != current.runtimeID || member.CertFingerprint != current.fingerprint || member.Platform != DevicePlatformCLI || p.snapshot().Platform != DevicePlatformCLI || !c.room.hasSignalVia() {
 				t.Fatalf("rejected update changed the directory or signaling route: %+v, %+v", member, c.room.snapshot().SignalVia)
 			}
 		})

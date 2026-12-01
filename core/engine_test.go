@@ -48,7 +48,7 @@ func TestEngineConstructionAndOfflineConfig(t *testing.T) {
 	platform := &offlinePlatform{}
 	e := NewEngine(Options{Platform: platform})
 	defer e.Close()
-	if s := e.Snapshot(); s.Configured || s.EngineState != "stopped" || s.RunRequested || len(s.Mappings) != 0 {
+	if s := e.Snapshot(); s.Configured || s.EngineState != "stopped" || s.RunRequested || len(s.Mappings) != 0 || s.Platform != DevicePlatformCLI {
 		t.Fatalf("initial snapshot: %+v", s)
 	}
 	r := engineRequest()

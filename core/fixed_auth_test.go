@@ -28,7 +28,7 @@ func TestFixedSharedListenerAuthenticatesBeforeRouting(t *testing.T) {
 	r := iceFixtureRequest("ws://127.0.0.1:1", "alpha")
 	r.Config.Transport.FixedEndpoint = fixedEndpoint(t, "udp4")
 	runtime, remoteRuntime := strings.Repeat("a", 32), strings.Repeat("b", 32)
-	c := newICECoordinator(ctx, r, DefaultPlatform{}, nil, serverIdentity, runtime, 1, func(Event) {}, func(NetworkSnapshot) {})
+	c := newICECoordinator(ctx, r, DefaultPlatform{}, DevicePlatformCLI, nil, serverIdentity, runtime, 1, func(Event) {}, func(NetworkSnapshot) {})
 	defer c.close()
 	if err := c.configureFixed(r); err != nil {
 		t.Fatal(err)

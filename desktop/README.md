@@ -27,7 +27,7 @@ flowchart LR
 GUI 需 Rust / Cargo，交叉构建需对应 target、linker / sysroot；缓存统一位于根 `.cache/`。
 工具版本与平台依赖见 [构建指南](../docs/BUILDING.md)。
 
-宿主无运行参数，版本通过 hello 查询。仅查询状态的示例：
+宿主默认上报 `desktop`，嵌入应用可通过 `--platform` 指定 [平台标识](../docs/PROTOCOL.md#设备平台标识)；Minecraft 使用 `--platform Minecraft`。版本通过 hello 查询。仅查询状态的示例：
 
 ```bash
 printf '%s\n' \

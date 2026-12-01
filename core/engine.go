@@ -13,6 +13,8 @@ import (
 )
 
 type Options struct {
+	// DevicePlatform is fixed for this instance; the default is CLI.
+	DevicePlatform DevicePlatform
 	// Only the root CLI opts into operating a relay. Importing a configuration
 	// in a graphical host must never start a forwarding service.
 	AllowRelayServe bool
@@ -63,6 +65,7 @@ type engineRun struct {
 }
 
 type Engine struct {
+	devicePlatform      DevicePlatform
 	allowRelayServe     bool
 	operations          sync.Mutex
 	mu                  sync.Mutex
@@ -101,7 +104,12 @@ func NewEngine(options Options) *Engine {
 	if platform == nil {
 		platform = DefaultPlatform{}
 	}
+	devicePlatform := options.DevicePlatform
+	if !devicePlatform.Valid() {
+		devicePlatform = DevicePlatformCLI
+	}
 	return &Engine{
+		devicePlatform:  devicePlatform,
 		allowRelayServe: options.AllowRelayServe,
 		platform:        platform, events: make(chan Event, capacity),
 		retryNetwork: options.RetryNetwork,
@@ -547,6 +555,7 @@ func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
 	s := Snapshot{
 		APIVersion: APIVersion, SessionProtocol: sessionProtocol, CoreVersion: CoreVersion, CoreBuildID: CoreBuildID,
+		Platform:   e.devicePlatform,
 		Configured: e.request != nil, RunRequested: e.requested,
 		EngineState: e.state, SignalState: e.signal, Generation: e.generation,
 		EventsDropped:       e.dropped,

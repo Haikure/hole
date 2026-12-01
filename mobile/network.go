@@ -25,7 +25,7 @@ func NewEngineWithNetworkProvider(events EventSink, provider NetworkProvider) (*
 		return nil, bridgeError(&core.Fault{Code: "network_provider_missing", Message: "Android 网络接口未初始化"})
 	}
 	platform := &networkPlatform{provider: provider}
-	e := newEngine(events, platform)
+	e := newEngine(events, platform, core.DevicePlatformPhone)
 	e.network = platform
 	return e, nil
 }

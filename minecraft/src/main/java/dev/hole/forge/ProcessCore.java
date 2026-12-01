@@ -19,7 +19,7 @@ final class ProcessCore implements CoreClient {
     private volatile boolean closed;
     ProcessCore(String platform) throws Exception {
         String file=platform+"/hole-core"+(platform.startsWith("windows-")?".exe":"");
-        process=new ProcessBuilder(NativeCore.extract(file,true).toString()).start();
+        process=new ProcessBuilder(NativeCore.extract(file,true).toString(),"--platform","Minecraft").start();
         writer=process.getOutputStream();
         Thread responses=new Thread(this::read,"Hole core responses"); responses.setDaemon(true); responses.start();
         Thread diagnostics=new Thread(()-> { try (InputStream in=process.getErrorStream()) { in.transferTo(OutputStream.nullOutputStream()); } catch(IOException ignored) {} },"Hole core diagnostics");

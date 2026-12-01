@@ -13,6 +13,7 @@ import "C"
 import (
 	"encoding/json"
 	"errors"
+	"hole/core"
 	"hole/mobile"
 	"sync"
 	"unsafe"
@@ -58,9 +59,9 @@ func (androidBinding) LookupIP(host, handle string) (string, error) {
 func hole_mc_open(android C.int) C.uint64_t {
 	var e *mobile.Engine
 	if android != 0 {
-		e, _ = mobile.NewEngineWithNetworkBinding(nil, androidBinding{})
+		e, _ = mobile.NewEngineWithNetworkBindingAndPlatform(nil, androidBinding{}, string(core.DevicePlatformMinecraft))
 	} else {
-		e = mobile.NewEngine(nil)
+		e, _ = mobile.NewEngineWithPlatform(nil, string(core.DevicePlatformMinecraft))
 	}
 	if e == nil {
 		return 0

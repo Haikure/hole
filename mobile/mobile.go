@@ -38,11 +38,21 @@ func Version() int { return core.APIVersion }
 
 // NewEngine does not read credentials or open sockets. Close releases the sink.
 func NewEngine(events EventSink) *Engine {
-	return newEngine(events, nil)
+	return newEngine(events, nil, core.DevicePlatformDesktop)
 }
 
-func newEngine(events EventSink, platform core.Platform) *Engine {
-	e := &Engine{engine: core.NewEngine(core.Options{Platform: platform, RetryNetwork: true}), sink: events, pumpDone: make(chan struct{})}
+// NewEngineWithPlatform selects the host application without changing network
+// behavior. Android network hosts use the binding constructor below instead.
+func NewEngineWithPlatform(events EventSink, platform string) (*Engine, error) {
+	devicePlatform := core.DevicePlatform(platform)
+	if !devicePlatform.Valid() {
+		return nil, bridgeError(&core.Fault{Code: "invalid_platform", Message: "平台标识无效"})
+	}
+	return newEngine(events, nil, devicePlatform), nil
+}
+
+func newEngine(events EventSink, platform core.Platform, devicePlatform core.DevicePlatform) *Engine {
+	e := &Engine{engine: core.NewEngine(core.Options{Platform: platform, DevicePlatform: devicePlatform, RetryNetwork: true}), sink: events, pumpDone: make(chan struct{})}
 	go e.pump()
 	return e
 }

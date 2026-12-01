@@ -96,6 +96,7 @@ type Snapshot struct {
 	APIVersion          int                     `json:"api_version"`
 	SessionProtocol     int                     `json:"session_protocol"`
 	CoreVersion         string                  `json:"core_version"`
+	Platform            DevicePlatform          `json:"platform"`
 	CoreBuildID         string                  `json:"core_build_id,omitempty"`
 	WorkerVersion       string                  `json:"worker_version,omitempty"`
 	Room                *RoomSnapshot           `json:"room,omitempty"`

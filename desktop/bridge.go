@@ -41,7 +41,16 @@ type engine interface {
 // The streams must unblock pending Read/Write calls when Close is called;
 // use the child process's dedicated stdin/stdout pipes, not shared streams.
 func Serve(ctx context.Context, input io.ReadCloser, output io.WriteCloser) error {
-	return serve(ctx, input, output, core.NewEngine(core.Options{RetryNetwork: true}), writeTimeout)
+	return ServeWithPlatform(ctx, input, output, core.DevicePlatformDesktop)
+}
+
+// ServeWithPlatform lets an embedded host identify its application while using
+// the same stdio protocol and shared engine as the desktop host.
+func ServeWithPlatform(ctx context.Context, input io.ReadCloser, output io.WriteCloser, platform core.DevicePlatform) error {
+	if !platform.Valid() {
+		return &core.Fault{Code: "invalid_platform", Message: "平台标识无效"}
+	}
+	return serve(ctx, input, output, core.NewEngine(core.Options{RetryNetwork: true, DevicePlatform: platform}), writeTimeout)
 }
 
 type frame struct {

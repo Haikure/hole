@@ -26,6 +26,7 @@ public class ProcessCoreTest {
             JsonObject snapshot=core.invoke("snapshot",new JsonObject());
             assertFalse(snapshot.get("run_requested").getAsBoolean());
             assertEquals(1,snapshot.get("api_version").getAsInt());
+            assertEquals("Minecraft",snapshot.get("platform").getAsString());
             assertEquals(0,snapshot.getAsJsonArray("mappings").size());
         }
     }

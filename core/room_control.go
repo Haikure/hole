@@ -129,7 +129,7 @@ func newRoomControl(c *iceCoordinator) *roomControl {
 		r.certificate = base64.StdEncoding.EncodeToString(c.identity.Certificates[0].Certificate[0])
 	}
 	r.directory[r.device] = voiceRoomMember{DeviceName: r.device, RuntimeID: r.runtime, CoreVersion: CoreVersion,
-		Certificate: r.certificate, CertFingerprint: c.fingerprint, TransportEpoch: c.networkEpoch.Load()}
+		Platform: c.devicePlatform, Certificate: r.certificate, CertFingerprint: c.fingerprint, TransportEpoch: c.networkEpoch.Load()}
 	return r
 }
 
@@ -734,6 +734,9 @@ func (r *roomControl) installDirectory(message iceSignalMessage, frame *roomFram
 			return false
 		}
 		member.Services = slices.Clone(member.Services)
+		if !member.Platform.Valid() {
+			member.Platform = ""
+		}
 		directory[member.DeviceName] = member
 	}
 	if _, exists := directory[r.device]; !exists {
@@ -756,7 +759,7 @@ func (r *roomControl) installDirectory(message iceSignalMessage, frame *roomFram
 	return true
 }
 
-func (r *roomControl) bindPeer(device, runtime, fingerprint, version string) {
+func (r *roomControl) bindPeer(device, runtime, fingerprint, version string, platform DevicePlatform) {
 	if r == nil || device == "" || runtime == "" || fingerprint == "" {
 		return
 	}
@@ -765,8 +768,12 @@ func (r *roomControl) bindPeer(device, runtime, fingerprint, version string) {
 	if member.RuntimeID != runtime || member.CertFingerprint != fingerprint {
 		delete(r.nodes, device)
 		member.Services = nil
+		member.Platform = ""
 	}
 	member.DeviceName, member.RuntimeID, member.CertFingerprint, member.CoreVersion = device, runtime, fingerprint, version
+	if platform.Valid() {
+		member.Platform = platform
+	}
 	r.directory[device] = member
 	r.mu.Unlock()
 }

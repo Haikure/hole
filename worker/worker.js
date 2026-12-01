@@ -433,7 +433,7 @@ export class Room {
 
   panelSnapshot() {
     const graph = this.control.snapshot();
-    const members = graph.members.map(m => ({ device_name: m.device_name, voice: m.voice, core_version: m.core_version,
+    const members = graph.members.map(m => ({ device_name: m.device_name, ...(m.platform ? { platform: m.platform } : {}), voice: m.voice, core_version: m.core_version,
       signal_online: m.signal_online, signal_recovering: m.signal_recovering, group_id: m.group_id, services: m.services }));
     const transports = [...this.ice.records.values()].filter(r => r.online).map(r => {
       // The candidate owns r's generation during an upgrade. Keep drawing the
@@ -516,7 +516,7 @@ export class Room {
   // clients consume this versioned object snapshot instead.
   async broadcastRoomState() {
     const members = [...this.members.values()]
-      .map(({ member }) => ({ device_name: member.device_name, voice: member.voice === true }))
+      .map(({ member }) => ({ device_name: member.device_name, ...(member.platform ? { platform: member.platform } : {}), voice: member.voice === true }))
       .sort((a, b) => a.device_name.localeCompare(b.device_name));
     for (const { ws, member } of this.members.values()) if (!modernMember(member)) send(ws, { type: "room_state", version: 1, members });
     await this.control.publishSnapshot();
@@ -658,6 +658,7 @@ function matchingPairs(left, right, providersById) {
 function validateJoin(message) {
   if (typeof message.token !== "string" && typeof message.token !== "number") return null;
   if (typeof message.device_name !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.device_name)) return null;
+  if (message.platform !== undefined && !['cli', 'desktop', 'Minecraft', 'phone', 'wear'].includes(message.platform)) return null;
   if (!Array.isArray(message.provide) || !Array.isArray(message.consume) || message.provide.length + message.consume.length > 64) return null;
   const iceFields = iceJoinFields(message);
   if (!iceFields) return null;
@@ -681,6 +682,7 @@ function validateJoin(message) {
     voice: message.voice === true,
     token: String(message.token),
     device_name: message.device_name,
+    ...(message.platform ? { platform: message.platform } : {}),
     device_id: message.device_name,
     provide,
     consume,

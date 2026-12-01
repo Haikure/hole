@@ -14,6 +14,45 @@ import (
 
 const requestJSON = `{"api_version":1,"server_url":"wss://example.invalid/ws","config":{"room":"fixture","password":"PRIVATE_PASSWORD","token":"PRIVATE_TOKEN","device_name":"fixture-device","provide":[],"consume":[]}}`
 
+func TestFacadeDevicePlatforms(t *testing.T) {
+	provider := &fixtureNetworkProvider{}
+	binding := &bindingFixture{}
+	for _, tc := range []struct {
+		name     string
+		platform core.DevicePlatform
+		binding  bool
+		open     func() (*Engine, error)
+	}{
+		{"desktop", core.DevicePlatformDesktop, false, func() (*Engine, error) { return NewEngine(nil), nil }},
+		{"android_provider", core.DevicePlatformPhone, false, func() (*Engine, error) { return NewEngineWithNetworkProvider(nil, provider) }},
+		{"android_binding", core.DevicePlatformPhone, true, func() (*Engine, error) { return NewEngineWithNetworkBinding(nil, binding) }},
+		{"wear", core.DevicePlatformWear, true, func() (*Engine, error) { return NewEngineWithNetworkBindingAndPlatform(nil, binding, "wear") }},
+		{"minecraft", core.DevicePlatformMinecraft, false, func() (*Engine, error) { return NewEngineWithPlatform(nil, "Minecraft") }},
+		{"minecraft_android", core.DevicePlatformMinecraft, true, func() (*Engine, error) { return NewEngineWithNetworkBindingAndPlatform(nil, binding, "Minecraft") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := tc.open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.Close()
+			var snapshot core.Snapshot
+			if err := json.Unmarshal([]byte(e.SnapshotJSON()), &snapshot); err != nil || snapshot.Platform != tc.platform || snapshot.Capabilities.NetworkBinding != tc.binding || snapshot.RunRequested {
+				t.Fatalf("host identity or network binding lost: %+v, %v", snapshot, err)
+			}
+		})
+	}
+	if provider.calls.Load() != 0 {
+		t.Fatal("platform selection enumerated the network")
+	}
+	if e, err := NewEngineWithPlatform(nil, "desktopcore"); err == nil || e != nil {
+		t.Fatal("accepted an unsupported platform")
+	}
+	if e, err := NewEngineWithNetworkBindingAndPlatform(nil, binding, "minecraft"); err == nil || e != nil {
+		t.Fatal("accepted an unsupported Android host platform")
+	}
+}
+
 func TestFacadeAcceptsSharedFixedTransportConfig(t *testing.T) {
 	request := strings.Replace(requestJSON, `"provide":[]`, `"transport":{"fixed_endpoint":{"listen":"0.0.0.0:40000","advertise":"gateway.example:50000"}},"provide":[]`, 1)
 	r, err := parseRequest(request)

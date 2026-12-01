@@ -82,7 +82,8 @@ open class EngineService : Service() {
         data class SetVoiceMuted(val muted: Boolean) : Command
     }
     inner class LocalBinder : Binder() { val service: EngineService get() = this@EngineService }
-    protected open suspend fun createCore(): CoreController = CoreClient(applicationContext)
+    protected open suspend fun createCore(): CoreController =
+        CoreClient(applicationContext, platform = if (BuildConfig.IS_WEAR) "wear" else "phone")
     protected open suspend fun loadSecrets(config: StoredConfig): Pair<String, String> = repository.loadSecrets(config)
 
     fun setUiVisible(owner: Any, visible: Boolean) = synchronized(visibleHosts) {

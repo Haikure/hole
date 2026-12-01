@@ -102,7 +102,7 @@ func newICEPeer(c *iceCoordinator, m iceSignalMessage) *icePeer {
 }
 func newICEPeerWithParent(c *iceCoordinator, m iceSignalMessage, parent *icePeer) *icePeer {
 	ctx, cancel := context.WithCancel(c.ctx)
-	p := &icePeer{coordinator: c, ctx: ctx, cancel: cancel, stats: PeerTransportSnapshot{PeerID: m.PeerDevice, TransportID: m.TransportID, Profile: m.Profile, Voice: m.Voice, State: "connecting"}}
+	p := &icePeer{coordinator: c, ctx: ctx, cancel: cancel, stats: PeerTransportSnapshot{PeerID: m.PeerDevice, Platform: m.PeerPlatform, TransportID: m.TransportID, Profile: m.Profile, Voice: m.Voice, State: "connecting"}}
 	p.activation, p.recorder = &p.activationMu, &p.process
 	if parent != nil {
 		p.parallelParent.Store(parent)
@@ -167,7 +167,12 @@ func (p *icePeer) update(m iceSignalMessage) {
 	p.ready = m
 	p.generationFloor = max(p.generationFloor, m.TransportGeneration)
 	// Keep the room identity ordered with accepted transport generations.
-	p.coordinator.room.bindPeer(m.PeerDevice, m.PeerRuntimeID, m.PeerFingerprint, m.PeerCoreVersion)
+	peerPlatform := m.PeerPlatform
+	if !peerPlatform.Valid() {
+		peerPlatform = ""
+	}
+	p.coordinator.room.bindPeer(m.PeerDevice, m.PeerRuntimeID, m.PeerFingerprint, m.PeerCoreVersion, peerPlatform)
+	p.stats.Platform = peerPlatform
 	p.stats.Profile = m.Profile
 	p.stats.FixedEndpoint, p.stats.ListenerID, p.stats.DialerID = m.FixedEndpoint, m.ListenerID, m.DialerID
 	p.stats.Voice = m.Voice

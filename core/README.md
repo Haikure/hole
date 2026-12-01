@@ -118,6 +118,8 @@ Hole 中继服务仅由根 CLI 通过 `Options.AllowRelayServe` 开放。
 
 默认 `Platform` 使用 Go 网络 API。Android 注入系统 Network、DNS 和 socket 绑定；`Options.RetryNetwork=true` 可等待初始网络恢复。
 
+宿主应用类型由 `Options.DevicePlatform` 设置，默认 `DevicePlatformCLI`。本机和对端类型进入快照，供设备图标使用；字段与取值见 [设备平台标识](../docs/PROTOCOL.md#设备平台标识)。
+
 网络重建保留未改变的监听器、应用 socket、重放窗口和进程证书。
 删除映射、修改目标或身份、停止及进程退出会结束对应会话。资源上限见 [会话恢复](../docs/PROTOCOL.md#可恢复应用会话)。
 

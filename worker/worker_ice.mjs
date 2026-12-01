@@ -579,6 +579,8 @@ export class RoomICE {
     const direction = fixed ? fixedDirection(record) : {};
     const phase = record.peer_relay ? 'peer_relay' : fixed ? "fixed" : record.round_mode ? recordPhase(record, record.round ?? 0, index) : record.phase;
     const ready = { type: "transport_ready", transport_id: record.id, transport_generation: record.generation, profile: record.profile ?? ICE_PROFILE, session_version: 2, phase, relay_policy: fixed ? "" : record.relay_policy ?? "", peer_device: peerName, peer_runtime_id: record.runtime[1-index], peer_fingerprint: record.fingerprints[1-index], runtime_id: record.runtime[index], initiator_id: fixed ? direction.dialer_id : record.a, ...direction, mappings: record.mappings, voice: record.voice === true, live_config: record.live_config === true, voice_revision: record.voice_revision ?? "1", lease_until: String(record.lease_until), retry_after_ms: record.retry_after_ms ?? 0 };
+    const peer = this.room.registered.get(peerName)?.member;
+    if (peer?.runtime_id === ready.peer_runtime_id && peer.platform) ready.peer_platform = peer.platform;
     if (record.local_management) Object.assign(ready, {core_version:record.core_versions[index],peer_core_version:record.core_versions[1-index],worker_version:WORKER_VERSION,room_control:record.room_control===true});
     if (record.voice_group) ready.voice_group = record.voice_group;
     if (record.voice_server) ready.voice_server = record.voice_server;

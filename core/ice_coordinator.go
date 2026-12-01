@@ -42,6 +42,7 @@ type iceCoordinator struct {
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	platform                 Platform
+	devicePlatform           DevicePlatform
 	sessions                 *sessionManager
 	identity                 *tls.Config
 	runtimeID                string
@@ -85,9 +86,10 @@ func (c *iceCoordinator) voiceRuntimePtr() *voiceRuntime {
 	return c.voice
 }
 
-func newICECoordinator(ctx context.Context, r Request, platform Platform, sessions *sessionManager, identity *tls.Config, runtimeID string, epoch uint64, emit func(Event), networkObserved func(NetworkSnapshot)) *iceCoordinator {
+func newICECoordinator(ctx context.Context, r Request, platform Platform, devicePlatform DevicePlatform, sessions *sessionManager, identity *tls.Config, runtimeID string, epoch uint64, emit func(Event), networkObserved func(NetworkSnapshot)) *iceCoordinator {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &iceCoordinator{ctx: ctx, cancel: cancel, platform: platform, sessions: sessions, identity: identity, runtimeID: runtimeID, fingerprint: certFingerprint(identity.Certificates[0]), emit: emit, networkObserved: networkObserved, desired: r, reset: make(chan struct{}, 1), updates: make(chan struct{}, 1), peers: map[string]*icePeer{}, turnState: "pending", turnChanged: make(chan struct{}), voiceMembers: map[string]voiceRoomMember{}, natProbeWake: make(chan struct{}, 1)}
+	c.devicePlatform = devicePlatform
 	if r.Config.Voice.Enabled {
 		c.voice = newConfiguredVoiceRuntime(ctx, r.Config)
 	}
@@ -476,6 +478,7 @@ func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platfor
 	join.VoiceServer = r.Config.Voice.Server
 	join.VoiceForwardOnly = r.Config.Voice.ForwardOnly
 	join.CoreVersion = CoreVersion
+	join.Platform = c.devicePlatform
 	join.Certificate = base64.StdEncoding.EncodeToString(c.identity.Certificates[0].Certificate[0])
 	if c.room != nil {
 		c.room.mu.Lock()

@@ -354,6 +354,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="m3 3 18 18M6 6.5A14 14 0 0 0 2.5 12s3.3 6 9.5 6a11 11 0 0 0 5.5-1.5M10 6.2A10 10 0 0 1 12 6c6.2 0 9.5 6 9.5 6a19 19 0 0 1-2.5 3M10 10a2.8 2.8 0 0 0 4 4"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8m-4-4v4"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><rect x="2" y="16" width="7" height="6" rx="1.5"/><rect x="15" y="16" width="7" height="6" rx="1.5"/><path d="M12 8v4m-6.5 4v-4h13v4"/></symbol>
   <symbol id="i-minecraft" viewBox="0 0 24 24">
     <g stroke="none">
       <path fill="#95643f" d="m2 7 10 5v10L2 17Z"/>
@@ -631,14 +632,18 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     if (record.phases?.every(p => p === 'direct')) return record.direct_stage === 'punch' ? '预测打洞中' : '直连协商中';
     return [...new Set(record.phases || [])].map(phaseLabel).join(' / ') || '等待协商';
   }
-  function deviceIcon(name) {
-    if (/phone|android|iphone|手机/i.test(name)) return 'phone';
-    if (/watch|wear|手表/i.test(name)) return 'watch';
-    if (/server|nas|router|服务器|路由/i.test(name)) return 'server';
-    return 'monitor';
+  function deviceIcon(platform) {
+    switch (platform) {
+      case 'cli': return 'server';
+      case 'desktop': return 'monitor';
+      case 'Minecraft': return 'minecraft';
+      case 'phone': return 'phone';
+      case 'wear': return 'watch';
+      default: return 'device';
+    }
   }
   function memberIcon(member) {
-    return minecraftServices(member).length ? 'minecraft' : deviceIcon(member.device_name);
+    return deviceIcon(member.platform);
   }
   function groupLabel(member) {
     const index = snapshot.groups.findIndex(group => group.group_id === member.group_id);
@@ -747,7 +752,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     node.append(element('i', 'status-dot'), document.createTextNode(label));
     parent.append(node);
   }
-  function peerButton(parent, member, detail, action, iconName = deviceIcon(member)) {
+  function peerButton(parent, member, detail, action, iconName = memberIcon(snapshot.members.find(item => item.device_name === member) || {})) {
     const button = element('button', 'peer-button');
     button.type = 'button';
     button.append(icon(iconName), element('span', '', member), element('small', '', detail));

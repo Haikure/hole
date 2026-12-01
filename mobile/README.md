@@ -21,7 +21,16 @@ engine.close();
 ```
 
 创建实例不联网。`stop` 可重复调用并等待清理，`close` 最终关闭实例。
-Android 使用带 `NetworkBinding` 的构造方法；另两个构造入口保留兼容。
+Android 使用带 `NetworkBinding` 的构造方法；原有构造入口保留兼容。
+
+| 构造方法 | 平台标识 | 网络接入 |
+| --- | --- | --- |
+| `NewEngine` | `desktop` | Go 网络 API |
+| `NewEngineWithNetworkProvider` / `NewEngineWithNetworkBinding` | `phone` | Android 系统网络 |
+| `NewEngineWithPlatform` | 显式指定 | Go 网络 API |
+| `NewEngineWithNetworkBindingAndPlatform` | 显式指定 | Android 系统网络绑定 |
+
+显式平台构造方法返回实例或错误。Minecraft 使用 `Minecraft`，包括 Android 原生核心；Wear 使用带网络绑定的显式平台构造方法，并传入 `wear`。平台在实例生命周期内固定；可用值及快照字段见 [设备平台标识](../docs/PROTOCOL.md#设备平台标识)。
 
 ### 运行请求
 

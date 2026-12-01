@@ -28,11 +28,21 @@ type NetworkBinding interface {
 }
 
 func NewEngineWithNetworkBinding(events EventSink, binding NetworkBinding) (*Engine, error) {
+	return NewEngineWithNetworkBindingAndPlatform(events, binding, string(core.DevicePlatformPhone))
+}
+
+// NewEngineWithNetworkBindingAndPlatform keeps Android network binding while
+// identifying an embedded application such as Minecraft.
+func NewEngineWithNetworkBindingAndPlatform(events EventSink, binding NetworkBinding, platform string) (*Engine, error) {
+	devicePlatform := core.DevicePlatform(platform)
+	if !devicePlatform.Valid() {
+		return nil, bridgeError(&core.Fault{Code: "invalid_platform", Message: "平台标识无效"})
+	}
 	if binding == nil {
 		return nil, bridgeError(fmt.Errorf("network binding is required"))
 	}
 	p := &networkPlatform{provider: binding, binding: binding, bindingEnabled: true, lookupSlots: make(chan struct{}, 4)}
-	e := newEngine(events, p)
+	e := newEngine(events, p, devicePlatform)
 	e.network = p
 	return e, nil
 }

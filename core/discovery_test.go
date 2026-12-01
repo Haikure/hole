@@ -168,7 +168,7 @@ func TestRoomDiscoverySnapshotIsolationAndNewRuntime(t *testing.T) {
 	if c.room.snapshot().Services[0].ID != "world" {
 		t.Fatal("snapshot mutated directory")
 	}
-	c.room.bindPeer("a", "new-runtime", "new-fingerprint", CoreVersion)
+	c.room.bindPeer("a", "new-runtime", "new-fingerprint", CoreVersion, "")
 	if len(c.room.snapshot().Services) != 0 {
 		t.Fatal("new runtime inherited stale services")
 	}

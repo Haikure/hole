@@ -19,8 +19,25 @@
 | `runtime_id` | 本次运行实例 |
 | transport ID / generation | 设备关系 / 连接尝试代次 |
 | `core_version` / `worker_version` | 实际软件版本，用于能力判断 |
+| `platform` | 宿主应用类型，用于设备图标 |
 
 同一进程的证书与应用会话独立于网络路径。服务器、房间、凭据或设备名变化会结束旧运行范围；对端更换证书会清理旧身份的上游会话。
+
+### 设备平台标识
+
+宿主通过 `Options.DevicePlatform` 在创建核心时设置应用类型，配置文件不包含此字段。平台标识独立于操作系统，仅用于展示。
+
+| 宿主 | `platform` | 设备图标 |
+| --- | --- | --- |
+| CLI | `cli` | 服务器 |
+| 桌面 GUI / 独立 stdio 核心 | `desktop` | 电脑 |
+| Minecraft 模组，包括 Android 原生核心 | `Minecraft` | Minecraft 方块 |
+| Android 手机应用 | `phone` | 手机 |
+| Wear OS 应用 | `wear` | 手表 |
+
+`join` 和 `member_update` 携带 `platform`。Worker 保存该字段，并写入签名 `room_state.members[].platform`、`panel_snapshot.members[].platform` 和 `transport_ready.peer_platform`；休眠恢复后保留。
+
+核心通过 `Snapshot.platform` 和 `peer_transports[].platform` 提供本机与对端类型。旧客户端可省略字段；面板和桌面连接图对缺失或不支持的类型使用通用设备图标，不按设备名或提供的服务推断平台。
 
 本地 WS 测试须显式开启 `transport.allow_insecure_signal` 或 CLI `-allow-insecure-signal`。
 凭据不进入快照，日志规则见 [核心说明](../core/README.md#日志与事件)。

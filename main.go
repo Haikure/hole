@@ -112,7 +112,7 @@ func run(configPath string, options cliOptions) error {
 	reporter.startup()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	engine := core.NewEngine(core.Options{AllowRelayServe: true})
+	engine := core.NewEngine(core.Options{AllowRelayServe: true, DevicePlatform: core.DevicePlatformCLI})
 	defer engine.Close()
 	logsDone := make(chan struct{})
 	go func() {

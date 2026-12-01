@@ -116,7 +116,7 @@ func main() {
 		app.metricPeerID = *screenshotNode
 		app.dark = *screenshotDark
 		if *screenshotEmpty {
-			app.snapshot = core.Snapshot{EngineState: "stopped", SignalState: "disconnected"}
+			app.snapshot = core.Snapshot{Platform: core.DevicePlatformDesktop, EngineState: "stopped", SignalState: "disconnected"}
 			app.configText = defaultConfig()
 			app.history, app.peerLatencies, app.peerRates, app.events = nil, nil, nil, nil
 		}
@@ -132,7 +132,7 @@ func main() {
 		}
 	} else {
 		app.engine = mobile.NewEngine(app)
-		app.snapshot = core.Snapshot{EngineState: "stopped", SignalState: "disconnected", Mappings: []core.MappingSnapshot{}, PeerTransports: []core.PeerTransportSnapshot{}}
+		app.snapshot = core.Snapshot{Platform: core.DevicePlatformDesktop, EngineState: "stopped", SignalState: "disconnected", Mappings: []core.MappingSnapshot{}, PeerTransports: []core.PeerTransportSnapshot{}}
 		app.configText = app.loadConfig()
 		app.loadPreferences()
 		if request, err := startRequest(app.configText); err == nil {

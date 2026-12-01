@@ -17,6 +17,8 @@ type peerMappingRecord struct {
 	Expose   HostPort        `json:"expose"`
 }
 type iceSignalMessage struct {
+	Platform         DevicePlatform    `json:"platform,omitempty"`
+	PeerPlatform     DevicePlatform    `json:"peer_platform,omitempty"`
 	CoreVersion      string            `json:"core_version,omitempty"`
 	PeerCoreVersion  string            `json:"peer_core_version,omitempty"`
 	WorkerVersion    string            `json:"worker_version,omitempty"`
@@ -110,6 +112,7 @@ type iceSignalMessage struct {
 type voiceRoomMember struct {
 	Services              []ServiceAdvertisement `json:"services,omitempty"`
 	DeviceName            string                 `json:"device_name"`
+	Platform              DevicePlatform         `json:"platform,omitempty"`
 	Voice                 bool                   `json:"voice"`
 	RuntimeID             string                 `json:"runtime_id,omitempty"`
 	CoreVersion           string                 `json:"core_version,omitempty"`
@@ -147,6 +150,7 @@ type PeerTransportSnapshot struct {
 	RelayEndpoint      string              `json:"relay_endpoint,omitempty"`
 	RelayAccessAddress string              `json:"relay_access_address,omitempty"`
 	PeerID             string              `json:"peer_id"`
+	Platform           DevicePlatform      `json:"platform,omitempty"`
 	TransportID        string              `json:"transport_id"`
 	Generation         uint64              `json:"generation,string"`
 	Profile            string              `json:"profile"`

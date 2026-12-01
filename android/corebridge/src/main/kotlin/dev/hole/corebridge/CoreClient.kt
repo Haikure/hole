@@ -18,7 +18,7 @@ import java.time.Instant
 // Java names/signatures were checked against the generated AAR using javap.
 // Construct, collect and close on a background dispatcher. Only application
 // context reaches Seq; this object and its Go callback never retain an Activity.
-class CoreClient(context: Context) : CoreController {
+class CoreClient(context: Context, platform: String = "phone") : CoreController {
     private val appContext = context.applicationContext
     private val sampler = SnapshotSampler()
     private val lifecycle = Mutex()
@@ -28,12 +28,12 @@ class CoreClient(context: Context) : CoreController {
     private val engine = run {
         Seq.setContext(appContext)
         check(Mobile.version() == 1L) { "桥接 API 版本不匹配" }
-        Mobile.newEngineWithNetworkBinding(object : EventSink {
+        Mobile.newEngineWithNetworkBindingAndPlatform(object : EventSink {
             override fun onEvent(eventJSON: String) {
                 // Do not call Go lifecycle methods from its callback thread.
                 sampler.wake()
             }
-        }, network)
+        }, network, platform)
     }
     @Volatile private var voiceAudio: VoiceAudio? = null
 

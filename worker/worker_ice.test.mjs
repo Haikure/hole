@@ -9,6 +9,55 @@ import { TurnBroker, ICE_PROFILE, FIXED_PROFILE, RELAY_POLICY, negotiateProfile,
 import {HOLE_VERSION,deviceRelayPlan,validNATPlan,validPunch} from './worker_ice.mjs';
 import { roomSigningBytes } from './worker_room.mjs';
 
+test('device platforms reach signed room state, transport notices and panel icons across hibernation', async()=>{
+ const f=await modernFixture(),page=panelGraphFixture();
+ new Function(PANEL_PAGE.match(/<script>([\s\S]*?)<\/script>/)[1]);
+ const declarations=[
+  published({...modernJoin('phone-server',['one']),platform:'cli'}),
+  {...modernJoin('minecraft-phone',[],['one']),platform:'desktop'},
+  {...modernJoin('server'),platform:'Minecraft'},
+  {...modernJoin('desktop'),platform:'phone'},
+  {...modernJoin('phone-watch'),platform:'wear'},
+  modernJoin('android-phone'),
+ ];
+ const sockets=declarations.map(()=>f.socket());
+ for(let i=0;i<declarations.length;i++)await f.r.webSocketMessage(sockets[i],JSON.stringify(declarations[i]));
+ const icons=['server','monitor','minecraft','phone','watch','device'];
+ const assertPlatforms=r=>{
+  const directory=r.control.snapshot(),panel=r.panelSnapshot();
+  for(let i=0;i<declarations.length;i++) {
+   const declaration=declarations[i],member=directory.members.find(m=>m.device_name===declaration.device_name);
+   assert.equal(member.platform,declaration.platform);
+   const node=panel.members.find(m=>m.device_name===declaration.device_name);
+   assert.equal(node.platform,declaration.platform);
+   assert.equal(page.memberIcon(node),icons[i]);
+   assert.equal(f.values.get('member:'+declaration.device_name).platform,declaration.platform);
+  }
+ };
+ assertPlatforms(f.r);
+ const frame=sockets[3].messages.filter(m=>m.type==='room_frame' && !m.room_frame.target).at(-1).room_frame;
+ const signed=JSON.parse(Buffer.from(frame.body,'base64').toString());
+ assert.equal(signed.type,'room_state');
+ for(const declaration of declarations)assert.equal(signed.members.find(m=>m.device_name===declaration.device_name).platform,declaration.platform);
+ const ready=ws=>ws.messages.filter(m=>m.type==='transport_ready').at(-1);
+ assert.equal(ready(sockets[0]).peer_platform,'desktop');
+ assert.equal(ready(sockets[1]).peer_platform,'cli');
+ const record=[...f.r.ice.records.values()][0],generation=record.generation;
+ const restored=f.newRoom();await restored.loadState();assertPlatforms(restored);
+ await restored.webSocketMessage(sockets[0],JSON.stringify({type:'transport_sync'}));
+ assert.equal(ready(sockets[0]).peer_platform,'desktop');
+ const updated={...declarations[0],provide:declarations[0].provide.map(({discovery,...item})=>item)};
+ await restored.webSocketMessage(sockets[0],JSON.stringify(memberUpdate(updated,1)));
+ assertPlatforms(restored);
+ assert.equal([...restored.ice.records.values()][0].generation,generation);
+ for(const platform of ['', 'CLI', 'minecraft', 'desktopcore', null, 1]) {
+  const rejected=f.socket();
+  await restored.webSocketMessage(rejected,JSON.stringify({...modernJoin('invalid'),platform}));
+  assert.equal(rejected.messages.at(-1).code,'invalid_join');
+  assert.equal(restored.registered.has('invalid'),false);
+ }
+});
+
 test('room directory advertises bounded service IDs without exposing endpoints or accepting injected metadata', async()=>{
  const f=fixture(),r=new Room(f.state,{}),a=f.socket(),b=f.socket();
  const names=Array.from({length:64},(_,i)=>`service-${String(i).padStart(2,'0')}`);

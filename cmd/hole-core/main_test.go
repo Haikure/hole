@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"hole/core"
 )
 
 type outputBuffer struct{ bytes.Buffer }
@@ -22,13 +24,43 @@ func TestHelpAndInvalidArgsKeepStdoutReserved(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		code int
-	}{{[]string{"--help"}, 0}, {[]string{"--unknown", "PRIVATE_VALUE"}, 2}} {
+	}{{[]string{"--help"}, 0}, {[]string{"--unknown", "PRIVATE_VALUE"}, 2}, {[]string{"--platform", "PRIVATE_VALUE"}, 2}, {[]string{"--platform"}, 2}} {
 		var out outputBuffer
 		var diagnostics bytes.Buffer
 		code := run(tc.args, io.NopCloser(strings.NewReader("")), &out, &diagnostics)
 		if code != tc.code || out.Len() != 0 || diagnostics.Len() == 0 || strings.Contains(diagnostics.String(), "PRIVATE_VALUE") {
 			t.Fatalf("arguments: code=%d out=%q stderr=%q", code, out.String(), diagnostics.String())
 		}
+	}
+}
+
+func TestCoreHostDevicePlatform(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		platform core.DevicePlatform
+	}{
+		{"desktop", nil, core.DevicePlatformDesktop},
+		{"minecraft", []string{"--platform", "Minecraft"}, core.DevicePlatformMinecraft},
+		{"wear", []string{"--platform", "wear"}, core.DevicePlatformWear},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := "{\"jsonrpc\":\"2.0\",\"id\":\"snapshot\",\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":\"shutdown\",\"method\":\"shutdown\"}\n"
+			var out outputBuffer
+			var diagnostics bytes.Buffer
+			if code := run(tc.args, io.NopCloser(strings.NewReader(input)), &out, &diagnostics); code != 0 || diagnostics.Len() != 0 {
+				t.Fatalf("host failed: code=%d, stderr=%s", code, diagnostics.String())
+			}
+			var reply struct {
+				ID     string `json:"id"`
+				Result struct {
+					Snapshot core.Snapshot `json:"snapshot"`
+				} `json:"result"`
+			}
+			if err := json.NewDecoder(&out).Decode(&reply); err != nil || reply.ID != "snapshot" || reply.Result.Snapshot.Platform != tc.platform || reply.Result.Snapshot.RunRequested {
+				t.Fatalf("stdio snapshot lost the host platform: %+v, %v", reply, err)
+			}
+		})
 	}
 }
 
