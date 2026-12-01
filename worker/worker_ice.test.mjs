@@ -1378,6 +1378,103 @@ function fixture(){
  return{values,state,socket,counts};
 }
 
+function websocketRuntime(t, f) {
+ const NativeResponse=Response;
+ t.mock.method(globalThis,'Response',class extends NativeResponse {
+  constructor(body,init={}) {super(body,init.status===101?{...init,status:200}:init);if(init.status===101)Object.defineProperty(this,'status',{value:101});this.webSocket=init.webSocket;}
+ });
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'WebSocketPair');
+ Object.defineProperty(globalThis,'WebSocketPair',{value:class {constructor(){this[0]={};this[1]=f.socket();}},configurable:true});
+ t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'WebSocketPair',descriptor);else delete globalThis.WebSocketPair;});
+ f.state.acceptWebSocket=()=>{};
+ return room=>room.fetch(new Request('https://example.test/ws?room=fixture',{headers:{Upgrade:'websocket'}}));
+}
+
+test('pending joins are capped and expire across hibernation without losing transport cleanup',async t=>{
+ const f=await pair(),open=websocketRuntime(t,f);
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const deadline=now+10_000;
+ const responses=await Promise.all(Array.from({length:16},()=>open(f.r)));
+ assert.ok(responses.every(response=>response.status===101));
+ assert.equal((await open(f.r)).status,429);
+ const pending=f.state.getWebSockets().filter(ws=>ws!==f.a&&ws!==f.b);
+ assert.equal(pending.length,16);
+ assert.equal(await f.state.storage.getAlarm(),deadline);
+ f.b.closed=true;await f.r.webSocketClose(f.b,1000,'',true);
+ const expiry=f.record.expires_at;
+ assert.equal(await f.state.storage.getAlarm(),deadline);
+ now=deadline;await f.state.storage.deleteAlarm();
+ const resumed=new Room(f.state,{});await resumed.alarm();
+ assert.ok(pending.every(ws=>ws.closed));
+ assert.equal(f.a.closed,false);
+ assert.equal(await f.state.storage.getAlarm(),expiry);
+ assert.equal((await open(resumed)).status,101);
+ const joined=f.state.getWebSockets().at(-1);
+ await resumed.webSocketMessage(joined,JSON.stringify(join('gamma')));
+ assert.equal(joined.messages.find(m=>m.type==='joined').type,'joined');
+ assert.equal(joined.deserializeAttachment().join_deadline,undefined);
+ assert.equal(await f.state.storage.getAlarm(),expiry);
+ await open(resumed);
+ const abandoned=f.state.getWebSockets().at(-1);
+ abandoned.closed=true;await resumed.webSocketClose(abandoned,1000,'',true);
+ assert.equal(await f.state.storage.getAlarm(),expiry);
+});
+
+test('pending join rate and deadlines reject malformed floods and late certificate completion',async t=>{
+ const f=await modernFixture(),open=websocketRuntime(t,f);
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ await open(f.r);const flooding=f.state.getWebSockets().at(-1);
+ for(let i=0;i<4;i++)await f.r.webSocketMessage(flooding,'{');
+ const resumed=f.newRoom();
+ for(let i=0;i<5;i++)await resumed.webSocketMessage(flooding,'{');
+ assert.equal(flooding.messages.at(-1).code,'rate_limited');
+ assert.equal(flooding.closed,true);
+ await open(resumed);const late=f.state.getWebSockets().at(-1);
+ now+=10_000;
+ await resumed.webSocketMessage(late,JSON.stringify(modernJoin('late')));
+ assert.equal(late.closed,true);
+ assert.equal(resumed.registered.has('late'),false);
+ await open(resumed);const verifying=f.state.getWebSockets().at(-1);
+ const certificate=resumed.control.certificate.bind(resumed.control);
+ resumed.control.certificate=async member=>{const key=await certificate(member);now+=10_000;return key;};
+ await resumed.webSocketMessage(verifying,JSON.stringify(modernJoin('verifying')));
+ assert.equal(verifying.closed,true);
+ assert.equal(resumed.registered.size,0);
+ assert.equal(f.values.has('token'),false);
+ assert.equal(await f.state.storage.getAlarm(),null);
+});
+
+test('signaling byte limits count UTF-8 and raw whitespace with or without a version field',async()=>{
+ const f=await modernFixture(),ws=f.socket();
+ await f.r.webSocketMessage(ws,JSON.stringify(modernJoin('alpha')));
+ const padded=(message,bytes)=>{
+  const empty=JSON.stringify({...message,padding:''}),remaining=bytes-Buffer.byteLength(empty);
+  return JSON.stringify({...message,padding:'界'.repeat(Math.floor(remaining/3))+'x'.repeat(remaining%3)});
+ };
+ for(const version of [{},{signal_version:2}]) {
+  const message={type:'transport_renew',...version};
+  const exact=padded(message,64*1024);
+  await f.r.webSocketMessage(ws,exact);
+  assert.equal(ws.messages.at(-1).type,'transport_lease');
+  await f.r.webSocketMessage(ws,exact+' ');
+  assert.equal(ws.messages.at(-1).code,'message_too_large');
+  await f.r.webSocketMessage(ws,padded(message,64*1024+1));
+  assert.equal(ws.messages.at(-1).code,'message_too_large');
+ }
+ for(const type of ['join','member_update']) {
+  await f.r.webSocketMessage(ws,padded({type},64*1024+1));
+  assert.equal(ws.messages.at(-1).code,'message_too_large');
+ }
+ const graph=padded({type:'room_graph',room_frames:[]},256*1024),before=ws.messages.length;
+ await f.r.webSocketMessage(ws,graph);
+ assert.equal(ws.messages.length,before);
+ await f.r.webSocketMessage(ws,graph+' ');
+ assert.equal(ws.messages.at(-1).code,'message_too_large');
+ // Internal coordination calls still validate size when no wire length exists.
+ await f.r.ice.handle(ws,f.r.members.get('alpha').member,JSON.parse(padded({type:'transport_renew'},64*1024+1)));
+ assert.equal(ws.messages.at(-1).code,'message_too_large');
+});
+
 function panelFixture() {
  Object.defineProperty(webcrypto.subtle, 'timingSafeEqual', { value: timingSafeEqual, configurable: true });
  const brokerState=fixture(), roomState=fixture();
@@ -2387,6 +2484,53 @@ test('TURN cached replies bypass saturated issuance slots and failures release c
  }
 });
 test('TURN unavailable is explicit and never returns fake empty credentials',async()=>{const f=fixture();const r=await new TurnBroker(f.state,{}).fetch(new Request('https://turn-broker/credentials',{method:'POST',body:'{}'}));assert.equal(r.status,503);assert.equal((await r.json()).code,'relay_unavailable')});
+test('TURN refresh falls back only on temporary failures and persists bounded retry deadlines',async t=>{
+ for(const failure of ['timeout','upstream_429','upstream_503','slots','rate','auth','policy','key','token','expired','near_expiry']) await t.test(failure,async t=>{
+  const f=fixture(),env={TURN_KEY_ID:'key',TURN_KEY_API_TOKEN:'token'};
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const upstream=t.mock.method(globalThis,'fetch',async()=>Response.json(payload));
+  let broker=new TurnBroker(f.state,env);
+  const request=()=>new Request('https://turn-broker/credentials',{method:'POST',body:JSON.stringify({room:'r',device:'alpha',ttl:600})});
+  const original=await (await broker.fetch(request())).json();
+  now=original.refresh_at;
+  if(failure==='expired')now=original.expire_at;
+  if(failure==='near_expiry')now=original.expire_at-60_000;
+  upstream.mock.mockImplementation(async()=>{
+   if(failure==='timeout')throw new DOMException('timeout','TimeoutError');
+   if(failure==='policy')env.TURN_POLICY_VERSION='2';
+   if(failure==='key')env.TURN_KEY_ID='new-key';
+   if(failure==='token')env.TURN_KEY_API_TOKEN='new-token';
+   return new Response(null,{status:failure==='upstream_429'?429:failure==='auth'?401:503});
+  });
+  if(failure==='slots')broker.issuing=8;
+  if(failure==='rate')await f.state.storage.put('turn_rate:global',{window:Math.floor(now/60_000),count:60,expire_at:now+120_000});
+  const response=await broker.fetch(request());
+  if(['auth','policy','key','token','expired','near_expiry'].includes(failure)) {
+   assert.equal(response.status,503);
+   assert.equal((await response.json()).ice_servers,undefined);
+   assert.equal(broker.issuing,0);
+   return;
+  }
+  assert.equal(response.status,200);
+  const retained=await response.json();
+  assert.deepEqual(retained.ice_servers,original.ice_servers);
+  assert.equal(retained.expire_at,original.expire_at);
+  assert.equal(retained.refresh_at,now+60_000);
+  const calls=upstream.mock.callCount(),writes=f.counts.puts;
+  broker=new TurnBroker(f.state,env);
+  now+=40_000; // Inside retry backoff, even within the normal 30s refresh margin.
+  assert.deepEqual(await (await broker.fetch(request())).json(),retained);
+  assert.equal(upstream.mock.callCount(),calls);
+  assert.equal(f.counts.puts,writes);
+  await f.state.storage.delete('turn_rate:global');
+  now=retained.refresh_at;
+  upstream.mock.mockImplementation(async()=>Response.json(payload));
+  const renewed=await (await broker.fetch(request())).json();
+  assert.ok(renewed.expire_at>original.expire_at);
+  assert.equal(renewed.refresh_retry_at,undefined);
+  assert.equal(broker.issuing,0);
+ });
+});
 test('late TURN response is discarded after requesting socket is replaced',async()=>{
  const f=await pair();let release;const done=new Promise(r=>{release=r});f.r.ice.env.TURN_BROKER={idFromName:()=>1,get:()=>({fetch:async()=>{await done;return Response.json({ice_servers:payload.iceServers,expire_at:Date.now()+600000,refresh_at:Date.now()+480000})}})};
  const request=f.r.webSocketMessage(f.a,JSON.stringify({type:'turn_request',request_id:'pending',ttl:600}));await new Promise(r=>setTimeout(r,0));const next=f.socket();await f.r.webSocketMessage(next,JSON.stringify({...join('alpha',['one','two']),runtime_id:'c'.repeat(32),cert_fingerprint:'c'.repeat(64)}));release();await request;

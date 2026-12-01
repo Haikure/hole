@@ -1,5 +1,6 @@
 import { WORKER_VERSION, modernMember, versionAtLeast } from './software_version.mjs';
 import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
+const encoder = new TextEncoder();
 
 // ICE signaling is scoped by an authenticated socket and a persisted device pair.
 export const ICE_PROFILE = "ice-quic-mux-v1";
@@ -287,7 +288,7 @@ export class RoomICE {
     return parent.generation_cursor=String(latest+1n);
   }
   async scheduleCleanup() {
-    let next = null;
+    let next = this.room.pendingJoinDeadline();
     for (const record of this.records.values()) {
       if (!record.online && Number.isFinite(record.expires_at)) next = next === null ? record.expires_at : Math.min(next, record.expires_at);
     }
@@ -704,17 +705,18 @@ export class RoomICE {
       this.notify(record,record.a,true);this.notify(record,record.b,true);
     }
   }
-  takeRate(ws) {
+  takeRate(ws, limit = 512) {
     const attachment = ws.deserializeAttachment() ?? {};
     const window = Math.floor(Date.now()/10_000);
     attachment.ice_rate_count = attachment.ice_rate_window === window ? (attachment.ice_rate_count ?? 0) + 1 : 1;
     attachment.ice_rate_window = window; ws.serializeAttachment(attachment);
-    return attachment.ice_rate_count <= 512;
+    return attachment.ice_rate_count <= limit;
   }
-  async handle(ws, member, message) {
+  async handle(ws, member, message, messageBytes = encoder.encode(JSON.stringify(message)).length) {
     if (!['transport_upgrade_prepared','peer_relay_failed','nat_punch','nat_status','hole_failed','transport_sync','transport_renew','transport_restart','ice_description','ice_candidate','transport_established','transport_failed','turn_request'].includes(message.type)) return false;
     if (member.signal_version !== 2) { fault(ws, "protocol_mismatch", "此消息需要新版协调协议", message); return true; }
-    if (!this.takeRate(ws) || new TextEncoder().encode(JSON.stringify(message)).length > 64*1024) { fault(ws, "rate_limited", "协调消息过于频繁", message); return true; }
+    if (messageBytes > 64*1024) { fault(ws, "message_too_large", "ICE message exceeds 64 KiB", message); return true; }
+    if (!this.takeRate(ws)) { fault(ws, "rate_limited", "协调消息过于频繁", message); return true; }
     const name = member.device_name;
     if (message.type==='peer_relay_failed') {
       const retained=[...this.records.values()].find(r=>r.online && r.id===message.transport_id && r.upgrade?.active.peer_relay?.device===name &&
@@ -1064,6 +1066,10 @@ export function validateTurnResponse(data) {
   return result;
 }
 
+const TURN_MIN_VALIDITY_MS = 60_000;
+const TURN_REFRESH_RETRY_MS = 60_000;
+class TurnRefreshUnavailable extends Error {}
+
 export class TurnBroker {
   constructor(state, env) { this.state = state; this.env = env; this.inflight = new Map(); this.issuing = 0; }
   async scheduleAt(at) {
@@ -1089,13 +1095,25 @@ export class TurnBroker {
     finally{if(this.inflight.get(key)===job)this.inflight.delete(key);}
   }
   async issue(key,ttl,identityKey,room) {
-    const keyID=this.env.TURN_KEY_ID, policy=this.env.TURN_POLICY_VERSION??"1";
+    const keyID=this.env.TURN_KEY_ID, policy=this.env.TURN_POLICY_VERSION??"1", apiToken=this.env.TURN_KEY_API_TOKEN;
+    const sameKey=()=>this.env.TURN_KEY_ID===keyID && (this.env.TURN_POLICY_VERSION??"1")===policy && this.env.TURN_KEY_API_TOKEN===apiToken;
     const digest=async text=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)))].map(n=>n.toString(16).padStart(2,"0")).join("");
     const storageKey=`turn_cache:${await digest(key)}`, now=Date.now();
     const cached=await this.state.storage.get(storageKey);
-    if(cached&&cached.refresh_at>now+30_000)return cached;
+    if(cached?.expire_at>now+TURN_MIN_VALIDITY_MS && (cached.refresh_retry_at>now || cached.refresh_at>now+30_000))return cached;
+    const fallback=async error=>{
+      const retryNow=Date.now();
+      if (!(error instanceof TurnRefreshUnavailable || error?.message==='rate_limited') || !sameKey() || !(cached?.expire_at>retryNow+TURN_MIN_VALIDITY_MS)) throw error;
+      const retryAt=Math.min(retryNow+TURN_REFRESH_RETRY_MS,cached.expire_at-TURN_MIN_VALIDITY_MS);
+      // Preserve the actual expiry. Both the broker and clients defer retries,
+      // including when the broker is reconstructed during this interval.
+      const retained={...cached,refresh_at:retryAt,refresh_retry_at:retryAt};
+      await this.state.storage.put(storageKey,retained);
+      await this.scheduleAt(retained.expire_at);
+      return retained;
+    };
     // Cached replies and coalesced callers do not consume issuance slots.
-    if(this.issuing>=8)throw new Error("rate_limited");
+    if(this.issuing>=8)return fallback(new Error("rate_limited"));
     this.issuing++;
     try {
       const [deviceHash,roomHash]=await Promise.all([digest(identityKey),digest(room)]);
@@ -1107,17 +1125,19 @@ export class TurnBroker {
       // next actual expiry instead of scanning a six-hour cache every five minutes.
       await this.scheduleAt(now+120_000);
       const response=await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyID)}/credentials/generate-ice-servers`,{
-        method:"POST",headers:{Authorization:`Bearer ${this.env.TURN_KEY_API_TOKEN}`,"Content-Type":"application/json"},body:JSON.stringify({ttl}),signal:AbortSignal.timeout(6000),
-      });
+        method:"POST",headers:{Authorization:`Bearer ${apiToken}`,"Content-Type":"application/json"},body:JSON.stringify({ttl}),signal:AbortSignal.timeout(6000),
+      }).catch(()=>{throw new TurnRefreshUnavailable('TURN API unreachable');});
+      if(response.status===429 || response.status>=500)throw new TurnRefreshUnavailable('TURN API temporarily unavailable');
       if(!response.ok)throw new Error("TURN API failed");
-      const data=await response.text();if(data.length>64*1024)throw new Error("TURN API response limit");
+      const data=await response.text().catch(()=>{throw new TurnRefreshUnavailable('TURN API response interrupted');});if(data.length>64*1024)throw new Error("TURN API response limit");
       const ice_servers=validateTurnResponse(JSON.parse(data));
-      if(this.env.TURN_KEY_ID!==keyID||(this.env.TURN_POLICY_VERSION??"1")!==policy)throw new Error("key changed");
+      if(!sameKey())throw new Error("key changed");
       const result={ice_servers,expire_at:now+ttl*1000,refresh_at:now+Math.floor(ttl*1000*0.8)};
       await this.state.storage.put(storageKey,result);
       await this.scheduleAt(result.expire_at);
       return result;
-    } finally { this.issuing--; }
+    } catch(error) { return await fallback(error); }
+    finally { this.issuing--; }
   }
   async alarm(){
     const entries=await this.state.storage.list({prefix:"turn_cache:"});const now=Date.now();

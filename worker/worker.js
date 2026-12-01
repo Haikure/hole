@@ -5,6 +5,10 @@ import { handlePanel, PanelSessions, storedPanelKey, panelRoomProof, validPanelR
 export { TurnBroker };
 const ROOM_PATH = "/ws";
 const MAX_MESSAGE_SIZE = 256 * 1024;
+const JOIN_TIMEOUT_MS = 10_000;
+const PENDING_JOIN_LIMIT = 16;
+const SIGNAL_SOCKET_LIMIT = 32;
+const encoder = new TextEncoder();
 
 export default {
   async fetch(request, env) {
@@ -133,6 +137,11 @@ export class Room {
     const proof = request.headers.get('X-Hole-Panel-Proof');
     const expires = Number(request.headers.get('X-Hole-Panel-Expires'));
     if (isPanel && (!Number.isFinite(expires) || expires <= Date.now() || !await validPanelRoomProof(await this.panelRoomKey(), this.ice.roomName, this.roomToken, proof))) return new Response(null, { status: 403 });
+    if (!isPanel) {
+      this.expirePendingJoins();
+      const sockets = this.state.getWebSockets().filter(ws => socketOpen(ws) && !panelAttachment(ws));
+      if (sockets.length >= SIGNAL_SOCKET_LIMIT || sockets.filter(ws => memberName(ws) === null).length >= PENDING_JOIN_LIMIT) return new Response('too many signaling connections', { status: 429 });
+    }
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
@@ -140,7 +149,35 @@ export class Room {
     // 空闲时实例被逐出内存但连接不断。
     this.state.acceptWebSocket(server);
     if (isPanel) server.serializeAttachment({ panel: 'authorized', session: request.headers.get('X-Hole-Panel-Session'), expires });
+    else {
+      server.serializeAttachment({ join_deadline: Date.now() + JOIN_TIMEOUT_MS });
+      await this.ice.scheduleCleanup();
+    }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  joinOpen(ws) {
+    if (!socketOpen(ws)) return false;
+    const deadline = ws.deserializeAttachment()?.join_deadline;
+    if (Number.isFinite(deadline) && deadline <= Date.now()) {
+      ws.close(1008, 'join timeout');
+      return false;
+    }
+    return true;
+  }
+
+  expirePendingJoins() {
+    for (const ws of this.state.getWebSockets()) if (!panelAttachment(ws) && memberName(ws) === null) this.joinOpen(ws);
+  }
+
+  pendingJoinDeadline() {
+    let next = null;
+    for (const ws of this.state.getWebSockets()) {
+      if (!socketOpen(ws) || panelAttachment(ws) || memberName(ws) !== null) continue;
+      const deadline = ws.deserializeAttachment()?.join_deadline;
+      if (Number.isFinite(deadline)) next = Math.min(next ?? Infinity, deadline);
+    }
+    return next;
   }
 
   panelRoomKey() {
@@ -165,6 +202,12 @@ export class Room {
     }
     for (const ws of this.state.getWebSockets()) {
       const name = memberName(ws);
+      if (name === null && socketOpen(ws) && !panelAttachment(ws)) {
+        const attachment = ws.deserializeAttachment() ?? {};
+        // Give sockets accepted before this limit was deployed one deadline.
+        if (!Number.isFinite(attachment.join_deadline)) ws.serializeAttachment({ ...attachment, join_deadline: Date.now() + JOIN_TIMEOUT_MS });
+        this.joinOpen(ws);
+      }
       if (name === null || this.members.has(name)) continue;
       const member = this.registered.get(name)?.member;
       if (member) {
@@ -197,15 +240,22 @@ export class Room {
       return;
     }
     await this.loadState();
+    this.expirePendingJoins();
     await this.ice.expireOffline();
     await this.pruneMembers();
     this.broadcastPanel();
   }
 
   async webSocketMessage(ws, raw) {
-    await this.loadState();
+    if (!this.joinOpen(ws)) return;
+    if (!panelAttachment(ws) && memberName(ws) === null && !this.ice.takeRate(ws, 8)) {
+      sendError(ws, 'rate_limited', 'too many messages before join');
+      ws.close(1008, 'join rate limited');
+      return;
+    }
     if (typeof raw !== "string") return;
-    if (raw.length > MAX_MESSAGE_SIZE) {
+    const messageBytes = raw.length > MAX_MESSAGE_SIZE ? raw.length : encoder.encode(raw).length;
+    if (messageBytes > MAX_MESSAGE_SIZE) {
       sendError(ws, "message_too_large", "message is too large");
       return;
     }
@@ -219,6 +269,9 @@ export class Room {
     }
 
     if (!message || typeof message !== "object" || typeof message.type !== "string") { sendError(ws, "invalid_json", "message must be an object with a type"); return; }
+    if (message.type !== 'room_graph' && messageBytes > 64 * 1024) { sendError(ws, "message_too_large", "ICE message exceeds 64 KiB"); return; }
+    await this.loadState();
+    if (!this.joinOpen(ws)) return;
     const panel = panelAttachment(ws);
     if (panel) {
       const attachment = ws.deserializeAttachment();
@@ -232,7 +285,6 @@ export class Room {
       }
       return;
     }
-    if (message.signal_version === 2 && message.type !== 'room_graph' && new TextEncoder().encode(raw).length > 64 * 1024) { sendError(ws, "message_too_large", "ICE message exceeds 64 KiB"); return; }
     try {
       if (message.type === "join") {
         await this.handleJoin(ws, message);
@@ -266,7 +318,7 @@ export class Room {
         return;
       }
 
-      if (await this.ice.handle(ws, entry.member, message)) return;
+      if (await this.ice.handle(ws, entry.member, message, messageBytes)) return;
 
       if (message.type === "leave") {
         await this.state.storage.delete(memberKey(name));
@@ -299,6 +351,7 @@ export class Room {
       await this.joinMember(ws, message);
     } finally {
       this.joining.delete(ws);
+      await this.ice.scheduleCleanup();
     }
   }
 
@@ -319,6 +372,8 @@ export class Room {
       try { await this.control.certificate(member); await this.control.ensureKey(); }
       catch { sendError(ws, 'invalid_certificate', '设备证书与声明的指纹不一致'); return; }
     }
+    // Certificate operations can outlive the deadline or a socket close.
+    if (!this.joinOpen(ws)) return;
 
     if (this.ice.staleJoin(member)) { sendError(ws, "stale_client_epoch", "旧网络代次已失效"); ws.close(4001, "stale client epoch"); return; }
     if ((!this.members.has(member.device_name) && this.members.size >= 16) || (!this.registered.has(member.device_name) && this.registered.size >= 128)) { sendError(ws, "member_limit", "房间成员记录达到上限"); return; }
@@ -420,6 +475,7 @@ export class Room {
   async webSocketClose(ws, code, reason, wasClean) {
     await this.loadState();
     await this.removeMember(ws, !wasClean && code !== 1000);
+    await this.ice.scheduleCleanup();
     await this.control.flush();
     this.broadcastPanel();
   }
@@ -427,6 +483,7 @@ export class Room {
   async webSocketError(ws, error) {
     await this.loadState();
     await this.removeMember(ws, true);
+    await this.ice.scheduleCleanup();
     await this.control.flush();
     this.broadcastPanel();
   }
@@ -588,6 +645,10 @@ function findBySocket(members, ws) {
     if (entry.ws === ws) return name;
   }
   return null;
+}
+
+function socketOpen(ws) {
+  return !ws.closed && (ws.readyState === undefined || ws.readyState === 1);
 }
 
 // attachment 在连接关闭后可能为 null，deserializeAttachment 本身不会抛错。
