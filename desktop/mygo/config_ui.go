@@ -26,7 +26,7 @@ type serviceForm struct {
 }
 
 func (a *desktopApp) configIdentity() connectionForm {
-	cfg, err := core.ParseConfig([]byte(a.configText))
+	cfg, _, err := a.configuredView()
 	if err != nil {
 		return connectionForm{Name: "本机"}
 	}
@@ -34,10 +34,13 @@ func (a *desktopApp) configIdentity() connectionForm {
 }
 
 func (a *desktopApp) loadForm() {
-	if a.formSource == a.configText {
+	if !a.draftLoaded {
+		a.draftText, a.draftBase, a.draftLoaded = a.configText, a.configText, true
+	}
+	if a.formSource == a.draftText {
 		return
 	}
-	cfg, err := core.ParseConfig([]byte(a.configText))
+	cfg, err := parseDesktopConfig(a.draftText)
 	if err != nil {
 		return
 	}
@@ -47,7 +50,7 @@ func (a *desktopApp) loadForm() {
 		TURNMode: cfg.TURN.Mode, TURNURLs: strings.Join(cfg.TURN.URLs, "\n"), TURNUsername: cfg.TURN.Username, TURNCredential: cfg.TURN.Credential, TURNTTL: time.Duration(cfg.TURN.TTL).String(),
 		RelayDevice: cfg.Relay.Device, RelayOrder: strings.Join(cfg.Relay.Order, ", "), VoiceGroup: cfg.Voice.Group, Voice: cfg.Voice.Enabled,
 	}
-	a.formSource = a.configText
+	a.formSource, a.formInitial = a.draftText, a.form
 }
 
 // Update only edited keys, preserving shared-core options absent from the form.
@@ -89,7 +92,7 @@ func splitValues(value string) []string {
 
 func (a *desktopApp) formConfig() (string, error) {
 	f := a.form
-	return updateConfig(a.configText, map[string]any{
+	return updateConfig(a.draftText, map[string]any{
 		"server.url": strings.TrimSpace(f.URL), "server.password": f.Password, "room.name": strings.TrimSpace(f.Room), "room.password": f.RoomPassword,
 		"device_name": strings.TrimSpace(f.Name), "session_timeout": f.Timeout, "ice.stun_urls": splitValues(f.STUN), "ice.port_mapping": valueOr(f.PortMapping, "auto"),
 		"candidate_interfaces": splitValues(f.Interfaces), "candidate_addresses": splitValues(f.Addresses), "turn.mode": valueOr(f.TURNMode, "worker"),
@@ -99,28 +102,23 @@ func (a *desktopApp) formConfig() (string, error) {
 }
 
 func (a *desktopApp) applyForm() {
-	text := a.configText
-	if a.settingsTab != 4 {
-		var err error
-		text, err = a.formConfig()
-		if err != nil {
-			a.configError = err.Error()
-			return
-		}
+	if err := a.syncDraft(); err != nil {
+		a.configError, a.configNoticeKind = err.Error(), "error"
+		return
 	}
+	text := a.draftText
 	if _, err := startRequest(text); err != nil {
-		a.configError = err.Error()
+		a.configError, a.configNoticeKind = err.Error(), "error"
 		a.setToast("配置校验未通过")
 		return
 	}
-	a.configText, a.formSource = text, text
-	go a.saveConfig(text)
+	a.beginSave(text, nil)
 }
 
-func field(c *ui.Context, title string, value *string, placeholder string, secret, dark bool) {
+func field(c *ui.Context, title string, value *string, placeholder string, secret bool, look appearance) {
 	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		label(c, title, 12, muted(dark))
-		input := ui.TextInput(c, value).FillWidth().FontSize(14).Padding(11, 12).Background(sheet(dark)).Radius(7).Placeholder(placeholder)
+		label(c, title, 12, muted(look))
+		input := ui.TextInput(c, value).FillWidth().FontSize(14).Padding(11, 12).Background(sheet(look)).Radius(7).Placeholder(placeholder)
 		if secret {
 			input.Password()
 		}
@@ -129,124 +127,136 @@ func field(c *ui.Context, title string, value *string, placeholder string, secre
 
 func (a *desktopApp) settings(c *ui.Context) {
 	a.loadForm()
-	pageHead(c, "偏好设置", "设置", "连接、传输与桌面行为", a.dark, func() {
-		actionButton(c, iconFolder, "载入配置", false, a.dark, func() { go a.openConfig() })
+	pageHead(c, "偏好设置", "设置", "连接、传输与桌面行为", a.appearance(), func() {
+		actionButton(c, iconFolder, "载入配置", false, a.appearance(), a.requestOpenConfig).Disabled(a.configSaving)
+		if a.draftDirty() || a.configNeedsSave {
+			label(c, "有未保存修改", 12, warningColor(a.appearance()))
+			actionButton(c, iconBack, "撤销修改", false, a.appearance(), a.resetDraft).Disabled(a.configSaving || a.configNeedsSave)
+		}
 		if a.settingsTab == 0 || a.settingsTab == 1 || a.settingsTab == 4 {
-			actionButton(c, iconSave, "保存并应用", true, a.dark, a.applyForm)
+			actionButton(c, iconSave, "保存并应用", true, a.appearance(), a.applyForm).Disabled(a.configSaving)
 		}
 	})
 	ui.Row(c).FillWidth().Padding(0, 26, 16, 26).Gap(8).Children(func() {
 		for i, title := range []string{"连接", "网络", "外观与行为", "备份", "高级配置"} {
 			i := i
-			b := ui.ButtonBase(c).Padding(8, 14).Radius(7).OnClick(func() { a.settingsTab = i })
-			col := muted(a.dark)
+			b := ui.ButtonBase(c).Padding(8, 14).Radius(7).Disabled(a.configSaving).OnClick(func() { a.switchSettingsTab(i) })
+			col := muted(a.appearance())
 			if a.settingsTab == i {
-				b.Background(sheet(a.dark))
-				col = ink(a.dark)
+				b.Background(sheet(a.appearance()))
+				col = ink(a.appearance())
 			}
 			b.Children(func() { ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(col) })
 		}
 	})
-	separator(c, a.dark)
+	separator(c, a.appearance())
 	if a.configError != "" {
-		ui.Text(c, a.configError).Padding(10, 26).FontSize(12).TextColor(ui.Hex("#AA7650"))
+		ui.Text(c, a.configError).Padding(10, 26).FontSize(13).TextColor(noticeColor(a.configNoticeKind, a.appearance()))
 	}
 	if a.settingsTab == 4 {
-		ui.Column(c).Grow(1).FillWidth().Padding(20, 26).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).FillWidth().Padding(20, 26).Gap(12).Disabled(a.configSaving).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				label(c, "共享核心 YAML / JSON 配置", 12, muted(a.dark))
+				label(c, "共享核心 YAML / JSON 配置", 12, muted(a.appearance()))
 				ui.Spacer(c)
-				actionButton(c, iconCheck, "校验", false, a.dark, a.validateConfig)
+				actionButton(c, iconCheck, "校验", false, a.appearance(), a.validateConfig)
 			})
-			ui.TextArea(c, &a.configText).Grow(1).FillWidth().Padding(16).Radius(8).Background(sheet(a.dark)).TextColor(ink(a.dark)).FontSize(13)
-			label(c, "全部共享核心选项可在这里编辑。保存后同步应用到当前连接。", 11, muted(a.dark))
+			ui.TextArea(c, &a.draftText).Grow(1).FillWidth().Padding(16).Radius(8).Background(sheet(a.appearance())).TextColor(ink(a.appearance())).FontSize(13)
+			label(c, "全部共享核心选项可在这里编辑。保存后同步应用到当前连接。", 11, muted(a.appearance()))
 		})
 		return
 	}
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(22, 26, 28, 26).Gap(22).Children(func() {
+		ui.Column(c).FillWidth().Padding(22, 26, 28, 26).Gap(22).Disabled(a.configSaving).Children(func() {
 			switch a.settingsTab {
 			case 0:
-				kicker(c, "信令与房间", a.dark)
+				kicker(c, "信令与房间", a.appearance())
 				ui.Column(c).Grid().Columns(2).FillWidth().Gap(18).Children(func() {
-					field(c, "信令服务器", &a.form.URL, "wss://signal.example.net/ws", false, a.dark)
-					field(c, "信令密码", &a.form.Password, "服务器要求时填写", true, a.dark)
-					field(c, "房间号", &a.form.Room, "两端填写相同的房间号", false, a.dark)
-					field(c, "房间密码", &a.form.RoomPassword, "两端填写相同的密码", true, a.dark)
-					field(c, "设备名称", &a.form.Name, "房间内唯一，如 studio-desktop", false, a.dark)
-					field(c, "会话恢复超时", &a.form.Timeout, "10m", false, a.dark)
+					field(c, "信令服务器", &a.form.URL, "wss://signal.example.net/ws", false, a.appearance())
+					field(c, "信令密码", &a.form.Password, "服务器要求时填写", true, a.appearance())
+					field(c, "房间号", &a.form.Room, "两端填写相同的房间号", false, a.appearance())
+					field(c, "房间密码", &a.form.RoomPassword, "两端填写相同的密码", true, a.appearance())
+					field(c, "设备名称", &a.form.Name, "房间内唯一，如 studio-desktop", false, a.appearance())
+					field(c, "会话恢复超时", &a.form.Timeout, "10m", false, a.appearance())
 				})
-				separator(c, a.dark)
+				separator(c, a.appearance())
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Gap(6).Children(func() {
-						kicker(c, "房间语音", a.dark)
-						label(c, "保存后，同一房间启用语音的设备会自动通话。", 12, muted(a.dark))
+						kicker(c, "房间语音", a.appearance())
+						label(c, "保存后，同一房间启用语音的设备会自动通话。", 12, muted(a.appearance()))
 					})
 					ui.Switch(c, &a.form.Voice).Label("启用房间语音")
 				})
-				field(c, "语音分组（可选）", &a.form.VoiceGroup, "留空使用当前房间", false, a.dark)
-				label(c, "凭据只保存在本机用户配置目录中，文件权限为 0600。", 11, muted(a.dark))
+				field(c, "语音分组（可选）", &a.form.VoiceGroup, "留空使用当前房间", false, a.appearance())
+				label(c, "凭据只保存在本机用户配置目录中，文件权限为 0600。", 11, muted(a.appearance()))
 			case 1:
 				ui.Row(c).FillWidth().Gap(30).AlignItems(ui.Start).Children(func() {
 					ui.Column(c).Grow(1).Gap(17).Children(func() {
-						kicker(c, "ICE 与候选网络", a.dark)
-						label(c, "STUN 服务器（每行一个）", 12, muted(a.dark))
-						ui.TextArea(c, &a.form.STUN).FillWidth().Height(100).Padding(12).Background(sheet(a.dark)).Radius(7).FontSize(13)
-						field(c, "候选网络接口", &a.form.Interfaces, "留空自动选择；多个值用逗号分隔", false, a.dark)
-						field(c, "候选地址", &a.form.Addresses, "留空自动选择；多个值用逗号分隔", false, a.dark)
+						kicker(c, "ICE 与候选网络", a.appearance())
+						label(c, "STUN 服务器（每行一个）", 12, muted(a.appearance()))
+						ui.TextArea(c, &a.form.STUN).FillWidth().Height(100).Padding(12).Background(sheet(a.appearance())).Radius(7).FontSize(13)
+						field(c, "候选网络接口", &a.form.Interfaces, "留空自动选择；多个值用逗号分隔", false, a.appearance())
+						field(c, "候选地址", &a.form.Addresses, "留空自动选择；多个值用逗号分隔", false, a.appearance())
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							label(c, "端口映射", 12, muted(a.dark))
+							label(c, "端口映射", 12, muted(a.appearance()))
 							ui.Spacer(c)
 							ui.Select(c, &a.form.PortMapping, []string{"auto", "off"}).Width(140)
 						})
-						field(c, "中继设备（可选）", &a.form.RelayDevice, "留空自动选择", false, a.dark)
-						field(c, "中继接入顺序", &a.form.RelayOrder, "例如 tls_443, udp", false, a.dark)
+						field(c, "中继设备（可选）", &a.form.RelayDevice, "留空自动选择", false, a.appearance())
+						field(c, "中继接入顺序", &a.form.RelayOrder, "例如 tls_443, udp", false, a.appearance())
 					})
 					ui.Column(c).Grow(1).Gap(17).Children(func() {
-						kicker(c, "TURN 中继", a.dark)
+						kicker(c, "TURN 中继", a.appearance())
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							label(c, "凭据来源", 12, muted(a.dark))
+							label(c, "凭据来源", 12, muted(a.appearance()))
 							ui.Spacer(c)
 							ui.Select(c, &a.form.TURNMode, []string{"worker", "manual"}).Width(140)
 						})
-						field(c, "凭据有效期", &a.form.TURNTTL, "6h", false, a.dark)
-						label(c, "TURN 地址（每行一个）", 12, muted(a.dark))
-						ui.TextArea(c, &a.form.TURNURLs).FillWidth().Height(100).Padding(12).Background(sheet(a.dark)).Radius(7).FontSize(13)
-						field(c, "用户名", &a.form.TURNUsername, "手动模式需要", false, a.dark)
-						field(c, "凭据", &a.form.TURNCredential, "手动模式需要", true, a.dark)
+						field(c, "凭据有效期", &a.form.TURNTTL, "6h", false, a.appearance())
+						label(c, "TURN 地址（每行一个）", 12, muted(a.appearance()))
+						ui.TextArea(c, &a.form.TURNURLs).FillWidth().Height(100).Padding(12).Background(sheet(a.appearance())).Radius(7).FontSize(13)
+						field(c, "用户名", &a.form.TURNUsername, "手动模式需要", false, a.appearance())
+						field(c, "凭据", &a.form.TURNCredential, "手动模式需要", true, a.appearance())
 					})
 				})
 			case 2:
-				a.preferenceRow(c, "深色外观", "纸色与石墨色主题。", &a.dark)
+				a.appearancePicker(c)
+				a.preferenceRow(c, "深色外观", "切换当前配色的浅色与深色版本。", &a.dark)
 				a.preferenceRow(c, "减少动态效果", "停用面板展开、路径粒子和页面切换动画。", &a.reduceMotion)
 				a.preferenceRow(c, "下次启动恢复连接", "恢复上次退出时正在运行的连接。", &a.resumeOnOpen)
-				separator(c, a.dark)
-				kicker(c, "窗口与快捷键", a.dark)
-				infoLine(c, "关闭窗口", "收进系统托盘", a.dark)
-				infoLine(c, "打开窗口", "Ctrl / Cmd + Shift + Space", a.dark)
-				infoLine(c, "退出程序", "Ctrl / Cmd + Q", a.dark)
-				infoLine(c, "收起面板 / 返回首页", "Esc", a.dark)
-				infoLine(c, "共享核心", a.snapshot.CoreVersion, a.dark)
+				separator(c, a.appearance())
+				kicker(c, "窗口与快捷键", a.appearance())
+				infoLine(c, "关闭窗口", "收进托盘；托盘不可用时询问退出", a.appearance())
+				infoLine(c, "打开窗口", "Ctrl / Cmd + Shift + Space", a.appearance())
+				infoLine(c, "退出程序", "窗口内 Ctrl / Cmd + Q", a.appearance())
+				infoLine(c, "收起面板 / 返回首页", "Esc", a.appearance())
+				infoLine(c, "共享核心", a.snapshot.CoreVersion, a.appearance())
 			case 3:
-				kicker(c, "配置迁移", a.dark)
-				label(c, "可载入 CLI 配置、Android 备份和旧桌面备份。", 13, muted(a.dark))
+				kicker(c, "配置迁移", a.appearance())
+				label(c, "可载入 CLI 配置、Android 备份和旧桌面备份。CLI 导出仅含启用服务；Android 备份保留停用服务。", 13, muted(a.appearance()))
 				ui.Row(c).Gap(12).Children(func() {
-					actionButton(c, iconFolder, "载入备份", true, a.dark, func() { go a.openConfig() })
-					actionButton(c, iconFile, "导出 YAML 配置", false, a.dark, func() { go a.saveDocument("导出 Hole 配置", "hole.yaml", a.configText, "yaml") })
+					actionButton(c, iconFolder, "载入备份", true, a.appearance(), a.requestOpenConfig)
+					actionButton(c, iconFile, "导出 CLI YAML", false, a.appearance(), func() {
+						text, err := desktopConfigText(a.configText, true)
+						if err != nil {
+							a.setToast(err.Error())
+							return
+						}
+						go a.saveDocument("导出 Hole 配置（仅启用服务）", "hole.yaml", text, "yaml")
+					})
 				})
-				separator(c, a.dark)
+				separator(c, a.appearance())
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Gap(6).Children(func() {
-						ui.Text(c, "Android 兼容备份").FontSize(18).FontWeight(600).TextColor(ink(a.dark))
-						label(c, "默认不包含信令、房间与 TURN 凭据。", 12, muted(a.dark))
+						ui.Text(c, "Android 兼容备份").FontSize(18).FontWeight(600).TextColor(ink(a.appearance()))
+						label(c, "默认不包含信令、房间与 TURN 凭据。", 12, muted(a.appearance()))
 					})
 					ui.Checkbox(c, &a.backupSecrets, "包含凭据")
 				})
-				actionButton(c, iconSave, "导出 Android 备份", true, a.dark, func() { go a.exportConfigBackup() })
-				separator(c, a.dark)
-				kicker(c, "运行诊断", a.dark)
-				label(c, "导出核心运行状态和设备路径，便于排查连接问题。", 12, muted(a.dark))
-				actionButton(c, iconFile, "导出运行快照", false, a.dark, func() { go a.exportSnapshot() })
+				actionButton(c, iconSave, "导出 Android 备份", true, a.appearance(), func() { go a.exportConfigBackup() })
+				separator(c, a.appearance())
+				kicker(c, "运行诊断", a.appearance())
+				label(c, "导出核心运行状态和设备路径，便于排查连接问题。", 12, muted(a.appearance()))
+				actionButton(c, iconFile, "导出运行快照", false, a.appearance(), func() { go a.exportSnapshot() })
 			}
 		})
 	})
@@ -255,17 +265,20 @@ func (a *desktopApp) settings(c *ui.Context) {
 func (a *desktopApp) preferenceRow(c *ui.Context, title, description string, value *bool) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(7).Children(func() {
-			ui.Text(c, title).FontSize(19).FontWeight(650).TextColor(ink(a.dark))
-			label(c, description, 12, muted(a.dark))
+			ui.Text(c, title).FontSize(19).FontWeight(650).TextColor(ink(a.appearance()))
+			label(c, description, 12, muted(a.appearance()))
 		})
 		if ui.Switch(c, value).Label(title).Changed() {
 			a.savePreferences()
 		}
 	})
-	separator(c, a.dark)
+	separator(c, a.appearance())
 }
 
 func (a *desktopApp) setVoiceEnabled(enabled bool) {
+	if !a.canEditServices() {
+		return
+	}
 	text, err := updateConfig(a.configText, map[string]any{"voice.enabled": enabled})
 	if err == nil {
 		_, err = startRequest(text)
@@ -274,13 +287,12 @@ func (a *desktopApp) setVoiceEnabled(enabled bool) {
 		a.setToast(err.Error())
 		return
 	}
-	a.configText = text
-	go a.saveConfig(text)
+	a.beginSave(text, nil)
 }
 
 func (a *desktopApp) visibleMappings() []core.MappingSnapshot {
 	items := append([]core.MappingSnapshot(nil), a.snapshot.Mappings...)
-	cfg, err := core.ParseConfig([]byte(a.configText))
+	cfg, enabled, err := a.configuredView()
 	if err != nil {
 		return items
 	}
@@ -288,69 +300,108 @@ func (a *desktopApp) visibleMappings() []core.MappingSnapshot {
 	for _, m := range items {
 		seen[m.Role+"/"+m.ID] = true
 	}
+	present := map[string]bool{}
 	for _, p := range cfg.Provide {
+		present["provide/"+p.ID] = true
 		if !seen["provide/"+p.ID] {
 			items = append(items, core.MappingSnapshot{ID: p.ID, Role: "provide", Protocol: p.Service.Protocol, Endpoint: net.JoinHostPort(p.Service.Addr, fmt.Sprint(p.Service.Port)), State: "stopped"})
 		}
 	}
 	for _, p := range cfg.Consume {
+		present["consume/"+p.ID] = true
 		if !seen["consume/"+p.ID] {
 			items = append(items, core.MappingSnapshot{ID: p.ID, Role: "consume", Endpoint: net.JoinHostPort(p.Expose.Addr, fmt.Sprint(p.Expose.Port)), State: "stopped"})
 		}
 	}
-	return items
+	next := items[:0]
+	for _, item := range items {
+		if !present[item.Role+"/"+item.ID] {
+			continue
+		}
+		if !enabled[item.Role+"/"+item.ID] {
+			item.State = "disabled"
+		}
+		next = append(next, item)
+	}
+	return next
 }
 
 func (a *desktopApp) services(c *ui.Context) {
 	mappings := a.visibleMappings()
-	pageHead(c, "端口与服务", fmt.Sprintf("%d 个服务", len(mappings)), fmt.Sprintf("提供 %d · 访问 %d · %d 条会话", countRole(mappings, "provide"), countRole(mappings, "consume"), tcpSessions(a.snapshot)+udpSessions(a.snapshot)), a.dark, func() { actionButton(c, iconPlus, "添加服务", true, a.dark, a.newService) })
-	separator(c, a.dark)
+	pageHead(c, "端口与服务", fmt.Sprintf("%d 个服务", len(mappings)), fmt.Sprintf("提供 %d · 访问 %d · %d 条会话", countRole(mappings, "provide"), countRole(mappings, "consume"), tcpSessions(a.snapshot)+udpSessions(a.snapshot)), a.appearance(), func() { actionButton(c, iconPlus, "添加服务", true, a.appearance(), a.newService) })
+	ui.Row(c).FillWidth().Padding(0, 26, 16, 26).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, &a.servicesQuery).Grow(1).Background(sheet(a.appearance())).Radius(8).FontSize(14).Placeholder("搜索服务、地址或设备").Label("搜索服务")
+		if a.servicesRole == "" {
+			a.servicesRole = "全部角色"
+		}
+		ui.Select(c, &a.servicesRole, []string{"全部角色", "提供服务", "访问服务"}).Width(150).Label("服务角色筛选")
+		if a.undoService != nil && a.configText == a.undoService.after {
+			actionButton(c, iconBack, "撤销删除", false, a.appearance(), a.undoServiceRemoval).Disabled(a.configSaving)
+		}
+	})
+	separator(c, a.appearance())
+	width, _ := c.Size()
+	if a.serviceOpen && width < 1100 {
+		a.serviceEditor(c)
+		return
+	}
 	ui.Row(c).Grow(1).FillWidth().Children(func() {
 		ui.Scroll(c).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().Padding(20, 26).Gap(16).Children(func() {
 				if len(mappings) == 0 {
-					ui.Text(c, "添加第一条服务通道").FontSize(28).FontWeight(700).TextColor(ink(a.dark))
-					label(c, "提供服务：将本机 TCP / UDP 端口分享给房间设备。", 14, muted(a.dark))
-					label(c, "访问服务：填写对端服务 ID，并设置本机访问端口。", 14, muted(a.dark))
-					actionButton(c, iconPlus, "添加服务", true, a.dark, a.newService)
+					ui.Text(c, "添加第一条服务通道").FontSize(28).FontWeight(700).TextColor(ink(a.appearance()))
+					label(c, "提供服务：将本机 TCP / UDP 端口分享给房间设备。", 14, muted(a.appearance()))
+					label(c, "访问服务：填写对端服务 ID，并设置本机访问端口。", 14, muted(a.appearance()))
+					actionButton(c, iconPlus, "添加服务", true, a.appearance(), a.newService)
 				}
-				for i, m := range mappings {
+				matches := a.matchingServices(mappings)
+				if len(mappings) > 0 && len(matches) == 0 {
+					label(c, "没有匹配的服务", 14, muted(a.appearance()))
+				}
+				for _, m := range matches {
 					m := m
 					ui.Column(c.Key(m.Role + "/" + m.ID)).FillWidth().Gap(13).Children(func() {
 						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(10, 10).Radius(3).Background(pathColor(i))
-							ui.Text(c, m.ID).FontSize(23).FontWeight(700).TextColor(ink(a.dark))
-							label(c, roleLabel(m.Role), 12, muted(a.dark))
+							ui.Box(c).Size(10, 10).Radius(3).Background(identityColor(m.Role+"/"+m.ID, a.appearance()))
+							ui.Text(c, m.ID).Grow(1).MinWidth(0).FontSize(21).FontWeight(700).TextColor(ink(a.appearance())).SingleLine()
+							label(c, roleLabel(m.Role), 12, muted(a.appearance()))
 							ui.Spacer(c)
-							dot(c, stateColor(m.State))
-							label(c, mappingState(m.State), 12, muted(a.dark))
-							iconButton(c, iconEdit, "编辑服务", a.dark, func() { a.editService(m) })
-							iconButton(c, iconTrash, "删除服务", a.dark, func() { a.removeService(m) })
+							dot(c, stateColor(m.State, a.appearance()))
+							label(c, mappingState(m.State), 12, muted(a.appearance()))
+							enabled := m.State != "disabled"
+							if ui.Switch(c, &enabled).Label("启停服务 " + m.ID).Disabled(a.configSaving).Changed() {
+								a.toggleService(m)
+							}
+							iconButton(c, iconFile, "复制地址 "+m.ID, a.appearance(), func() { c.WriteClipboard(m.Endpoint); a.setToast("已复制 " + m.Endpoint) })
+							iconButton(c, iconEdit, "编辑服务", a.appearance(), func() { a.editService(m) }).Disabled(a.configSaving)
+							iconButton(c, iconTrash, "删除服务", a.appearance(), func() { a.removeService(m) }).Disabled(a.configSaving)
 						})
 						ui.Row(c).FillWidth().Gap(25).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Grow(1).Gap(5).Children(func() {
-								label(c, "本机端口", 10, muted(a.dark))
-								ui.Text(c, m.Endpoint).FontSize(15).TextColor(ink(a.dark))
+								label(c, "本机端口", 10, muted(a.appearance()))
+								ui.Text(c, m.Endpoint).FontSize(15).TextColor(ink(a.appearance()))
 							})
 							ui.Column(c).Grow(1).Gap(5).Children(func() {
-								label(c, "协议与对端", 10, muted(a.dark))
-								label(c, strings.ToUpper(valueOr(m.Protocol, "TCP / UDP"))+" · "+valueOr(m.Peer, "等待对端"), 13, ink(a.dark))
+								label(c, "协议与对端", 10, muted(a.appearance()))
+								label(c, strings.ToUpper(valueOr(m.Protocol, "TCP / UDP"))+" · "+valueOr(m.Peer, "等待对端"), 13, ink(a.appearance()))
 							})
 							ui.Column(c).Gap(5).Children(func() {
-								label(c, "传输 / 会话", 10, muted(a.dark))
-								label(c, formatBytes(m.ReadBytes+m.WrittenBytes)+" · "+fmt.Sprint(m.TCPSessions+m.UDPSessions), 13, ink(a.dark))
+								label(c, "传输 / 会话", 10, muted(a.appearance()))
+								label(c, formatBytes(m.ReadBytes+m.WrittenBytes)+" · "+fmt.Sprint(m.TCPSessions+m.UDPSessions), 13, ink(a.appearance()))
 							})
 						})
 						if m.Error != nil {
-							label(c, m.Error.Message, 12, ui.Hex("#B66550"))
+							a.problemNotice(c, explainFault(m.Error, "service"))
+						} else if m.Listener != nil && m.Listener.Error != nil {
+							a.problemNotice(c, explainFault(m.Listener.Error, "service"))
 						}
-						separator(c, a.dark)
+						separator(c, a.appearance())
 					})
 				}
 				if len(mappings) > 0 {
 					ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconNetwork).Size(18, 18).TextColor(muted(a.dark))
-						label(c, "两端使用相同服务 ID 建立通道。保存后立即应用到当前连接。", 12, muted(a.dark))
+						ui.Icon(c, iconNetwork).Size(18, 18).TextColor(muted(a.appearance()))
+						label(c, "两端使用相同服务 ID 建立通道。保存后立即应用到当前连接。", 12, muted(a.appearance()))
 					})
 				}
 			})
@@ -372,11 +423,17 @@ func countRole(items []core.MappingSnapshot, role string) int {
 }
 
 func (a *desktopApp) newService() {
+	if !a.canEditServices() {
+		return
+	}
 	a.service = serviceForm{Role: "provide", Protocol: "tcp", Host: "127.0.0.1"}
 	a.serviceOpen = true
 	a.serviceError = ""
 }
 func (a *desktopApp) editService(m core.MappingSnapshot) {
+	if !a.canEditServices() {
+		return
+	}
 	host, port, _ := net.SplitHostPort(m.Endpoint)
 	a.service = serviceForm{OriginalID: m.ID, OriginalRole: m.Role, ID: m.ID, Role: m.Role, Protocol: valueOr(m.Protocol, "tcp"), Host: host, Port: port}
 	a.serviceOpen = true
@@ -385,36 +442,54 @@ func (a *desktopApp) editService(m core.MappingSnapshot) {
 
 func (a *desktopApp) serviceEditor(c *ui.Context) {
 	motion := a.motion()
-	ui.Column(c.Key("service-editor")).Width(330).FillHeight().Padding(20, 24).Gap(17).Background(sheet(a.dark)).Transition(ui.ElementTransition{Animation: &motion, Enter: &ui.Motion{X: 25}, Exit: &ui.Motion{X: 25}}).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "编辑服务").FontSize(23).FontWeight(700).TextColor(ink(a.dark))
-			ui.Spacer(c)
-			iconButton(c, iconClose, "关闭编辑", a.dark, func() { a.serviceOpen = false })
-		})
-		field(c, "服务 ID", &a.service.ID, "例如 ssh、media", false, a.dark)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			label(c, "角色", 12, muted(a.dark))
-			ui.Spacer(c)
-			ui.Select(c, &a.service.Role, []string{"provide", "consume"}).Width(155)
-		})
-		if a.service.Role == "provide" {
+	panel := ui.Scroll(c.Key("service-editor")).FillHeight().Background(sheet(a.appearance()))
+	width, _ := c.Size()
+	if width < 1100 {
+		panel.Grow(1).FillWidth()
+	} else {
+		panel.Width(360).Shrink(0)
+	}
+	panel.Transition(ui.ElementTransition{Animation: &motion, Enter: &ui.Motion{X: 25}, Exit: &ui.Motion{X: 25}}).Children(func() {
+		ui.Column(c).FillWidth().Padding(20, 24).Gap(17).Disabled(a.configSaving).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				label(c, "协议", 12, muted(a.dark))
+				ui.Text(c, "编辑服务").FontSize(23).FontWeight(700).TextColor(ink(a.appearance()))
 				ui.Spacer(c)
-				ui.Select(c, &a.service.Protocol, []string{"tcp", "udp"}).Width(155)
+				iconButton(c, iconClose, "关闭编辑", a.appearance(), func() { a.serviceOpen = false })
 			})
-		}
-		field(c, "本机地址", &a.service.Host, "127.0.0.1 或 ::1", false, a.dark)
-		field(c, "本机端口", &a.service.Port, "1 — 65535", false, a.dark)
-		description := "将本机已有的服务分享给房间设备。"
-		if a.service.Role == "consume" {
-			description = "在本机开放访问端口，连接同 ID 的对端服务。"
-		}
-		label(c, description, 12, muted(a.dark))
-		if a.serviceError != "" {
-			label(c, a.serviceError, 12, ui.Hex("#B66550"))
-		}
-		actionButton(c, iconCheck, "保存并应用", true, a.dark, a.saveService)
+			field(c, "服务 ID", &a.service.ID, "例如 ssh、media", false, a.appearance())
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				label(c, "角色", 12, muted(a.appearance()))
+				ui.Spacer(c)
+				role := "提供服务"
+				if a.service.Role == "consume" {
+					role = "访问服务"
+				}
+				if ui.Select(c, &role, []string{"提供服务", "访问服务"}).Width(155).Changed() {
+					a.service.Role = "provide"
+					if role == "访问服务" {
+						a.service.Role = "consume"
+					}
+				}
+			})
+			if a.service.Role == "provide" {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					label(c, "协议", 12, muted(a.appearance()))
+					ui.Spacer(c)
+					ui.Select(c, &a.service.Protocol, []string{"tcp", "udp"}).Width(155)
+				})
+			}
+			field(c, "本机地址", &a.service.Host, "127.0.0.1 或 ::1", false, a.appearance())
+			field(c, "本机端口", &a.service.Port, "1 — 65535", false, a.appearance())
+			description := "将本机已有的服务分享给房间设备。"
+			if a.service.Role == "consume" {
+				description = "在本机开放访问端口，连接同 ID 的对端服务。"
+			}
+			label(c, description, 12, muted(a.appearance()))
+			if a.serviceError != "" {
+				label(c, a.serviceError, 13, dangerColor(a.appearance()))
+			}
+			actionButton(c, iconCheck, "保存并应用", true, a.appearance(), a.saveService)
+		})
 	})
 }
 
@@ -426,6 +501,7 @@ func editServiceConfig(text string, form serviceForm, remove bool) (string, erro
 	if doc == nil {
 		return "", errors.New("请先配置连接信息")
 	}
+	var previous map[string]any
 	if form.OriginalID != "" {
 		items, _ := doc[form.OriginalRole].([]any)
 		next := []any{}
@@ -433,6 +509,8 @@ func editServiceConfig(text string, form serviceForm, remove bool) (string, erro
 			entry, ok := item.(map[string]any)
 			if !ok || entry["id"] != form.OriginalID {
 				next = append(next, item)
+			} else {
+				previous = entry
 			}
 		}
 		doc[form.OriginalRole] = next
@@ -459,6 +537,11 @@ func editServiceConfig(text string, form serviceForm, remove bool) (string, erro
 			}
 		}
 		entry := map[string]any{"id": id}
+		if previous != nil {
+			if enabled, ok := previous["enabled"]; ok {
+				entry["enabled"] = enabled
+			}
+		}
 		endpoint := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 		if form.Role == "provide" {
 			entry["service"] = form.Protocol + "://" + endpoint
@@ -479,21 +562,36 @@ func editServiceConfig(text string, form serviceForm, remove bool) (string, erro
 }
 
 func (a *desktopApp) saveService() {
+	if !a.canEditServices() {
+		return
+	}
 	text, err := editServiceConfig(a.configText, a.service, false)
 	if err != nil {
 		a.serviceError = err.Error()
 		return
 	}
-	a.configText, a.serviceOpen = text, false
-	go a.saveConfig(text)
+	a.beginSave(text, func() { a.serviceOpen = false })
 }
 
 func (a *desktopApp) removeService(m core.MappingSnapshot) {
-	text, err := editServiceConfig(a.configText, serviceForm{OriginalID: m.ID, OriginalRole: m.Role}, true)
-	if err != nil {
-		a.setToast(err.Error())
+	if !a.canEditServices() {
 		return
 	}
-	a.configText = text
-	go a.saveConfig(text)
+	action := func() {
+		if !a.canEditServices() {
+			return
+		}
+		before := a.configText
+		text, err := editServiceConfig(before, serviceForm{OriginalID: m.ID, OriginalRole: m.Role}, true)
+		if err != nil {
+			a.setToast(err.Error())
+			return
+		}
+		a.beginSave(text, func() { a.undoService = &serviceUndo{before: before, after: text} })
+	}
+	if m.TCPSessions+m.UDPSessions > 0 {
+		a.confirm("删除服务 "+m.ID, "此服务存在活动会话，删除会关闭这些会话。删除后可在服务页撤销。", action)
+	} else {
+		action()
+	}
 }

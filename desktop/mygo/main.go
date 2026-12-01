@@ -38,16 +38,29 @@ const (
 type desktopApp struct {
 	mu                sync.Mutex
 	win               *mygo.Window
+	tray              *mygo.Tray
+	trayStatus        string
 	engine            *mobile.Engine
 	snapshot          core.Snapshot
 	configText        string
+	configCache       *configViewCache
 	configError       string
+	configNoticeKind  string
+	configSaving      bool
+	configNeedsSave   bool
+	draftText         string
+	draftBase         string
+	draftLoaded       bool
+	formInitial       connectionForm
 	voiceError        string
 	punchID           string
 	punch             core.NATPunchProcess
+	punchMotion       punchMotion
+	punchRefreshAt    time.Time
 	toast             string
 	page              int
 	dark              bool
+	themeID           string
 	reduceMotion      bool
 	backupSecrets     bool
 	resumeOnOpen      bool
@@ -79,6 +92,13 @@ type desktopApp struct {
 	service           serviceForm
 	serviceOpen       bool
 	serviceError      string
+	servicesQuery     string
+	servicesRole      string
+	confirmTitle      string
+	confirmDetail     string
+	confirmAction     func()
+	confirmOpen       bool
+	undoService       *serviceUndo
 
 	audioInput          voiceAudioDevice
 	audioOutput         voiceAudioDevice
@@ -92,11 +112,13 @@ type desktopApp struct {
 func main() {
 	preview := flag.Bool("preview", false, "show the UI with sample connection data")
 	screenshot := flag.String("screenshot", "", "render a UI preview PNG and exit")
-	screenshotPage := flag.String("screenshot-page", "home", "home, map, services, devices, diagnostics, voice, settings or logs")
+	screenshotPage := flag.String("screenshot-page", "home", "home, map, traffic, services, devices, diagnostics, voice, settings, appearance, punch or logs")
 	screenshotDark := flag.Bool("screenshot-dark", false, "render the dark appearance")
+	screenshotTheme := flag.String("screenshot-theme", "paper", "paper, nord, everforest or catppuccin")
 	screenshotEmpty := flag.Bool("screenshot-empty", false, "render the unconfigured state")
 	screenshotNode := flag.String("screenshot-node", "", "select a device node's RTT in the preview")
 	screenshotPeerRelay := flag.Bool("screenshot-peer-relay", false, "preview a peer relay path through studio-laptop")
+	screenshotPeers := flag.Int("screenshot-peers", 3, "number of sample device paths, from 3 to 16")
 	screenshotWidth := flag.Int("screenshot-width", 1440, "width of the PNG preview")
 	screenshotHeight := flag.Int("screenshot-height", 960, "height of the PNG preview")
 	flag.Parse()
@@ -106,6 +128,11 @@ func main() {
 	if *preview || *screenshot != "" {
 		app.preview = true
 		app.snapshot = previewSnapshot()
+		for i := 3; i < min(16, *screenshotPeers); i++ {
+			peer := app.snapshot.PeerTransports[0]
+			peer.PeerID, peer.TransportID = fmt.Sprintf("device-%02d", i+1), fmt.Sprintf("preview-%02d", i+1)
+			app.snapshot.PeerTransports = append(app.snapshot.PeerTransports, peer)
+		}
 		if *screenshotPeerRelay {
 			peer := &app.snapshot.PeerTransports[1]
 			peer.PathType, peer.RelayDevice, peer.LocalRelayProtocol = "peer_relay", "studio-laptop", ""
@@ -115,6 +142,7 @@ func main() {
 		app.seedPreview()
 		app.metricPeerID = *screenshotNode
 		app.dark = *screenshotDark
+		app.themeID = presetForID(*screenshotTheme).ID
 		if *screenshotEmpty {
 			app.snapshot = core.Snapshot{Platform: core.DevicePlatformDesktop, EngineState: "stopped", SignalState: "disconnected"}
 			app.configText = defaultConfig()
@@ -125,9 +153,13 @@ func main() {
 			app.page = pageServices
 		case "settings":
 			app.page = pageSettings
+		case "appearance":
+			app.page, app.settingsTab = pageSettings, 2
 		case "logs":
 			app.page = pageLogs
-		case "map", "devices", "diagnostics", "voice":
+		case "punch":
+			app.openPunch("preview-laptop")
+		case "map", "traffic", "devices", "diagnostics", "voice":
 			app.boardFocus = *screenshotPage
 		}
 	} else {
@@ -137,10 +169,10 @@ func main() {
 		app.loadPreferences()
 		if request, err := startRequest(app.configText); err == nil {
 			if err = app.engine.ApplyConfig(request); err != nil {
-				app.configError = err.Error()
+				app.configError, app.configNoticeKind = err.Error(), "error"
 			}
 		} else {
-			app.configError = err.Error()
+			app.configError, app.configNoticeKind = err.Error(), "error"
 		}
 	}
 	if *screenshot != "" {
@@ -156,9 +188,21 @@ func main() {
 			Title: "Hole", Width: 1260, Height: 850, MinWidth: 900, MinHeight: 620,
 			BackgroundColor: "#F6F5F1", Content: ui.View(app.view),
 		})
-		app.win.OnClose(func(e *mygo.CloseEvent) { e.PreventDefault(); app.win.Hide() })
+		app.win.OnClose(func(e *mygo.CloseEvent) {
+			e.PreventDefault()
+			if app.tray != nil {
+				app.win.Hide()
+			} else {
+				app.win.Update(func() {
+					if app.configSaving {
+						app.setToast("配置正在保存，请完成后再退出")
+						return
+					}
+					app.confirm("退出 Hole", "系统托盘不可用。退出将停止连接和语音，未保存的修改将丢失。", func() { go app.quit() })
+				})
+			}
+		})
 		mygo.GlobalShortcut.Register("CmdOrCtrl+Shift+Space", func() { app.win.Show() })
-		mygo.GlobalShortcut.Register("CmdOrCtrl+Q", func() { go app.quit() })
 		if !*preview {
 			app.installTray()
 			app.refreshAudioDevices()
@@ -197,17 +241,14 @@ func renderScreenshot(app *desktopApp, path string, width, height int) error {
 
 func (a *desktopApp) installTray() {
 	icon := trayPNG()
-	_, err := mygo.NewTray(mygo.TrayOptions{ID: "hole.desktop", Icon: icon, ToolTip: "Hole",
-		Menu: mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "打开 Hole", Click: func(*mygo.MenuItem, *mygo.Window) { a.win.Show() }},
-			{Label: "启动 / 停止连接", Click: func(*mygo.MenuItem, *mygo.Window) { text := a.configText; go a.toggleConnection(text) }},
-			mygo.Separator(),
-			{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { go a.quit() }},
-		}),
-	})
+	var err error
+	a.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "hole.desktop", Icon: icon, ToolTip: "Hole"})
 	if err != nil {
 		log.Printf("tray unavailable: %v", err)
+		a.setToast("系统托盘不可用，关闭窗口时将询问是否退出")
+		return
 	}
+	a.updateTray()
 }
 
 func trayPNG() []byte {
@@ -246,9 +287,7 @@ func (a *desktopApp) updateSnapshot(snapshot core.Snapshot) {
 		a.recordSnapshot(snapshot, time.Now())
 		a.snapshot = snapshot
 		a.mu.Unlock()
-		if a.page == pagePunch {
-			a.updatePunchOnMain()
-		}
+		a.updateTray()
 	}
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Update(update)
@@ -275,7 +314,7 @@ func (a *desktopApp) toggleConnection(text string) {
 		a.closeAudio()
 		err = a.engine.Stop()
 	} else {
-		cfg, parseErr := core.ParseConfig([]byte(text))
+		cfg, parseErr := parseDesktopConfig(text)
 		var request string
 		err = parseErr
 		if err == nil {
@@ -321,6 +360,17 @@ func (a *desktopApp) quit() {
 }
 
 func startRequest(text string) (string, error) {
+	full, err := parseDesktopConfig(text)
+	if err != nil {
+		return "", err
+	}
+	if err = full.Validate(); err != nil {
+		return "", err
+	}
+	text, err = desktopConfigText(text, true)
+	if err != nil {
+		return "", err
+	}
 	cfg, err := core.ParseConfig([]byte(text))
 	if err != nil {
 		return "", err
@@ -422,7 +472,19 @@ func (a *desktopApp) renominate() {
 }
 
 func (a *desktopApp) openPunch(id string) {
+	a.punch = core.NATPunchProcess{TransportID: id}
+	a.punchMotion, a.punchRefreshAt = punchMotion{}, time.Time{}
 	a.punchID, a.page = id, pagePunch
+	if a.preview {
+		a.punch = previewPunchProcess(4400 * time.Millisecond)
+		a.punch.TransportID = id
+	}
+	for _, peer := range a.snapshot.PeerTransports {
+		if peer.TransportID == id {
+			a.punch.PeerID = peer.PeerID
+			break
+		}
+	}
 	a.refreshPunch()
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Update(func() {})
@@ -558,17 +620,21 @@ func (a *desktopApp) toggleMute() {
 	a.audioMuted = muted
 	a.mu.Unlock()
 	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Update(func() {})
+		a.win.Update(a.updateTray)
 	}
 }
 
 func (a *desktopApp) validateConfig() {
-	_, err := startRequest(a.configText)
+	if err := a.syncDraft(); err != nil {
+		a.configError, a.configNoticeKind = err.Error(), "error"
+		return
+	}
+	_, err := startRequest(a.draftText)
 	if err != nil {
-		a.configError = err.Error()
+		a.configError, a.configNoticeKind = err.Error(), "error"
 		a.setToast("配置校验未通过")
 	} else {
-		a.configError = "校验通过"
+		a.configError, a.configNoticeKind = "校验通过", "success"
 		a.setToast("配置有效，可以连接")
 	}
 }
@@ -615,16 +681,18 @@ func (a *desktopApp) loadPreferences() {
 		return
 	}
 	var prefs struct {
-		Dark          bool `json:"dark"`
-		ReduceMotion  bool `json:"reduce_motion"`
-		ResumeOnOpen  bool `json:"resume_on_open"`
-		ResumeRequest bool `json:"resume_requested"`
+		Dark          bool   `json:"dark"`
+		Theme         string `json:"theme"`
+		ReduceMotion  bool   `json:"reduce_motion"`
+		ResumeOnOpen  bool   `json:"resume_on_open"`
+		ResumeRequest bool   `json:"resume_requested"`
 
 		AudioInput  voiceAudioDevice `json:"voice_input_device"`
 		AudioOutput voiceAudioDevice `json:"voice_output_device"`
 	}
 	if json.Unmarshal(data, &prefs) == nil {
 		a.dark, a.reduceMotion = prefs.Dark, prefs.ReduceMotion
+		a.themeID = presetForID(prefs.Theme).ID
 		a.resumeOnOpen, a.resumeRequest = prefs.ResumeOnOpen, prefs.ResumeRequest
 		a.audioInput, a.audioOutput = prefs.AudioInput, prefs.AudioOutput
 	}
@@ -643,14 +711,15 @@ func (a *desktopApp) savePreferences() {
 	input, output := a.audioInput, a.audioOutput
 	a.mu.Unlock()
 	prefs := struct {
-		Dark          bool `json:"dark"`
-		ReduceMotion  bool `json:"reduce_motion"`
-		ResumeOnOpen  bool `json:"resume_on_open"`
-		ResumeRequest bool `json:"resume_requested"`
+		Dark          bool   `json:"dark"`
+		Theme         string `json:"theme"`
+		ReduceMotion  bool   `json:"reduce_motion"`
+		ResumeOnOpen  bool   `json:"resume_on_open"`
+		ResumeRequest bool   `json:"resume_requested"`
 
 		AudioInput  voiceAudioDevice `json:"voice_input_device"`
 		AudioOutput voiceAudioDevice `json:"voice_output_device"`
-	}{Dark: a.dark, ReduceMotion: a.reduceMotion, ResumeOnOpen: a.resumeOnOpen, ResumeRequest: resumeRequest, AudioInput: input, AudioOutput: output}
+	}{Dark: a.dark, Theme: presetForID(a.themeID).ID, ReduceMotion: a.reduceMotion, ResumeOnOpen: a.resumeOnOpen, ResumeRequest: resumeRequest, AudioInput: input, AudioOutput: output}
 	data, err := json.MarshalIndent(prefs, "", "  ")
 	if err == nil {
 		err = os.WriteFile(a.prefsPath, append(data, '\n'), 0600)
@@ -662,31 +731,24 @@ func (a *desktopApp) savePreferences() {
 	_ = os.Chmod(a.prefsPath, 0600)
 }
 
-func (a *desktopApp) saveConfig(text string) {
+func (a *desktopApp) saveConfig(text string) (bool, error) {
 	request, err := startRequest(text)
 	if err != nil {
-		a.setConfigError(err.Error())
-		a.setToast("配置校验未通过")
-		return
+		return false, fmt.Errorf("配置校验未通过：%w", err)
 	}
-	cfg, err := core.ParseConfig([]byte(text))
+	cfg, err := parseDesktopConfig(text)
 	if err != nil {
-		a.setConfigError(err.Error())
-		a.setToast("配置校验未通过")
-		return
+		return false, err
 	}
 	if a.preview {
-		a.setToast("预览模式：配置仅在本次预览中生效")
-		return
+		return true, nil
 	}
 	a.mu.Lock()
 	running := a.snapshot.RunRequested
 	a.mu.Unlock()
 	if a.engine != nil {
 		if err = a.engine.ApplyConfig(request); err != nil {
-			a.setConfigError(err.Error())
-			a.setToast("核心未接受此配置")
-			return
+			return false, fmt.Errorf("应用失败，仍保留原配置：%w", err)
 		}
 	}
 	if running {
@@ -699,25 +761,10 @@ func (a *desktopApp) saveConfig(text string) {
 			a.restartAudio()
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(a.configPath), 0700); err != nil {
-		a.setToast(err.Error())
-		return
+	if err := writeConfigFile(a.configPath, text); err != nil {
+		return true, fmt.Errorf("配置已应用，但文件保存失败；请重试保存：%w", err)
 	}
-	if err := os.WriteFile(a.configPath, []byte(text), 0600); err != nil {
-		a.setToast(err.Error())
-		return
-	}
-	_ = os.Chmod(a.configPath, 0600)
-	a.setConfigError("已保存到 " + filepath.Base(a.configPath))
-	a.setToast("配置已安全保存")
-}
-
-func (a *desktopApp) setConfigError(message string) {
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Update(func() { a.configError = message })
-	} else {
-		a.configError = message
-	}
+	return true, nil
 }
 
 func (a *desktopApp) openConfig() {
@@ -761,9 +808,14 @@ func (a *desktopApp) openConfig() {
 		}
 	}
 	a.win.Update(func() {
-		a.configText = text
+		a.draftText, a.draftBase, a.draftLoaded = text, a.configText, true
+		a.formSource = ""
+		a.form = connectionForm{}
+		a.formInitial = a.form
+		a.loadForm()
 		a.page = pageSettings
-		a.configError = "已载入 " + filepath.Base(paths[0])
+		a.settingsTab = 4
+		a.configError, a.configNoticeKind = "已载入草稿，保存后生效："+filepath.Base(paths[0]), "info"
 	})
 }
 
@@ -847,14 +899,16 @@ func androidBackupToConfig(text string) (string, error) {
 		return "", errors.New("备份配置版本不受支持")
 	}
 	type backupProvide struct {
+		Enabled   *bool                  `yaml:"enabled,omitempty"`
 		ID        string                 `yaml:"id"`
 		Service   string                 `yaml:"service"`
 		Discovery string                 `yaml:"discovery,omitempty"`
 		Minecraft core.MinecraftMetadata `yaml:"minecraft,omitempty"`
 	}
 	type backupConsume struct {
-		ID     string `yaml:"id"`
-		Expose string `yaml:"expose"`
+		Enabled *bool  `yaml:"enabled,omitempty"`
+		ID      string `yaml:"id"`
+		Expose  string `yaml:"expose"`
 	}
 	doc := struct {
 		Server struct {
@@ -890,15 +944,20 @@ func androidBackupToConfig(text string) (string, error) {
 	doc.Voice = core.VoiceConfig{Enabled: c.Voice.Enabled, Group: c.Voice.Group}
 	doc.Provide, doc.Consume = []backupProvide{}, []backupConsume{}
 	for _, p := range c.Provide {
+		var disabled *bool
 		if !p.Enabled {
-			continue
+			value := false
+			disabled = &value
 		}
-		doc.Provide = append(doc.Provide, backupProvide{ID: p.ID, Service: fmt.Sprintf("%s://%s", p.Protocol, net.JoinHostPort(p.Host, fmt.Sprint(p.Port))), Discovery: p.Discovery, Minecraft: p.Minecraft})
+		doc.Provide = append(doc.Provide, backupProvide{Enabled: disabled, ID: p.ID, Service: fmt.Sprintf("%s://%s", p.Protocol, net.JoinHostPort(p.Host, fmt.Sprint(p.Port))), Discovery: p.Discovery, Minecraft: p.Minecraft})
 	}
 	for _, p := range c.Consume {
-		if p.Enabled {
-			doc.Consume = append(doc.Consume, backupConsume{ID: p.ID, Expose: net.JoinHostPort(p.Host, fmt.Sprint(p.Port))})
+		var disabled *bool
+		if !p.Enabled {
+			value := false
+			disabled = &value
 		}
+		doc.Consume = append(doc.Consume, backupConsume{Enabled: disabled, ID: p.ID, Expose: net.JoinHostPort(p.Host, fmt.Sprint(p.Port))})
 	}
 	b, err := yaml.Marshal(doc)
 	return string(b), err
@@ -978,7 +1037,7 @@ func (a *desktopApp) exportConfigBackup() {
 		a.setToast(err.Error())
 		return
 	}
-	cfg, err := core.ParseConfig([]byte(text))
+	cfg, err := parseDesktopConfig(text)
 	if err != nil {
 		a.setToast(err.Error())
 		return
@@ -1008,11 +1067,11 @@ func (a *desktopApp) exportConfigBackup() {
 	}
 	provides := make([]storedProvide, 0, len(cfg.Provide))
 	for i, p := range cfg.Provide {
-		provides = append(provides, storedProvide{EntryID: fmt.Sprintf("desktop-provide-%d", i+1), ID: p.ID, Protocol: p.Service.Protocol, Host: p.Service.Addr, Port: p.Service.Port, Enabled: true, Discovery: p.Discovery, Minecraft: p.Minecraft})
+		provides = append(provides, storedProvide{EntryID: fmt.Sprintf("desktop-provide-%d", i+1), ID: p.ID, Protocol: p.Service.Protocol, Host: p.Service.Addr, Port: p.Service.Port, Enabled: serviceEnabled(text, "provide", p.ID), Discovery: p.Discovery, Minecraft: p.Minecraft})
 	}
 	consumes := make([]storedConsume, 0, len(cfg.Consume))
 	for i, p := range cfg.Consume {
-		consumes = append(consumes, storedConsume{EntryID: fmt.Sprintf("desktop-consume-%d", i+1), ID: p.ID, Host: p.Expose.Addr, Port: p.Expose.Port, Enabled: true})
+		consumes = append(consumes, storedConsume{EntryID: fmt.Sprintf("desktop-consume-%d", i+1), ID: p.ID, Host: p.Expose.Addr, Port: p.Expose.Port, Enabled: serviceEnabled(text, "consume", p.ID)})
 	}
 	backupConfig := map[string]any{
 		"schemaVersion": 2,
@@ -1062,14 +1121,14 @@ func statusLabel(s core.Snapshot) string {
 	}
 	return "未连接"
 }
-func stateColor(state string) ui.Color {
-	if state == "active" || state == "running" || state == "joined" {
-		return ui.Hex("#82917A")
+func stateColor(state string, look appearance) ui.Color {
+	if state == "active" || state == "running" || state == "joined" || state == "connected" {
+		return successColor(look)
 	}
 	if state == "error" {
-		return ui.Hex("#B46E58")
+		return dangerColor(look)
 	}
-	return ui.Hex("#A8A49B")
+	return muted(look)
 }
 func signalLabel(s string) string {
 	switch s {
@@ -1088,6 +1147,9 @@ func signalLabel(s string) string {
 	}
 }
 func mappingState(s string) string {
+	if s == "disabled" {
+		return "已停用"
+	}
 	if s == "active" {
 		return "可用"
 	}

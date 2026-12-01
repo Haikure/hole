@@ -71,13 +71,17 @@ func routeGeometry(start, end ui.Point, hub *ui.Point) networkRoute {
 // RelayDevice is authoritative. Reuse its visible node; do not invent a TURN
 // server or attribute the endpoint's end-to-end RTT to either individual hop.
 func relayNode(peer core.PeerTransportSnapshot, peers []core.PeerTransportSnapshot, r ui.Rect, start, end ui.Point) (ui.Point, int) {
+	return relayNodeAt(peer, peers, topologyPositions, r, start, end)
+}
+
+func relayNodeAt(peer core.PeerTransportSnapshot, peers []core.PeerTransportSnapshot, positions []ui.Point, r ui.Rect, start, end ui.Point) (ui.Point, int) {
 	if peer.PathType == "peer_relay" && peer.RelayDevice != "" {
 		for i, candidate := range peers {
-			if i >= len(topologyPositions) {
+			if i >= len(positions) {
 				break
 			}
 			if candidate.PeerID == peer.RelayDevice && candidate.PeerID != peer.PeerID {
-				pos := topologyPositions[i]
+				pos := positions[i]
 				return ui.Point{X: r.X + r.W*pos.X, Y: r.Y + r.H*pos.Y}, i
 			}
 		}
@@ -238,8 +242,34 @@ func routeRTT(peer core.PeerTransportSnapshot) string {
 }
 
 func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
+	if expanded {
+		height := max(float32(430), float32(len(a.snapshot.PeerTransports))*100+110)
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Height(height).Children(func() { a.drawNetworkDiagram(c, true) })
+		})
+		return
+	}
+	a.drawNetworkDiagram(c, false)
+}
+
+func diagramPositions(count int, expanded bool) []ui.Point {
+	if count <= 3 {
+		return topologyPositions
+	}
+	if !expanded {
+		count = min(count, len(topologyPositions))
+	}
+	positions := make([]ui.Point, count)
+	for i := range positions {
+		positions[i] = ui.Point{X: .78, Y: (float32(i) + .7) / (float32(count) + .4)}
+	}
+	return positions
+}
+
+func (a *desktopApp) drawNetworkDiagram(c *ui.Context, expanded bool) {
 	peers := append([]core.PeerTransportSnapshot(nil), a.snapshot.PeerTransports...)
-	dark, reduced := a.dark, a.reduceMotion
+	positions := diagramPositions(len(peers), expanded)
+	look, reduced := a.appearance(), a.reduceMotion
 	if a.routeAnimations == nil {
 		a.routeAnimations = map[string]*routeAnimation{}
 	}
@@ -260,23 +290,27 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 			mini := r.H < 240
 			for y := r.Y + 42; y < r.Y+r.H-20; y += 14 {
 				for x := r.X + 20; x < r.X+r.W-20; x += 14 {
-					p.Fill(ui.Rect{X: x, Y: y, W: 1, H: 1}, hair(dark).Alpha(.65), .5)
+					p.Fill(ui.Rect{X: x, Y: y, W: 1, H: 1}, hair(look).Alpha(.65), .5)
 				}
 			}
-			if !mini {
-				p.Text(r.X+26, r.Y+14, fmt.Sprintf("%d 条设备路径 · 实时传输", len(peers)), 11, muted(dark))
+			if !mini || len(peers) > len(positions) {
+				summary := fmt.Sprintf("%d 条设备路径 · 实时传输", len(peers))
+				if len(peers) > len(positions) {
+					summary = fmt.Sprintf("剩余 %d 台 · 点击板块展开", len(peers)-len(positions))
+				}
+				p.Text(r.X+26, r.Y+14, summary, 12, muted(look))
 				if r.W >= 700 {
-					p.Icon(iconArrow, ui.Rect{X: r.X + r.W - 170, Y: r.Y + 15, W: 18, H: 12}, ink(dark).Alpha(.75))
-					p.Text(r.X+r.W-146, r.Y+14, "发送", 10, muted(dark))
-					p.Icon(iconBack, ui.Rect{X: r.X + r.W - 94, Y: r.Y + 15, W: 18, H: 12}, muted(dark))
-					p.Text(r.X+r.W-70, r.Y+14, "接收", 10, muted(dark))
+					p.Icon(iconArrow, ui.Rect{X: r.X + r.W - 170, Y: r.Y + 15, W: 18, H: 12}, ink(look).Alpha(.75))
+					p.Text(r.X+r.W-146, r.Y+14, "发送", 10, muted(look))
+					p.Icon(iconBack, ui.Rect{X: r.X + r.W - 94, Y: r.Y + 15, W: 18, H: 12}, muted(look))
+					p.Text(r.X+r.W-70, r.Y+14, "接收", 10, muted(look))
 				}
 			}
 			start := ui.Point{X: r.X + r.W*.20, Y: r.Y + r.H*.51}
 			if len(peers) == 0 {
 				start.X = r.X + r.W*.30
-				p.Text(start.X+38, start.Y-12, "等待房间中的其他设备", 16, muted(dark))
-				p.Text(start.X+38, start.Y+14, "加入同一个房间，设备路径会在这里出现。", 12, muted(dark))
+				p.Text(start.X+38, start.Y-12, "等待房间中的其他设备", 16, muted(look))
+				p.Text(start.X+38, start.Y+14, "加入同一个房间，设备路径会在这里出现。", 12, muted(look))
 			}
 			type endpoint struct {
 				peer            core.PeerTransportSnapshot
@@ -291,16 +325,16 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 			clock := float64(now.UnixMilli()%240_000) / 1000
 			moving := false
 			for i, peer := range peers {
-				if i == len(topologyPositions) {
+				if i == len(positions) {
 					break
 				}
-				pos := topologyPositions[i]
+				pos := positions[i]
 				end := ui.Point{X: r.X + r.W*pos.X, Y: r.Y + r.H*pos.Y}
 				relay := peer.PathType == "relay" || peer.PathType == "peer_relay"
 				var hub *ui.Point
 				relayIndex := -1
 				if relay {
-					point, index := relayNode(peer, peers, r, start, end)
+					point, index := relayNodeAt(peer, peers, positions, r, start, end)
 					hub, relayIndex = &point, index
 				}
 				route := routeGeometry(start, end, hub)
@@ -321,12 +355,9 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					opacity = .47
 				}
 				reveal := motion.advance(now, routeOnline(peer.State), reduced, emphasis, opacity, a.peerRates[key], route.length)
-				col := pathColor(i)
+				col := identityColor(peer.PeerID, look)
 				if !routeOnline(peer.State) {
-					col = muted(dark)
-				}
-				if dark {
-					col = col.Mix(paper(false), .18)
+					col = muted(look)
 				}
 				col = col.Alpha(motion.opacity)
 				lane := float32(2.6)
@@ -344,7 +375,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					}
 					if !reduced {
 						drawRoutePackets(p, &route, motion.sendPhase, motion.upload, -lane, reveal, false, col)
-						drawRoutePackets(p, &route, motion.recvPhase, motion.download, lane, reveal, true, col.Mix(paper(dark), .10))
+						drawRoutePackets(p, &route, motion.recvPhase, motion.download, lane, reveal, true, col.Mix(paper(look), .10))
 					}
 				} else {
 					offset := float32(0)
@@ -362,7 +393,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 				end := route.points[routeSteps]
 				if peer.PathType == "relay" || peer.PathType == "peer_relay" && node.relayIndex < 0 {
 					hub, _ := route.at(route.relayAt, 0)
-					diagramDisc(p, hub, 14, paper(dark))
+					diagramDisc(p, hub, 14, paper(look))
 					p.Fill(ui.Rect{X: hub.X - 11, Y: hub.Y - 11, W: 22, H: 22}, col.Alpha(.14), 6)
 					icon := iconServer
 					if peer.PathType == "peer_relay" {
@@ -379,13 +410,13 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 							name = "设备中继 · " + routeName(valueOr(peer.RelayDevice, "名称未上报"))
 						}
 						width := min(r.W*.55, max(float32(78), float32(len([]rune(name)))*7))
-						p.Fill(ui.Rect{X: hub.X - width/2, Y: hub.Y + 15, W: width, H: 19}, paper(dark), 6)
+						p.Fill(ui.Rect{X: hub.X - width/2, Y: hub.Y + 15, W: width, H: 19}, paper(look), 6)
 						p.Text(hub.X-width/2+6, hub.Y+19, name, 9, col)
 					}
 				}
 				diagramDisc(p, end, 18+motion.focus*5, col.Alpha(.07))
 				diagramDisc(p, end, 14+motion.focus*2, col.Alpha(.14))
-				diagramDisc(p, end, 11, paper(dark))
+				diagramDisc(p, end, 11, paper(look))
 				p.Icon(a.deviceIcon(peer.PeerID, peer.Platform), ui.Rect{X: end.X - 8, Y: end.Y - 8, W: 16, H: 16}, col)
 				if !reduced && packetCount(motion.upload) > 0 {
 					arrival := float32(cycle(motion.sendPhase * float64(packetCount(motion.upload))))
@@ -401,14 +432,14 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					}
 					diagramRing(p, end, 16+motion.focus*2, 1.7, phase, phase+.32, col.Alpha(motion.focus*.9))
 				}
-				pos := topologyPositions[index]
+				pos := positions[index]
 				labelRight := pos.Y > .65 && pos.X < .77
 				if mini {
 					x, y := end.X-112, end.Y+10
 					if labelRight {
 						x, y = end.X+20, end.Y-7
 					}
-					p.Text(x, y, routeName(peer.PeerID), 10, ink(dark).Alpha(.8))
+					p.Text(x, y, routeName(peer.PeerID), 10, ink(look).Alpha(.8))
 				} else {
 					x, y := end.X-124, end.Y-49
 					if labelRight {
@@ -419,8 +450,14 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					if peer.PathType == "peer_relay" && !labelRight && pos.Y <= .65 {
 						x, y = end.X-210, end.Y-60
 					}
-					p.Text(x, y, routeName(peer.PeerID), 13, ink(dark).Alpha(.75+.25*node.opacity))
-					p.Text(x, y+21, routeRTT(peer), 10, muted(dark))
+					if len(peers) > 3 {
+						x, y = end.X-180, end.Y-40
+						if !expanded {
+							y = end.Y - 25
+						}
+					}
+					p.Text(x, y, routeName(peer.PeerID), 13, ink(look).Alpha(.75+.25*node.opacity))
+					p.Text(x, y+21, routeRTT(peer), 10, muted(look))
 					if peer.PathType == "peer_relay" {
 						via := "经 " + routeName(valueOr(peer.RelayDevice, "未上报设备")) + " · 端到端 RTT"
 						p.Text(x, y+39, via, 9, col)
@@ -443,7 +480,7 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 					continue
 				}
 				hub, _ := node.route.at(node.route.relayAt, 0)
-				p.Fill(ui.Rect{X: hub.X - 13, Y: hub.Y - 13, W: 26, H: 26}, paper(dark), 8)
+				p.Fill(ui.Rect{X: hub.X - 13, Y: hub.Y - 13, W: 26, H: 26}, paper(look), 8)
 				p.Fill(ui.Rect{X: hub.X - 10, Y: hub.Y - 10, W: 20, H: 20}, node.color.Alpha(.18), 6)
 				p.Icon(a.deviceIcon(node.peer.RelayDevice, ""), ui.Rect{X: hub.X - 7, Y: hub.Y - 7, W: 14, H: 14}, node.color)
 				if !mini {
@@ -454,19 +491,19 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 			if reduced || len(peers) == 0 {
 				breath = 0
 			}
-			diagramDisc(p, start, 26+breath*4, accent(dark).Alpha(.04+breath*.025))
-			diagramDisc(p, start, 21, paper(dark))
+			diagramDisc(p, start, 26+breath*4, accent(look).Alpha(.04+breath*.025))
+			diagramDisc(p, start, 21, paper(look))
 			size := float32(16)
 			if localHovered {
 				size = 18
 			}
-			diagramDisc(p, start, size, ink(dark))
-			p.Icon(platformIcon(a.snapshot.Platform), ui.Rect{X: start.X - 9, Y: start.Y - 9, W: 18, H: 18}, paper(dark))
+			diagramDisc(p, start, size, ink(look))
+			p.Icon(platformIcon(a.snapshot.Platform), ui.Rect{X: start.X - 9, Y: start.Y - 9, W: 18, H: 18}, paper(look))
 			if !mini {
-				p.Text(start.X-13, start.Y+29, "本机", 12, ink(dark))
-				p.Text(start.X-27, start.Y+49, "带宽总览", 9, muted(dark))
+				p.Text(start.X-13, start.Y+29, "本机", 12, ink(look))
+				p.Text(start.X-27, start.Y+49, "带宽总览", 9, muted(look))
 				legend := fmt.Sprintf("ICE 直连 %d     中继路径 %d", pathCount(a.snapshot, "direct"), relayCount(a.snapshot))
-				p.Text(r.X+26, r.Y+r.H-26, legend+" · 点击设备看 RTT，点击本机看带宽", 10, muted(dark))
+				p.Text(r.X+26, r.Y+r.H-26, legend+" · 点击设备看 RTT，点击本机看带宽", 10, muted(look))
 			}
 			if moving && !reduced {
 				fps := float32(30)
@@ -479,10 +516,10 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 	})
 	graph.Children(func() {
 		for i, peer := range peers {
-			if i == len(topologyPositions) {
+			if i == len(positions) {
 				break
 			}
-			pos := topologyPositions[i]
+			pos := positions[i]
 			x, y, width := float32(-130), float32(-57), float32(154)
 			if pos.Y > .65 && pos.X < .77 {
 				x, y, width = -23, -30, 180
@@ -491,8 +528,25 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 			} else if peer.PathType == "peer_relay" {
 				x, y, width = -216, -68, 240
 			}
+			if len(peers) > 3 {
+				x, y, width = -186, -48, 210
+				if !expanded {
+					y = -32
+				}
+			}
 			button := ui.ButtonBase(c.Key("metric-node-"+peer.TransportID)).Absolute().LeftPercent(pos.X*100).TopPercent(pos.Y*100).Size(width, 94).Translate(x, y).
-				Label("设备节点 " + peer.PeerID).OnClick(func() { a.metricPeerID, a.metricTransportID, a.boardFocus = peer.PeerID, peer.TransportID, "" })
+				Label("设备节点 " + peer.PeerID).OnClick(func() {
+				a.metricPeerID, a.metricTransportID = peer.PeerID, peer.TransportID
+				if !expanded {
+					a.boardFocus = ""
+					if len(peers) > len(topologyPositions) {
+						a.boardFocus = "map"
+					}
+				}
+			})
+			if len(peers) > 3 && !expanded {
+				button.HeightPercent(100 / float32(len(positions)+1))
+			}
 			hovered[i] = button.Hovered()
 		}
 		localX := float32(20)
@@ -500,7 +554,12 @@ func (a *desktopApp) networkDiagram(c *ui.Context, expanded bool) {
 			localX = 30
 		}
 		button := ui.ButtonBase(c.Key("metric-local-node")).Absolute().LeftPercent(localX).TopPercent(51).Size(72, 104).Translate(-35, -35).
-			Label("本机节点").OnClick(func() { a.metricPeerID, a.metricTransportID, a.boardFocus = "", "", "" })
+			Label("本机节点").OnClick(func() {
+			a.metricPeerID, a.metricTransportID = "", ""
+			if !expanded {
+				a.boardFocus = ""
+			}
+		})
 		localHovered = button.Hovered()
 	})
 }

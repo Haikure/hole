@@ -76,7 +76,8 @@ func TestConnectionControlStaysVisibleWhenPanelsExpand(t *testing.T) {
 		}
 		assertControl()
 		configuration, ok := view.Find("连接配置")
-		hero := boardBoxes(900, 556, "")["hero"]
+		boxes, _ := smallBoardBoxes(900)
+		hero := boxes["hero"]
 		if !ok || configuration.Y+configuration.H > 64+hero.H || configuration.X+configuration.W > hero.W {
 			t.Fatalf("small-window configuration control is clipped: %+v", configuration)
 		}
@@ -271,13 +272,13 @@ func TestLegacyDesktopBackupConversionKeepsSecretsAndService(t *testing.T) {
 
 func TestPreferencesPersistMotionThemeAndResumeChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	app := &desktopApp{prefsPath: path, dark: true, reduceMotion: true, resumeOnOpen: true, resumeRequest: true,
+	app := &desktopApp{prefsPath: path, themeID: "nord", dark: true, reduceMotion: true, resumeOnOpen: true, resumeRequest: true,
 		audioInput: voiceAudioDevice{ID: "capture-id", Name: "USB 麦克风"}, audioOutput: voiceAudioDevice{ID: "playback-id", Name: "USB 耳机"}}
 	app.savePreferences()
 
 	loaded := &desktopApp{prefsPath: path}
 	loaded.loadPreferences()
-	if !loaded.dark || !loaded.reduceMotion || !loaded.resumeOnOpen || !loaded.resumeRequest {
+	if loaded.themeID != "nord" || !loaded.dark || !loaded.reduceMotion || !loaded.resumeOnOpen || !loaded.resumeRequest {
 		t.Fatalf("preferences did not persist: %#v", loaded)
 	}
 	if loaded.audioInput != app.audioInput || loaded.audioOutput != app.audioOutput {

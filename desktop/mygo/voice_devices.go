@@ -79,7 +79,7 @@ func (a *desktopApp) voiceDeviceSelect(c *ui.Context, input bool) {
 		}
 	}
 	ui.Column(c.Key(control)).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
-		label(c, title, 12, muted(a.dark))
+		label(c, title, 12, muted(a.appearance()))
 		if ui.Select(c, &selected, options).FillWidth().MinWidth(0).Label(control).Changed() {
 			next := voiceAudioDevice{}
 			for i, option := range options[1:] {
