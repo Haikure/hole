@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"hole/core"
@@ -240,7 +242,7 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 	ui.Column(c).Fill().Padding(paddingY, paddingX).Gap(gap).Children(func() {
 		kicker(c, "当前房间 · 私人网络", a.dark)
 		ui.Row(c).FillWidth().Gap(13).AlignItems(ui.Center).Margin(0, 0, 2, 0).Children(func() {
-			ui.Box(c).Size(badge, badge).Shrink(0).Center().Radius(badge / 2).Background(accent(a.dark).Mix(paper(a.dark), .85)).Children(func() { ui.Icon(c, iconNetwork).Size(badge*.57, badge*.57).TextColor(accent(a.dark)) })
+			ui.Box(c).Size(badge, badge).Shrink(0).Center().Radius(badge / 2).Background(accent(a.dark).Mix(paper(a.dark), .85)).Children(func() { ui.Icon(c, iconMonitor).Size(badge*.57, badge*.57).TextColor(accent(a.dark)) })
 			name := identity.Room
 			if !a.snapshot.Configured {
 				name = "连接你的设备"
@@ -249,7 +251,7 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 		})
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, valueOr(identity.Name, "本机")).FontSize(13).MaxWidthPercent(65).TextColor(ink(a.dark)).SingleLine()
-			dot(c, stateColor(a.snapshot.SignalState))
+			statusIndicator(c, connectionColor(a.snapshot, a.dark), connectionPending(a.snapshot), a.reduceMotion)
 			label(c, signalLabel(a.snapshot.SignalState), 12, muted(a.dark))
 		})
 		if a.snapshot.Error != nil {
@@ -264,22 +266,29 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 		rate := a.latestRate()
 		value, unit := bandwidthValue(rate.Sent + rate.Received)
 		metricTitle := "本机实时带宽"
+		metricColor := accent(a.dark)
+		connecting := false
 		if peer != nil {
 			value, unit, metricTitle = fmt.Sprint(peer.RTTMS), "ms", peer.PeerID+" · 线路 RTT"
+			metricColor = latencyColor(peer.RTTMS, a.dark)
+			connecting = routePending(peer.State)
+			if connecting {
+				metricTitle = peer.PeerID + " · 正在连接"
+			}
 			if peer.RTTMS <= 0 {
 				value = "—"
 			}
 		}
 		ui.Row(c).FillWidth().Gap(18).AlignItems(ui.End).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, value).FontSize(metric).FontWeight(700).TextColor(accent(a.dark)).LetterSpacing(-1).ContentTransition(ui.ContentTransition{Morph: true})
+				ui.Text(c, value).FontSize(metric).FontWeight(700).TextColor(metricColor).LetterSpacing(-1).ContentTransition(ui.ContentTransition{Morph: true})
 				label(c, unit, 13, muted(a.dark))
 			})
 			ui.Column(c).Grow(1).Gap(6).Padding(0, 0, 5, 0).Children(func() {
 				ui.Text(c, metricTitle).FontSize(10).TextColor(muted(a.dark)).SingleLine()
 				if peer != nil {
 					key := fmt.Sprintf("%s/%s/%d", peer.PeerID, peer.TransportID, peer.Generation)
-					latencyBars(c, a.peerLatencies[key], a.dark)
+					latencyBars(c, a.peerLatencies[key], a.dark, connecting, a.reduceMotion)
 				} else {
 					miniTrafficBars(c, a.history, a.dark)
 				}
@@ -425,19 +434,45 @@ func (a *desktopApp) trafficChart(c *ui.Context, expanded bool) {
 	})
 }
 
-func latencyBars(c *ui.Context, history []int64, dark bool) {
+func latencyBars(c *ui.Context, history []int64, dark, connecting, reduced bool) {
+	history = append([]int64(nil), history...)
 	ui.Box(c).Size(96, 22).Draw(func(p *ui.Painter, r ui.Rect) {
+		start := max(0, len(history)-10)
+		if connecting && !reduced && len(history) == 0 {
+			period := int64(1400 * time.Millisecond)
+			phase := float64(p.Now().UnixNano()%period) / float64(period)
+			for i := 0; i < 10; i++ {
+				wave := float32(.5 + .5*math.Sin(float64(i)*.75-phase*2*math.Pi))
+				h := 3 + wave*17
+				p.Fill(ui.Rect{X: r.X + float32(i)*9.6, Y: r.Y + r.H - h, W: 6, H: h}, accent(dark).Alpha(.45+wave*.55), 0)
+			}
+			p.AnimationFrameRate(30)
+			return
+		}
 		peak := int64(1)
-		for _, v := range history {
+		for _, v := range history[start:] {
 			peak = max(peak, v)
 		}
-		start := max(0, len(history)-10)
 		for i := 0; i < 10; i++ {
 			h := float32(2)
 			if start+i < len(history) {
 				h = 4 + float32(history[start+i])/float32(peak)*18
 			}
-			p.Fill(ui.Rect{X: r.X + float32(i)*9.6, Y: r.Y + r.H - h, W: 6, H: h}, muted(dark), 0)
+			color := muted(dark)
+			if start+i < len(history) {
+				color = latencyColor(history[start+i], dark)
+			}
+			p.Fill(ui.Rect{X: r.X + float32(i)*9.6, Y: r.Y + r.H - h, W: 6, H: h}, color, 0)
+		}
+		if connecting && !reduced {
+			period := int64(1400 * time.Millisecond)
+			phase := float32(float64(p.Now().UnixNano()%period) / float64(period))
+			color := accent(dark)
+			if len(history) > 0 {
+				color = latencyColor(history[len(history)-1], dark)
+			}
+			p.Fill(ui.Rect{X: r.X + phase*(r.W-2), Y: r.Y, W: 2, H: r.H}, color.Alpha(.42), 0)
+			p.AnimationFrameRate(30)
 		}
 	})
 }

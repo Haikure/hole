@@ -178,6 +178,34 @@ func TestTrafficSamplesResetOnTransportGenerationChange(t *testing.T) {
 	}
 }
 
+func TestLatencyColorBands(t *testing.T) {
+	for _, test := range []struct {
+		rtt  int64
+		band latencyBand
+	}{{0, latencyUnknown}, {-1, latencyUnknown}, {1, latencyLow}, {99, latencyLow}, {100, latencyLow}, {101, latencyMedium}, {199, latencyMedium}, {200, latencyHigh}} {
+		if got := latencyBandFor(test.rtt); got != test.band {
+			t.Errorf("latencyBandFor(%d) = %d, want %d", test.rtt, got, test.band)
+		}
+	}
+}
+
+func TestConnectionPendingStates(t *testing.T) {
+	for _, test := range []struct {
+		snapshot core.Snapshot
+		want     bool
+	}{
+		{core.Snapshot{RunRequested: true, EngineState: "starting"}, true},
+		{core.Snapshot{RunRequested: true, EngineState: "running", SignalState: "joining"}, true},
+		{core.Snapshot{RunRequested: true, EngineState: "running", SignalState: "reconnecting"}, true},
+		{core.Snapshot{RunRequested: true, EngineState: "running", SignalState: "joined"}, false},
+		{core.Snapshot{EngineState: "stopped", SignalState: "joining"}, false},
+	} {
+		if got := connectionPending(test.snapshot); got != test.want {
+			t.Errorf("connectionPending(%+v) = %v, want %v", test.snapshot, got, test.want)
+		}
+	}
+}
+
 func TestStartRequestPassesServiceConfigToSharedEngine(t *testing.T) {
 	request, err := startRequest(`server:
   url: wss://example.invalid/ws

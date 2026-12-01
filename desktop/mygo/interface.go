@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"hole/core"
 )
 
 func palette(dark bool, light, night string) ui.Color {
@@ -13,6 +14,20 @@ func palette(dark bool, light, night string) ui.Color {
 	}
 	return ui.Hex(light)
 }
+
+func latencyColor(rtt int64, dark bool) ui.Color {
+	switch latencyBandFor(rtt) {
+	case latencyLow:
+		return palette(dark, "#4D8054", "#91C98D")
+	case latencyMedium:
+		return palette(dark, "#A17324", "#E8BE68")
+	case latencyHigh:
+		return palette(dark, "#B4514B", "#E78A80")
+	default:
+		return muted(dark)
+	}
+}
+
 func paper(dark bool) ui.Color  { return palette(dark, "#F6F5F1", "#20211F") }
 func sheet(dark bool) ui.Color  { return palette(dark, "#EEEEE8", "#2B2C29") }
 func hair(dark bool) ui.Color   { return palette(dark, "#DDDED6", "#3C3D38") }
@@ -45,6 +60,57 @@ func (a *desktopApp) motion() ui.Animation {
 		duration = time.Nanosecond
 	}
 	return ui.Animation{Duration: duration, Ease: ui.EaseOut}
+}
+
+func connectionPending(s core.Snapshot) bool {
+	if !s.RunRequested {
+		return false
+	}
+	switch s.EngineState {
+	case "starting", "recovering", "reconfiguring":
+		return true
+	}
+	switch s.SignalState {
+	case "connecting", "joining", "reconnecting":
+		return true
+	}
+	return false
+}
+
+func connectionColor(s core.Snapshot, dark bool) ui.Color {
+	if s.EngineState == "error" || s.SignalState == "error" {
+		return ui.Hex("#B46E58")
+	}
+	if connectionPending(s) {
+		return palette(dark, "#A17324", "#E8BE68")
+	}
+	if s.RunRequested && (s.SignalState == "joined" || s.SignalState == "delegated") {
+		return stateColor("joined")
+	}
+	return stateColor(s.EngineState)
+}
+
+func statusIndicator(c *ui.Context, color ui.Color, animate, reduced bool) {
+	ui.Box(c).Size(14, 14).Draw(func(p *ui.Painter, r ui.Rect) {
+		center := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		if !animate || reduced {
+			p.Fill(ui.Rect{X: center.X - 3, Y: center.Y - 3, W: 6, H: 6}, color, 3)
+			return
+		}
+		period := int64(1400 * time.Millisecond)
+		phase := float32(float64(p.Now().UnixNano()%period) / float64(period))
+		for _, offset := range []float32{0, .5} {
+			progress := phase + offset
+			if progress >= 1 {
+				progress--
+			}
+			var ring ui.Path
+			ring.Circle(center.X, center.Y, 2.2+progress*4.6)
+			p.StrokePath(&ring, 1, color.Alpha((1-progress)*.48))
+		}
+		p.Fill(ui.Rect{X: center.X - 3, Y: center.Y - 3, W: 6, H: 6}, color, 3)
+		p.AnimationFrameRate(30)
+	})
 }
 
 func (a *desktopApp) view(c *ui.Context) {
@@ -122,7 +188,7 @@ func (a *desktopApp) topbar(c *ui.Context) {
 			label(c, "界面预览 · 示例数据", 11, muted(a.dark))
 		}
 		ui.Row(c).Gap(7).Padding(6, 13).Radius(30).Background(sheet(a.dark)).AlignItems(ui.Center).Children(func() {
-			dot(c, stateColor(a.snapshot.EngineState))
+			statusIndicator(c, connectionColor(a.snapshot, a.dark), connectionPending(a.snapshot), a.reduceMotion)
 			ui.Text(c, statusLabel(a.snapshot)).FontSize(12).FontWeight(600).TextColor(ink(a.dark)).NoWrap()
 		})
 		title := "开始连接"

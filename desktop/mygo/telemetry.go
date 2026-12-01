@@ -99,6 +99,28 @@ func (a *desktopApp) metricPeer() *core.PeerTransportSnapshot {
 	return nil
 }
 
+type latencyBand uint8
+
+const (
+	latencyUnknown latencyBand = iota
+	latencyLow
+	latencyMedium
+	latencyHigh
+)
+
+func latencyBandFor(rtt int64) latencyBand {
+	switch {
+	case rtt <= 0:
+		return latencyUnknown
+	case rtt <= 100:
+		return latencyLow
+	case rtt < 200:
+		return latencyMedium
+	default:
+		return latencyHigh
+	}
+}
+
 func bandwidthValue(bytesPerSecond float64) (string, string) {
 	bits := bytesPerSecond * 8
 	if bits >= 1_000_000_000 {
