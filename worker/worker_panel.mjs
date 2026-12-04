@@ -1,4 +1,5 @@
 import { PANEL_PAGE } from './worker_panel_page.mjs';
+import { validRoomName } from './worker_validation.mjs';
 
 const encoder = new TextEncoder();
 const hex = bytes => [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
@@ -8,6 +9,11 @@ const SESSION_LIMIT = 1024;
 const SESSION_TTL = 12 * 60 * 60;
 const REMEMBER_TTL = 7 * 24 * 60 * 60;
 const REVOKE_RETRY_MS = 30_000;
+const PANEL_RATE_WINDOW = 60_000;
+const PANEL_RATES = {
+  login: { perIP: 10, total: 120 },
+  lookup: { perIP: 20, total: 300 },
+};
 export const PANEL_SESSION_NAME = '$hole-panel-sessions';
 
 export function panelPath(value) {
@@ -33,7 +39,7 @@ async function verify(key, value, signature) {
   return crypto.subtle.verify('HMAC', await keyFor(key), Uint8Array.from(signature.match(/../g), byte => parseInt(byte, 16)), encoder.encode(value));
 }
 
-export async function storedPanelKey(storage, name) {
+async function storedPanelKey(storage, name) {
   return storage.transaction(async txn => {
     let key = await txn.get(name);
     if (!key) {
@@ -42,14 +48,6 @@ export async function storedPanelKey(storage, name) {
     }
     return key;
   });
-}
-
-export function panelRoomProof(key, room, token) {
-  return sign(key, JSON.stringify(['panel-room', room, token]));
-}
-
-export function validPanelRoomProof(key, room, token, proof) {
-  return token !== null && verify(key, JSON.stringify(['panel-room', room, token]), proof);
 }
 
 function cookieToken(request) {
@@ -67,10 +65,30 @@ function result(data, status = 200, setCookie) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...(setCookie ? { 'Set-Cookie': setCookie } : {}) } });
 }
 
-// Only opaque random IDs reach the browser. Stored records contain keyed password
-// bindings and room grants, never a copy of either submitted password.
+// Only opaque random IDs reach the browser. The server binds the session to
+// the signaling password and keeps the selected room in its own record.
 export class PanelSessions {
   constructor(state, env) { this.storage = state.storage; this.env = env; }
+
+  async takeRate(action, ip, key) {
+    const limits = PANEL_RATES[action];
+    const storageKey = 'panel_rate:' + action;
+    const source = await sign(key, JSON.stringify(['panel-rate', ip]));
+    return this.storage.transaction(async txn => {
+      const now = Date.now(), window = Math.floor(now / PANEL_RATE_WINDOW);
+      let counts = await txn.get(storageKey);
+      if (!counts || counts.window !== window) counts = { window, total: 0, sources: {} };
+      const used = counts.sources[source] ?? 0;
+      if (used >= limits.perIP || counts.total >= limits.total) {
+        const seconds = Math.ceil(((window + 1) * PANEL_RATE_WINDOW - now) / 1000);
+        return Response.json({}, { status: 429, headers: { 'Retry-After': String(seconds), 'Cache-Control': 'no-store' } });
+      }
+      counts.sources[source] = used + 1;
+      counts.total++;
+      await txn.put(storageKey, counts);
+      return new Response(null, { status: 204 });
+    });
+  }
 
   async prune(txn, now) {
     const records = await txn.list({ prefix: SESSION_PREFIX });
@@ -106,6 +124,7 @@ export class PanelSessions {
     if (typeof data.password !== 'string' || !data.password || typeof data.audience !== 'string') return result({}, 401);
     this.keyPromise ||= storedPanelKey(this.storage, 'panel_session_key').catch(error => { this.keyPromise = null; throw error; });
     const key = await this.keyPromise;
+    if (data.action === 'login' || data.action === 'lookup') return this.takeRate(data.action, data.ip, key);
     const binding = JSON.stringify(['panel-login', data.audience, data.password]);
     const token = data.action === 'issue' ? hex(crypto.getRandomValues(new Uint8Array(32))) : data.token;
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return result({}, 401);
@@ -117,7 +136,7 @@ export class PanelSessions {
         if (records.size >= SESSION_LIMIT) return result({}, 429);
         const persistent = data.remember === true;
         const expires = now + (persistent ? REMEMBER_TTL : SESSION_TTL) * 1000;
-        await txn.put(storageKey, { auth: await sign(key, binding), expires, room: '', proof: '' });
+        await txn.put(storageKey, { auth: await sign(key, binding), expires, room: '' });
         await txn.setAlarm(Math.min(expires, (await txn.getAlarm()) ?? Infinity));
         return result({ token, expires, persistent });
       }
@@ -134,10 +153,9 @@ export class PanelSessions {
       }
       if (data.action === 'select') {
         record.room = data.room;
-        record.proof = data.proof;
         await txn.put(storageKey, record);
       }
-      return result({ id, room: record.room, proof: record.proof, expires: record.expires, previousRoom });
+      return result({ id, room: record.room, expires: record.expires, previousRoom });
     });
     if (data.action === 'revoke' && response.ok && !await this.finishRevoke(SESSION_PREFIX + id, await response.clone().json())) return result({}, 503);
     return response;
@@ -154,6 +172,11 @@ export async function handlePanel(request, env, passwordMatches) {
   const broker = () => env.ROOMS.get(env.ROOMS.idFromName(PANEL_SESSION_NAME));
   const call = (operation, extra = {}) => broker().fetch(new Request('https://panel-internal/__panel_session', { method: 'POST', body: JSON.stringify({ action: operation, token: cookieToken(request), password: env.PASSWORD, audience: url.origin + path, ...extra }) }));
   const roomCall = (room, body) => env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(new Request('https://panel-internal/__panel_room?room=' + encodeURIComponent(room), { method: 'POST', body: JSON.stringify(body) }));
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (action === 'auth') {
+    const rate = await call('login', { ip });
+    if (!rate.ok) return rate;
+  }
   let body;
   if (action === 'auth' || action === 'room') {
     try {
@@ -181,20 +204,20 @@ export async function handlePanel(request, env, passwordMatches) {
   }
   if (action === 'session') {
     if (session.room) {
-      const room = await roomCall(session.room, { proof: session.proof });
+      const room = await roomCall(session.room, {});
       if (!room.ok) return result({ room: '', roomExpired: true, expires: session.expires });
     }
     return result({ room: session.room, expires: session.expires });
   }
   if (action === 'room') {
-    if (typeof body.room !== 'string' || body.room.length > 128 || body.room === PANEL_SESSION_NAME || (body.room && typeof body.token !== 'string')) return result({}, 400);
-    let proof = '';
+    if (body.room !== '' && !validRoomName(body.room) || body.room === PANEL_SESSION_NAME) return result({}, 400);
     if (body.room) {
-      const verified = await roomCall(body.room, { token: body.token });
-      if (!verified.ok) return result({}, 403);
-      proof = (await verified.json()).proof;
+      const rate = await call('lookup', { ip });
+      if (!rate.ok) return rate;
+      const room = await roomCall(body.room, {});
+      if (!room.ok) return result({}, room.status);
     }
-    const selected = await call('select', { room: body.room, proof });
+    const selected = await call('select', { room: body.room });
     if (!selected.ok) return result({}, 401, cookie('', 0));
     const updated = await selected.json();
     if (updated.previousRoom) await roomCall(updated.previousRoom, { revoke: session.id });
@@ -205,7 +228,6 @@ export async function handlePanel(request, env, passwordMatches) {
   const headers = new Headers(request.headers);
   headers.delete('Cookie');
   headers.delete('Sec-WebSocket-Protocol');
-  headers.set('X-Hole-Panel-Proof', session.proof);
   headers.set('X-Hole-Panel-Session', session.id);
   headers.set('X-Hole-Panel-Expires', String(session.expires));
   url.searchParams.set('room', session.room);
@@ -215,7 +237,7 @@ export async function handlePanel(request, env, passwordMatches) {
   // recheck the record: a later revocation can now find and close that socket.
   const latest = await call('check');
   const current = latest.ok ? await latest.json() : null;
-  if (!current || current.room !== session.room || current.proof !== session.proof) {
+  if (!current || current.room !== session.room) {
     await roomCall(session.room, { revoke: session.id });
     return result({}, current ? 409 : 401);
   }

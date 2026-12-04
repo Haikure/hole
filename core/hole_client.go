@@ -52,6 +52,13 @@ func (p *holeClientPath) responseAge(now time.Time) time.Duration {
 	return now.Sub(last)
 }
 
+func (p *holeClientPath) valid(b []byte) bool {
+	if p.readAuth.pake {
+		return p.readAuth.validFor(b, p.side)
+	}
+	return p.readAuth.valid(b)
+}
+
 func (p *holeClientPath) send(kind byte, data []byte) (int, error) {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
@@ -78,7 +85,7 @@ func (p *holeClientPath) ReadFrom(b []byte) (int, net.Addr, error) {
 			continue
 		}
 		packet := p.readBuffer[:n]
-		if !p.readAuth.valid(packet) {
+		if !p.valid(packet) {
 			continue
 		}
 		switch packet[4] {
@@ -155,7 +162,7 @@ func openHolePath(ctx context.Context, platform Platform, g *holeGrant, side int
 			break
 		}
 		b := p.readBuffer[:n]
-		if a.String() != address.String() || !auth.valid(b) || int(b[5]) != side {
+		if a.String() != address.String() || !p.valid(b) || int(b[5]) != side {
 			continue
 		}
 		if b[4] == holeChallenge && n == holeHeader+16 && p.responseReplay.accept(binarySequence(b)) {

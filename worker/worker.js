@@ -1,13 +1,16 @@
 import { RoomICE, TurnBroker, iceJoinFields, negotiateProfile, recordPhase, ICE_PROFILE, FIXED_PROFILE, RELAY_ONLY_POLICY, VOICE_MEMBER_LIMIT, HOLE_VERSION } from "./worker_ice.mjs";
-import { RoomControl } from "./worker_room.mjs";
+import { RoomControl, MAX_DECLARATION } from "./worker_room.mjs";
+import { validBase64, validDeviceName, validMappingID, validRoomName, validSessionID, validText, validUint64 } from './worker_validation.mjs';
 import { WORKER_VERSION, modernMember } from "./software_version.mjs";
-import { handlePanel, PanelSessions, storedPanelKey, panelRoomProof, validPanelRoomProof, PANEL_SESSION_NAME } from "./worker_panel.mjs";
+import { handlePanel, PanelSessions, PANEL_SESSION_NAME } from "./worker_panel.mjs";
 export { TurnBroker };
 const ROOM_PATH = "/ws";
 const MAX_MESSAGE_SIZE = 256 * 1024;
 const JOIN_TIMEOUT_MS = 10_000;
 const PENDING_JOIN_LIMIT = 16;
 const SIGNAL_SOCKET_LIMIT = 32;
+// Bump when persisted member validation or normalization changes.
+const MEMBER_SCHEMA_VERSION = 1;
 const encoder = new TextEncoder();
 
 export default {
@@ -32,7 +35,7 @@ export default {
     }
 
     const room = url.searchParams.get("room");
-    if (!room || room.length > 128) {
+    if (!validRoomName(room)) {
       return new Response("room is required", { status: 400 });
     }
     if (room === PANEL_SESSION_NAME) return new Response('reserved room name', { status: 400 });
@@ -119,12 +122,10 @@ export class Room {
         for (const ws of this.state.getWebSockets()) if (panelAttachment(ws) && ws.deserializeAttachment().session === data.revoke) ws.close(1008, 'panel session ended');
         return new Response(null, { status: 204 });
       }
-      await this.loadState();
-      if (typeof data.proof === 'string') {
-        return new Response(null, { status: await validPanelRoomProof(await this.panelRoomKey(), new URL(request.url).searchParams.get('room'), this.roomToken, data.proof) ? 204 : 403 });
-      }
-      if (this.roomToken === null || !await passwordMatches(data.token, this.roomToken)) return new Response(null, { status: 403 });
-      return Response.json({ proof: await panelRoomProof(await this.panelRoomKey(), new URL(request.url).searchParams.get('room'), this.roomToken) });
+      // A lookup must not initialize an unknown room. Older rooms may have
+      // only the token persisted before auth_mode was introduced.
+      const exists = this.authMode || await this.state.storage.get('auth_mode') || await this.state.storage.get('token');
+      return new Response(null, { status: exists ? 204 : 404 });
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket upgrade required", { status: 426 });
@@ -134,9 +135,9 @@ export class Room {
     await this.ice.setRoomName(new URL(request.url).searchParams.get("room"));
     const isPanel = new URL(request.url).pathname !== ROOM_PATH;
     if (isPanel && this.state.getWebSockets().filter(ws => panelAttachment(ws)).length >= 32) return new Response('too many viewers', { status: 429 });
-    const proof = request.headers.get('X-Hole-Panel-Proof');
     const expires = Number(request.headers.get('X-Hole-Panel-Expires'));
-    if (isPanel && (!Number.isFinite(expires) || expires <= Date.now() || !await validPanelRoomProof(await this.panelRoomKey(), this.ice.roomName, this.roomToken, proof))) return new Response(null, { status: 403 });
+    const session = request.headers.get('X-Hole-Panel-Session');
+    if (isPanel && (!this.authMode || !/^[a-f0-9]{64}$/.test(session ?? '') || !Number.isFinite(expires) || expires <= Date.now())) return new Response(null, { status: 403 });
     if (!isPanel) {
       this.expirePendingJoins();
       const sockets = this.state.getWebSockets().filter(ws => socketOpen(ws) && !panelAttachment(ws));
@@ -148,7 +149,7 @@ export class Room {
     // acceptWebSocket 而非 ws.accept()：socket 关联到 DO 并允许休眠，
     // 空闲时实例被逐出内存但连接不断。
     this.state.acceptWebSocket(server);
-    if (isPanel) server.serializeAttachment({ panel: 'authorized', session: request.headers.get('X-Hole-Panel-Session'), expires });
+    if (isPanel) server.serializeAttachment({ panel: 'authorized', session, expires });
     else {
       server.serializeAttachment({ join_deadline: Date.now() + JOIN_TIMEOUT_MS });
       await this.ice.scheduleCleanup();
@@ -180,11 +181,6 @@ export class Room {
     return next;
   }
 
-  panelRoomKey() {
-    this.panelRoomKeyPromise ||= storedPanelKey(this.state.storage, 'panel_room_key').catch(error => { this.panelRoomKeyPromise = null; throw error; });
-    return this.panelRoomKeyPromise;
-  }
-
   // loadState 从 storage 重建休眠期间丢失的内存状态。
   // Share one reconstruction across events, including asynchronous key imports.
   async loadState() {
@@ -195,11 +191,31 @@ export class Room {
 
   async restoreState() {
     this.roomToken = (await this.state.storage.get("token")) ?? null;
+    this.authMode = (await this.state.storage.get('auth_mode')) ?? (this.roomToken === null ? null : 'shared-secret');
     this.members.clear();
     this.registered.clear();
-    for (const [, member] of await this.state.storage.list({ prefix: 'member:' })) {
-      if (member?.device_name && member.signal_version === 2 && member.transport_profiles?.every(profile => [ICE_PROFILE, FIXED_PROFILE].includes(profile))) this.registered.set(member.device_name, { member, ws: null });
+    // Signed declarations bind the room name, which must be loaded first.
+    await this.ice.init();
+    const migrate = await this.state.storage.get('member_schema_version') !== MEMBER_SCHEMA_VERSION;
+    for (const [key, stored] of await this.state.storage.list({ prefix: 'member:' })) {
+      let member;
+      try {
+        member = restoreMember(stored);
+        if (!member || key !== memberKey(member.device_name) || member.auth_mode !== this.authMode ||
+            member.auth_mode !== 'pake-cpace-v1' && member.token !== this.roomToken) throw new Error('invalid stored member');
+        if (migrate && modernMember(member)) {
+          await this.control.certificate(member);
+          await this.control.verifyDeclaration(member);
+        }
+      } catch {
+        // A bad historical record must not prevent healthy members waking up.
+        await this.state.storage.delete(key);
+        continue;
+      }
+      if (migrate) await this.state.storage.put(key, member);
+      this.registered.set(member.device_name, { member, ws: null });
     }
+    if (migrate) await this.state.storage.put('member_schema_version', MEMBER_SCHEMA_VERSION);
     for (const ws of this.state.getWebSockets()) {
       const name = memberName(ws);
       if (name === null && socketOpen(ws) && !panelAttachment(ws)) {
@@ -219,7 +235,6 @@ export class Room {
         ws.close(4002, 'unsupported client protocol');
       }
     }
-    await this.ice.init();
     await this.control.init();
     this.control.rebuild();
     // Reconcile persisted topology against the sockets that actually survived
@@ -269,18 +284,20 @@ export class Room {
     }
 
     if (!message || typeof message !== "object" || typeof message.type !== "string") { sendError(ws, "invalid_json", "message must be an object with a type"); return; }
-    if (message.type !== 'room_graph' && messageBytes > 64 * 1024) { sendError(ws, "message_too_large", "ICE message exceeds 64 KiB"); return; }
+    const memberMessage = ['join','member_update'].includes(message.type) && message.auth_mode === 'pake-cpace-v1';
+    const limit = message.type === 'room_graph' ? MAX_MESSAGE_SIZE : memberMessage ? 128 * 1024 : 64 * 1024;
+    if (messageBytes > limit) { sendError(ws, "message_too_large", `message exceeds ${limit / 1024} KiB`); return; }
     await this.loadState();
     if (!this.joinOpen(ws)) return;
     const panel = panelAttachment(ws);
     if (panel) {
       const attachment = ws.deserializeAttachment();
       const authorized = panel === 'authorized' && attachment.expires > Date.now();
-      if (message.type === 'watch' && (authorized || (panel === 'pending' && typeof message.token === 'string' && this.roomToken !== null && message.token === this.roomToken))) {
+      if (message.type === 'watch' && authorized) {
         ws.serializeAttachment({ ...attachment, panel: 'watching' });
         send(ws, this.panelSnapshot());
       } else {
-        sendError(ws, 'panel_auth_failed', '房间不存在或房间密码错误');
+        sendError(ws, 'panel_auth_failed', '面板会话无效或已过期');
         ws.close(1008, 'panel authorization failed');
       }
       return;
@@ -299,7 +316,21 @@ export class Room {
       }
 
       if (message.type === "member_update") {
-        await this.handleMemberUpdate(ws, entry, message);
+        await this.handleMemberUpdate(ws, message);
+        return;
+      }
+
+      if (message.type === 'peer_auth') {
+        if (entry.member.auth_mode !== 'pake-cpace-v1' || !this.ice.takeRate(ws, 64, 'auth')) return;
+        const auth = message.peer_auth, target = this.members.get(message.to_peer_id);
+        if (!auth || !target || target.member.auth_mode !== 'pake-cpace-v1' || message.to_peer_id === name ||
+            !['request','hello','reply','confirm','ack'].includes(auth.stage) || !validSessionID(auth.session) ||
+            (auth.data !== undefined && !validBase64(auth.data, 1024)) ||
+            auth.from?.device !== name || auth.from?.runtime !== entry.member.runtime_id || auth.from?.fingerprint !== entry.member.cert_fingerprint ||
+            auth.to?.device !== target.member.device_name || auth.to?.runtime !== target.member.runtime_id || auth.to?.fingerprint !== target.member.cert_fingerprint) return;
+        const identity = member => ({device:member.device_name, runtime:member.runtime_id, fingerprint:member.cert_fingerprint});
+        send(target.ws, {type:'peer_auth', peer_auth:{from:identity(entry.member), to:identity(target.member),
+          session:auth.session, stage:auth.stage, ...(auth.data === undefined ? {} : {data:auth.data})}});
         return;
       }
 
@@ -362,15 +393,30 @@ export class Room {
       return;
     }
 
-    if (this.roomToken !== null && member.token !== this.roomToken) {
+    if (this.authMode && this.authMode !== member.auth_mode) {
+      sendError(ws,'auth_mode_mismatch','房间认证方式已变化，请使用新的房间名并更新所有客户端'); return;
+    }
+    if (member.auth_mode !== 'pake-cpace-v1' && this.roomToken !== null && member.token !== this.roomToken) {
       sendError(ws, "invalid_token", "token does not match this room");
       ws.close(1008, "invalid token");
       return;
     }
 
+    if (member.auth_mode === 'pake-cpace-v1') {
+      const attachment = ws.deserializeAttachment() ?? {};
+      if (!attachment.join_challenge || !message.join_proof) {
+        const nonce = attachment.join_challenge ?? [...crypto.getRandomValues(new Uint8Array(32))].map(n => n.toString(16).padStart(2,'0')).join('');
+        ws.serializeAttachment({ ...attachment, join_deadline: attachment.join_deadline ?? Date.now() + JOIN_TIMEOUT_MS, join_challenge: nonce });
+        send(ws, {type:'join_challenge', join_challenge:nonce});
+        return;
+      }
+      try { await this.control.verifyJoin(member, message.join_proof, attachment.join_challenge); }
+      catch { sendError(ws, 'invalid_join_proof', '入房挑战签名无效'); return; }
+    }
+
     if (modernMember(member)) {
-      try { await this.control.certificate(member); await this.control.ensureKey(); }
-      catch { sendError(ws, 'invalid_certificate', '设备证书与声明的指纹不一致'); return; }
+      try { await this.control.certificate(member); await this.control.verifyDeclaration(member); await this.control.ensureKey(); }
+      catch { sendError(ws, 'invalid_certificate', '设备证书无效或声明校验失败'); return; }
     }
     // Certificate operations can outlive the deadline or a socket close.
     if (!this.joinOpen(ws)) return;
@@ -380,18 +426,31 @@ export class Room {
 
     // Certificate and key initialization can let another join claim the room.
     // Check and claim its token before yielding or replacing any membership.
-    if (this.roomToken !== null && member.token !== this.roomToken) {
+    if (this.authMode && this.authMode !== member.auth_mode) { sendError(ws,'auth_mode_mismatch','房间认证方式不一致'); return; }
+    if (member.auth_mode !== 'pake-cpace-v1' && this.roomToken !== null && member.token !== this.roomToken) {
       sendError(ws, "invalid_token", "token does not match this room");
       ws.close(1008, "invalid token");
       return;
     }
-    if (this.roomToken === null) {
-      this.roomToken = member.token;
+    const claimMode = !this.authMode;
+    if (claimMode) this.authMode = member.auth_mode;
+    const claimToken = member.auth_mode !== 'pake-cpace-v1' && this.roomToken === null;
+    if (claimToken) this.roomToken = member.token;
+    if (claimMode) {
+      await this.state.storage.put('auth_mode', this.authMode);
+    }
+    if (claimToken) {
       await this.state.storage.put("token", member.token);
     }
 
     // Allow a reconnect to replace a stale WebSocket session.
     const existing = this.registered.get(member.device_name);
+    if (member.auth_mode === 'pake-cpace-v1' && existing && existing.member.cert_fingerprint !== member.cert_fingerprint &&
+        this.control.component(member.device_name).some(device => this.control.direct(device))) {
+      sendError(ws, 'device_name_in_use', '同名设备仍在线，请使用不同的设备名');
+      ws.close(1008, 'device name in use');
+      return;
+    }
     if (existing) {
       try {
         existing.ws?.close(4001, "replaced by reconnect");
@@ -423,7 +482,7 @@ export class Room {
     send(ws, {
       type: "joined",
       signal_version: 2,
-      auth_mode: "shared-secret",
+      auth_mode: member.auth_mode,
       lease_renewal: !modernMember(member),
       live_config: true,
       signal_resume: true,
@@ -439,17 +498,23 @@ export class Room {
     this.ice.resumePending();
   }
 
-  async handleMemberUpdate(ws, entry, message) {
+  async handleMemberUpdate(ws, message) {
     const reject = (code, text) => send(ws, {type:"error", code, message:text, request_id:message.request_id});
     if (!this.ice.takeRate(ws)) { reject("rate_limited", "配置更新过于频繁"); return; }
-    const previous = entry.member;
+    const name = memberName(ws);
     const member = validateJoin(message);
-    if (!member || member.signal_version !== 2 || typeof message.request_id !== "string" ||
-        !/^[a-f0-9]{32}$/.test(message.request_id) || typeof message.member_revision !== "string" ||
-        !/^[1-9][0-9]{0,18}$/.test(message.member_revision)) {
+    if (!member || member.signal_version !== 2 || !validSessionID(message.request_id) || !validUint64(message.member_revision, true)) {
       reject("invalid_member_update", "在线配置声明无效"); return;
     }
-    if (["device_name", "token", "runtime_id", "cert_fingerprint"].some(key => member[key] !== previous[key]) ||
+    try {
+      if (modernMember(member)) await this.control.certificate(member);
+      await this.control.verifyDeclaration(member);
+    } catch { reject('invalid_certificate','设备证书无效或声明校验失败'); return; }
+    // Verification yields to reconnects, closes and later revisions.
+    const entry = this.registered.get(name);
+    if (!entry || entry.ws !== ws || memberName(ws) !== name || !socketOpen(ws)) return;
+    const previous = entry.member;
+    if (["device_name", "auth_mode", "token", "runtime_id", "cert_fingerprint"].some(key => member[key] !== previous[key]) ||
         BigInt(member.transport_epoch) < BigInt(previous.transport_epoch)) {
       reject("member_identity_changed", "在线更新不能替换身份或回退网络代次"); return;
     }
@@ -462,9 +527,13 @@ export class Room {
     }
     member.member_revision = message.member_revision;
     member.update_request_id = message.request_id;
-    await this.state.storage.put(memberKey(member.device_name), member);
     entry.member = member;
-    this.registered.set(member.device_name, entry);
+    try { await this.state.storage.put(memberKey(name), member); }
+    catch (error) {
+      if (entry.member === member) entry.member = previous;
+      throw error;
+    }
+    if (this.registered.get(name) !== entry || entry.ws !== ws || entry.member !== member) return;
     this.control.rebuild();
     // ACK precedes all topology notifications for this accepted declaration.
     send(ws, {type:"member_updated", request_id:message.request_id, member_revision:message.member_revision});
@@ -489,7 +558,7 @@ export class Room {
   }
 
   panelSnapshot() {
-    const graph = this.control.snapshot();
+    const graph = this.control.snapshot(false);
     const members = graph.members.map(m => ({ device_name: m.device_name, ...(m.platform ? { platform: m.platform } : {}), voice: m.voice, core_version: m.core_version,
       signal_online: m.signal_online, signal_recovering: m.signal_recovering, group_id: m.group_id, services: m.services }));
     const transports = [...this.ice.records.values()].filter(r => r.online).map(r => {
@@ -513,7 +582,7 @@ export class Room {
     const watchers = this.state.getWebSockets().filter(ws => {
       if (!panelAttachment(ws)) return false;
       const attachment = ws.deserializeAttachment();
-      if (attachment.expires !== undefined && attachment.expires <= Date.now()) { ws.close(1008, 'panel session expired'); return false; }
+      if (!Number.isFinite(attachment.expires) || attachment.expires <= Date.now()) { ws.close(1008, 'panel session expired'); return false; }
       return attachment.panel === 'watching';
     });
     if (!watchers.length) { this.panelLast = ''; return; }
@@ -694,6 +763,24 @@ function memberKey(name) {
   return `member:${name}`;
 }
 
+function restoreMember(stored) {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+  const message = { ...stored };
+  // Stored members include defaults that are omitted from join messages.
+  for (const key of ['fixed_endpoint', 'relay_policy', 'relay_pairing', 'peer_relay_version', 'hole_device']) {
+    if (message[key] === '') delete message[key];
+  }
+  if (message.hole_serve === null) delete message.hole_serve;
+  const member = validateJoin(message);
+  if (!member) return null;
+  if (stored.member_revision !== undefined) {
+    if (!validUint64(stored.member_revision, true) || !validSessionID(stored.update_request_id)) return null;
+    member.member_revision = stored.member_revision;
+    member.update_request_id = stored.update_request_id;
+  } else if (stored.update_request_id !== undefined) return null;
+  return member;
+}
+
 // 按单一方向匹配：left 的 provide 与 right 的 consume，id 对上即配对。
 // id 被多台设备同时提供时跳过（reconcile 已向相关成员发 error）；
 // service 是否有效由共享核心在收到 transport_ready 后自行校验。
@@ -717,8 +804,9 @@ function matchingPairs(left, right, providersById) {
 }
 
 function validateJoin(message) {
-  if (typeof message.token !== "string" && typeof message.token !== "number") return null;
-  if (typeof message.device_name !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(message.device_name)) return null;
+  const pake = message.auth_mode === 'pake-cpace-v1';
+  if (pake ? message.token !== undefined || !message.declaration || encoder.encode(JSON.stringify(message.declaration)).length > MAX_DECLARATION || !message.discovery_declaration || encoder.encode(JSON.stringify(message.discovery_declaration)).length > 5*1024 : typeof message.token !== "string" && typeof message.token !== "number") return null;
+  if (!validDeviceName(message.device_name)) return null;
   if (message.platform !== undefined && !['cli', 'desktop', 'Minecraft', 'phone', 'wear'].includes(message.platform)) return null;
   if (!Array.isArray(message.provide) || !Array.isArray(message.consume) || message.provide.length + message.consume.length > 64) return null;
   const iceFields = iceJoinFields(message);
@@ -741,7 +829,7 @@ function validateJoin(message) {
     voice_server: message.voice_server ?? '',
     voice_forward_only: message.voice_forward_only === true,
     voice: message.voice === true,
-    token: String(message.token),
+    ...(pake ? {declaration:message.declaration,discovery_declaration:message.discovery_declaration} : {token:String(message.token)}),
     device_name: message.device_name,
     ...(message.platform ? { platform: message.platform } : {}),
     device_id: message.device_name,
@@ -754,12 +842,12 @@ function validateJoin(message) {
 // provide 的 service 是 provider 设备上的监听地址，协议必须显式声明。
 function normalizeProvide(entry) {
   if (!entry || typeof entry !== "object") return null;
-  if (typeof entry.id !== "string" || !entry.id || entry.id.length > 64 || /[\s\u0000-\u001f]/.test(entry.id)) return null;
+  if (!validMappingID(entry.id)) return null;
   const service = entry.service;
   if (!service || typeof service !== "object") return null;
   const protocol = service.protocol;
   if (protocol !== "tcp" && protocol !== "udp") return null;
-  if (typeof service.addr !== "string" || !service.addr || service.addr.length > 255 || !validPort(service.port)) return null;
+  if (!validText(service.addr, 255) || !service.addr || !validPort(service.port)) return null;
   const discovery = entry.discovery ?? '';
   if (discovery !== '' && (discovery !== 'minecraft' || protocol !== 'tcp' || /\u0085/.test(entry.id))) return null;
   let minecraft;
@@ -782,7 +870,7 @@ function normalizeProvide(entry) {
 // 提供者由配对得出，expose 是本机监听地址。
 function normalizeConsume(entry) {
   if (!entry || typeof entry !== "object") return null;
-  if (typeof entry.id !== "string" || !entry.id || entry.id.length > 64 || /[\s\u0000-\u001f]/.test(entry.id)) return null;
+  if (!validMappingID(entry.id)) return null;
   const expose = normalizeHostPort(entry.expose);
   if (!expose) return null;
   return { id: entry.id, expose };
@@ -790,7 +878,7 @@ function normalizeConsume(entry) {
 
 function normalizeHostPort(endpoint) {
   if (!endpoint || typeof endpoint !== "object") return null;
-  if (typeof endpoint.addr !== "string" || !endpoint.addr || endpoint.addr.length > 255 || !validPort(endpoint.port)) return null;
+  if (!validText(endpoint.addr, 255) || !endpoint.addr || !validPort(endpoint.port)) return null;
   return { addr: endpoint.addr, port: Number(endpoint.port) };
 }
 

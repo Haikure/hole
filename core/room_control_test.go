@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -71,12 +72,53 @@ func roomTestCoordinator(t *testing.T, device string) *iceCoordinator {
 	r := iceFixtureRequest("ws://fixture.invalid/ws", device)
 	r.Config.Room = "room-control-test"
 	c := newICECoordinator(context.Background(), r, DefaultPlatform{}, DevicePlatformCLI, nil, identity, strings.Repeat(device, 32), 1, func(Event) {}, func(NetworkSnapshot) {})
+	// These unit fixtures inject already-authenticated room state. PAKE is
+	// exercised separately and by the real Worker integration below.
+	c.auth = nil
 	t.Cleanup(c.cancel)
 	c.room.workerVersion = "1.1.0"
 	c.room.workerKey = &identity.Certificates[0].PrivateKey.(*ecdsa.PrivateKey).PublicKey
 	c.online = true
 	c.sink = &iceSignalSink{ctx: c.ctx, messages: make(chan iceSignalMessage, 256)}
 	return c
+}
+
+func TestRoomControlDirectoryIsolatesInvalidCertificates(t *testing.T) {
+	a, b, c := roomTestCoordinator(t, "a"), roomTestCoordinator(t, "b"), roomTestCoordinator(t, "c")
+	local, healthy, previous := a.room.directory["a"], b.room.directory["b"], c.room.directory["c"]
+	a.room.directory["c"] = previous
+	a.room.nodes["c"] = roomNodeRecord{node: roomNode{DeviceName: "c", RuntimeID: c.runtimeID}}
+	a.room.pendingNodes["c"] = a.room.nodes["c"]
+	a.room.recovery["c/"+c.runtimeID] = 1
+	invalid := previous
+	der := []byte{0x30, 0x02, 0x30, 0x00}
+	invalid.Certificate = base64.StdEncoding.EncodeToString(der)
+	invalid.CertFingerprint = fmt.Sprintf("%x", sha256.Sum256(der))
+	message := iceSignalMessage{RoomState: []voiceRoomMember{local, invalid, healthy}, StateRevision: 1}
+	if !a.room.installDirectory(&message, nil) || a.room.stateRevision != 1 {
+		t.Fatal("one invalid certificate blocked the directory update")
+	}
+	if len(a.room.directory) != 2 || a.room.directory["b"].CertFingerprint != b.fingerprint || len(message.RoomState) != 2 {
+		t.Fatal("healthy members were lost or invalid members reached downstream discovery")
+	}
+	for _, member := range message.RoomState {
+		if member.DeviceName == "c" {
+			t.Fatal("invalid certificate reached downstream authentication")
+		}
+	}
+	if len(a.room.nodes) != 0 || len(a.room.pendingNodes) != 0 || len(a.room.recovery) != 0 {
+		t.Fatal("quarantined identity retained graph or recovery state")
+	}
+	message.StateRevision++
+	message.RoomState = append(message.RoomState, previous)
+	if !a.room.installDirectory(&message, nil) || len(a.room.directory) != 3 {
+		t.Fatal("a corrected certificate could not rejoin the directory")
+	}
+	message.StateRevision++
+	message.RoomState = append(message.RoomState, invalid)
+	if a.room.installDirectory(&message, nil) || a.room.stateRevision != 2 {
+		t.Fatal("certificate isolation bypassed duplicate identity rejection")
+	}
 }
 
 func TestRoomControlTransportReadyBindsOnlyAcceptedIdentity(t *testing.T) {
@@ -182,7 +224,7 @@ func TestRoomControlDelegatedPeerLossWaitsForConfirmedRecovery(t *testing.T) {
 	}
 	local, online, offline := a.room.directory["a"], a.room.directory["b"], a.room.directory["c"]
 	message := iceSignalMessage{StateRevision: 1, RoomState: []voiceRoomMember{local, online}}
-	if !a.room.installDirectory(message, nil) {
+	if !a.room.installDirectory(&message, nil) {
 		t.Fatal("offline directory was rejected")
 	}
 	assertDelegated()
@@ -204,7 +246,7 @@ func TestRoomControlDelegatedPeerLossWaitsForConfirmedRecovery(t *testing.T) {
 	offline.GroupID = "c"
 	message.StateRevision++
 	message.RoomState = append(message.RoomState, offline)
-	if !a.room.installDirectory(message, nil) || !a.signalNeeded() {
+	if !a.room.installDirectory(&message, nil) || !a.signalNeeded() {
 		t.Fatal("confirmed component split did not require path recovery")
 	}
 	p.restartFrom(p.ready, "direct", "retry")
@@ -495,6 +537,8 @@ func TestRoomControlActualWorkerWakeAndSessionContinuity(t *testing.T) {
 	if len(b.Snapshot().PeerTransports) != 2 {
 		t.Fatal("new relationship replaced the existing peer")
 	}
+	signalPlatform.disconnectSignal(t)
+	waitSnapshot(t, b, func(s Snapshot) bool { return s.SignalState == "delegated" })
 	ra.Config.Provide = []Provide{}
 	if err := a.ApplyConfig(ra); err != nil {
 		t.Fatal(err)
@@ -502,15 +546,13 @@ func TestRoomControlActualWorkerWakeAndSessionContinuity(t *testing.T) {
 	waitSnapshot(t, b, func(s Snapshot) bool {
 		for _, peer := range s.PeerTransports {
 			if peer.PeerID == "alpha" {
-				return peer.State == "active" && peer.MappingCount == 0 && peer.ActiveChannels == 0
+				return false
 			}
 		}
-		return false
+		return len(s.PeerTransports) == 1
 	})
-	transfer(second, "control link survived removal of the other service")
-	if room := b.Snapshot().Room; room == nil || room.GroupID != "alpha" {
-		t.Fatal("service removal partitioned the room control graph", room)
-	}
+	waitSnapshot(t, a, func(s Snapshot) bool { return len(s.PeerTransports) == 0 && s.SignalState == "joined" })
+	transfer(second, "unrelated service survived removal of the empty connection")
 }
 
 func TestRoomControlMultihopRecoveryAndSplit(t *testing.T) {

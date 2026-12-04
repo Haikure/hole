@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { webcrypto, timingSafeEqual } from 'node:crypto';
+import { webcrypto, timingSafeEqual, X509Certificate } from 'node:crypto';
 import worker, { Room } from './worker.js';
 import { panelPath, PANEL_SESSION_NAME } from './worker_panel.mjs';
 import { PANEL_PAGE } from './worker_panel_page.mjs';
@@ -346,8 +346,8 @@ test('Hole panel route and grant survive probes and hibernation alongside an ind
    return {peer_id:peer.device_name,runtime_id:peer.runtime_id,transport_id:link.id,generation:link.generation};
   }))));
  await f.r.webSocketMessage(a,JSON.stringify({type:'room_graph',room_frames:frames}));
- const watch=f.socket();watch.serializeAttachment({panel:'pending'});
- await f.r.webSocketMessage(watch,JSON.stringify({type:'watch',token:'room-secret'}));
+ const watch=f.socket();watch.serializeAttachment({panel:'authorized',expires:Date.now()+60_000});
+ await f.r.webSocketMessage(watch,JSON.stringify({type:'watch'}));
  const page=panelGraphFixture();
  const panel=()=>watch.messages.at(-1).transports.find(t=>t.id===r.id);
  const assertHole=()=>{
@@ -1087,6 +1087,7 @@ test('parallel Hole startup keeps independent generations and replays a bilatera
  let first=record.generation;
  const relay=record.upgrade.active.generation;
  assert.equal(ready().phase,'direct');assert.equal(ready().parallel_relay.phase,'hole');
+ assert.deepEqual(ready().parallel_relay.mappings,ready().mappings);
  assert.notEqual(first,relay);assert.equal(record.upgrade.committed,false);
  assert.equal(panel().generation,relay);
  assert.deepEqual(panel().route,{kind:'hole',device:'hole-node'});
@@ -1325,7 +1326,7 @@ test('stale room graphs cannot abort current updates or restore old network epoc
  const members=['alpha','beta'].map(name=>({...join(name),core_version:'1.1.0',certificate:'fixture-'+name}));
  for(const member of members) {
   r.registered.set(member.device_name,{member,ws:f.socket()});
-  r.control.keys.set(member.runtime_id+'/'+member.cert_fingerprint,{verify:keys.publicKey});
+  r.control.keys.set(member.runtime_id+'/'+member.cert_fingerprint,{verify:keys.publicKey,certificate:member.certificate});
  }
  const signed=async(member,revision,epoch)=>{
   const node={device_name:member.device_name,runtime_id:member.runtime_id,core_version:member.core_version,worker_version:'1.1.0',
@@ -1348,9 +1349,9 @@ test('stale room graphs cannot abort current updates or restore old network epoc
  assert.equal(r.control.nodes.get('alpha').node.transport_epoch,'2');
  await assert.rejects(r.control.update([{...current,signature:Buffer.alloc(64).toString('base64')}]),/signature/);
  for(const override of [{id:'f'.repeat(32)},{body:Buffer.from('{}').toString('base64')},{target:'beta'},{target_runtime:beta.runtime_id}]) {
-  await assert.rejects(r.control.update([{...current,...override}]),/signature/);
+  await assert.rejects(r.control.update([{...current,...override}]),/signature|envelope/);
  }
- assert.equal(r.control.nodes.get('alpha').frame,current);
+ assert.deepEqual(r.control.nodes.get('alpha').frame,current);
  const pending=await signed(alpha,'3','2'),other=await signed(beta,'1','1');
  const certificate=r.control.certificate.bind(r.control);
  r.control.certificate=async member=>{
@@ -1359,13 +1360,13 @@ test('stale room graphs cannot abort current updates or restore old network epoc
  };
  assert.equal(await r.control.update([pending,other]),true);
  assert.equal(r.control.nodes.get('alpha').node.revision,'2');
- assert.equal(r.control.nodes.get('beta').frame,other);
+ assert.deepEqual(r.control.nodes.get('beta').frame,other);
  const fresh=await signed(alpha,'4','3');
  assert.equal(await r.control.update([fresh,old]),true);
  assert.equal(r.control.nodes.get('alpha').node.transport_epoch,'3');
  const staleIdentity={...other,runtime:'c'.repeat(32)};
  assert.equal(await r.control.update([staleIdentity]),false);
- assert.equal(r.control.nodes.get('beta').frame,other);
+ assert.deepEqual(r.control.nodes.get('beta').frame,other);
  assert.equal(f.values.get('room_nodes').find(frame=>frame.origin==='alpha').id,fresh.id);
 });
 
@@ -1489,7 +1490,7 @@ function panelFixture() {
   hibernate(){broker=new Room(brokerState.state,env);room=new Room(roomState.state,env)}};
 }
 
-test('panel sessions use protected cookies and require HTTPS, same origin and both passwords', async () => {
+test('panel sessions require HTTPS and a same-origin signaling login to select an existing room by name', async () => {
  const f=panelFixture();
  assert.equal(panelPath(undefined),'/panel');
  assert.equal(panelPath('/custom/view'),'/custom/view');
@@ -1500,7 +1501,7 @@ test('panel sessions use protected cookies and require HTTPS, same origin and bo
  assert.equal((await f.call('auth',{password:'bad'})).status,401);
  assert.equal((await f.call('auth',null)).status,400);
  assert.equal((await f.call('auth',{password:'x'.repeat(8192)})).status,413);
- assert.equal((await f.call('room',{room:'demo',token:'room-secret'})).status,401);
+ assert.equal((await f.call('room',{room:'demo'})).status,401);
  assert.equal((await f.call('live',{},'',undefined,{'X-Hole-Panel-Proof':'forged'})).status,401);
  const reserved=new Request('https://example.test/ws?room='+encodeURIComponent(PANEL_SESSION_NAME),{headers:{Authorization:'Bearer password',Upgrade:'websocket'}});
  assert.equal((await worker.fetch(reserved,{...f.env,PASSWORD:'password'})).status,400);
@@ -1512,13 +1513,12 @@ test('panel sessions use protected cookies and require HTTPS, same origin and bo
  assert.equal(response.headers.get('Cache-Control'),'no-store');
  assert.deepEqual(Object.keys(await response.json()).sort(),['expires','room']);
  assert.equal((await f.call('live',{},cookie)).status,409);
- assert.equal((await f.call('room',{room:PANEL_SESSION_NAME,token:'room-secret'},cookie)).status,400);
+ assert.equal((await f.call('room',{room:PANEL_SESSION_NAME},cookie)).status,400);
  assert.equal(f.touches,0);
- assert.equal((await f.call('room',{room:'demo',token:'room-secret'},cookie)).status,403);
- assert.equal(f.roomState.values.has('token'),false);
+ assert.equal((await f.call('room',{room:'demo'},cookie)).status,404);
+ assert.equal(f.roomState.values.size,0);
  await f.room.webSocketMessage(f.roomState.socket(),JSON.stringify(join('alpha')));
- assert.equal((await f.call('room',{room:'demo',token:'wrong'},cookie)).status,403);
- assert.equal((await f.call('room',{room:'demo',token:'room-secret'},cookie)).status,200);
+ assert.equal((await f.call('room',{room:'demo'},cookie)).status,200);
  f.hibernate();
  const restored=await f.call('session',{},cookie);
  assert.equal((await restored.json()).room,'demo');
@@ -1535,6 +1535,35 @@ test('panel sessions use protected cookies and require HTTPS, same origin and bo
  assert.equal((await worker.fetch(custom,{...f.env,PANEL_PATH:'/custom/view'})).status,401);
  assert.equal((await worker.fetch(new Request('https://example.test/panel'),{PANEL_PATH:'off'})).status,404);
  assert.equal((await worker.fetch(new Request('https://example.test/custom/view'),{PANEL_PATH:'/custom/view'})).status,200);
+});
+
+test('panel limits login and room lookups before touching a room, including after hibernation',async t=>{
+ const f=panelFixture();
+ let now=60_000;
+ t.mock.method(Date,'now',()=>now);
+ const source={'CF-Connecting-IP':'192.0.2.1'};
+ const login=(password,headers=source)=>f.call('auth',{password},'',undefined,headers);
+ const cookie=(await login(f.env.PASSWORD)).headers.get('Set-Cookie').split(';')[0];
+ for(let i=1;i<10;i++) assert.equal((await login('wrong')).status,401);
+ f.hibernate();
+ const blocked=await login(f.env.PASSWORD,{...source,'X-Forwarded-For':'192.0.2.99'});
+ assert.equal(blocked.status,429);
+ assert.equal(blocked.headers.get('Retry-After'),'60');
+ const lookup=(room,headers=source)=>f.call('room',{room},cookie,undefined,headers);
+ assert.equal((await lookup('房'.repeat(43))).status,400);
+ for(let i=0;i<20;i++) assert.equal((await lookup('missing'+i)).status,404);
+ const before=f.touches;
+ assert.equal((await lookup('another-room')).status,429);
+ assert.equal(f.touches,before);
+ assert.equal((await lookup('another-room',{'CF-Connecting-IP':'192.0.2.2'})).status,404);
+ assert.equal((await f.call('session',{},cookie)).status,200);
+ // Multiple sources together can exhaust the deployment-wide login budget.
+ for(let i=0;i<110;i++) assert.equal((await login('wrong',{'CF-Connecting-IP':'198.51.100.'+i})).status,401);
+ assert.equal((await login('wrong',{'CF-Connecting-IP':'203.0.113.1'})).status,429);
+ now+=60_000;
+ assert.equal((await login('wrong')).status,401);
+ await f.room.webSocketMessage(f.roomState.socket(),JSON.stringify(join('alpha')));
+ assert.equal((await lookup('demo')).status,200);
 });
 
 test('panel lifetime is fixed, optional persistence lasts seven days and expired records are collected',async t=>{
@@ -1577,13 +1606,10 @@ test('panel room grants survive hibernation, enforce expiry, and logout revokes 
   assert.equal(ws.messages.at(-1).type,'panel_snapshot');return ws;
  }
  const cookie=await login();
- assert.equal((await f.call('room',{room:'demo',token:'room-secret'},cookie)).status,200);
+ assert.equal((await f.call('room',{room:'demo'},cookie)).status,200);
  const a=await watch(cookie),b=await watch(cookie);
  f.hibernate();
- f.room.roomToken='changed';f.room.loaded=true;
- assert.equal((await f.call('live',{},cookie)).status,403);
- assert.equal((await (await f.call('session',{},cookie)).json()).roomExpired,true);
- f.hibernate();
+ assert.equal((await (await f.call('session',{},cookie)).json()).room,'demo');
  let release,started;
  const ready=new Promise(resolve=>{started=resolve}),fetchRoom=f.room.fetch.bind(f.room);
  f.room.fetch=async request=>{
@@ -1600,18 +1626,18 @@ test('panel room grants survive hibernation, enforce expiry, and logout revokes 
  assert.equal((await f.call('session',{},cookie)).status,401);
  assert.equal((await f.call('live',{},cookie)).status,401);
  const next=await login();
- await f.call('room',{room:'demo',token:'room-secret'},next);
+ await f.call('room',{room:'demo'},next);
  const switched=await watch(next);
  await f.call('room',{room:''},next);
  assert.equal(switched.closed,true);
  assert.equal((await (await f.call('session',{},next)).json()).room,'');
  assert.equal((await f.call('live',{},next)).status,409);
- await f.call('room',{room:'demo',token:'room-secret'},next);
+ await f.call('room',{room:'demo'},next);
  const expiring=await watch(next);
  now=(await (await f.call('session',{},next)).json()).expires;
  f.room.broadcastPanel();assert.equal(expiring.closed,true);
  const interrupted=await login();
- await f.call('room',{room:'demo',token:'room-secret'},interrupted);
+ await f.call('room',{room:'demo'},interrupted);
  const retained=await watch(interrupted);
  t.mock.method(f.room,'fetch',async()=>{throw new Error('room RPC unavailable')});
  assert.equal((await f.call('logout',{},interrupted)).status,503);
@@ -1710,8 +1736,8 @@ test('panel page restores the room without secrets and pagehide preserves the se
  page.$('password').value=f.env.PASSWORD;page.$('remember').checked=true;
  await page.submit('authForm');assert.equal(page.context.page,'room');assert.equal(page.$('password').value,'');
  await f.room.webSocketMessage(f.roomState.socket(),JSON.stringify(join('alpha')));
- page.$('roomId').value='demo';page.$('token').value='room-secret';
- await page.submit('roomForm');assert.equal(page.$('token').value,'');assert.equal(page.sockets.length,1);
+ page.$('roomId').value='demo';
+ await page.submit('roomForm');assert.deepEqual(requests.at(-1),{action:'room',body:{room:'demo'}});assert.equal(page.sockets.length,1);
  page.sockets[0].onopen();assert.deepEqual(page.sockets[0].sent,[{type:'watch'}]);
  assert.equal(page.sockets[0].args.length,1);assert.equal(String(page.sockets[0].args[0]),'wss://example.test/panel/live');
  page.events.get('pagehide')();assert.equal(page.sockets[0].closed,true);
@@ -1759,8 +1785,8 @@ test('panel watches only an existing authenticated room and receives event-drive
  await r.webSocketMessage(bad,JSON.stringify({type:'watch',token:'wrong'}));
  assert.equal(bad.messages[0].code,'panel_auth_failed');
  assert.equal(bad.messages.some(m=>m.type==='panel_snapshot'),false);
- const watch=f.socket();watch.serializeAttachment({panel:'pending'});
- await r.webSocketMessage(watch,JSON.stringify({type:'watch',token:'room-secret'}));
+ const watch=f.socket();watch.serializeAttachment({panel:'authorized',expires:Date.now()+60_000});
+ await r.webSocketMessage(watch,JSON.stringify({type:'watch'}));
  assert.deepEqual(watch.messages.at(-1).members.map(m=>m.device_name),['alpha']);
  await r.webSocketMessage(b,JSON.stringify(join('beta',[],['one'])));
  let snapshot=watch.messages.at(-1);
@@ -1869,6 +1895,7 @@ test('world voice server pairs only uplinks and preserves forwarding capacity an
 });
 
 async function modernFixture() {
+ Object.defineProperty(webcrypto.subtle,'timingSafeEqual',{value:timingSafeEqual,configurable:true});
  const f=fixture();
  const keys=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const encrypt=await webcrypto.subtle.importKey('spki',await webcrypto.subtle.exportKey('spki',keys.publicKey),{name:'ECDH',namedCurve:'P-256'},false,[]);
@@ -1888,8 +1915,380 @@ async function modernFixture() {
   frame.signature=Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,roomSigningBytes(frame))).toString('base64');
   return frame;
  };
- return {...f,r,newRoom,nodeFrame};
+ const pakeJoin=async member=>{
+  member={...member,auth_mode:'pake-cpace-v1'};delete member.token;
+  const permission=async(kind,item)=>({id:item.id,hash:Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from('pake-cpace-v1:'+kind+':'+JSON.stringify(kind==='provide'?item.service:item.expose)))).toString('base64')});
+  const declaration={auth_mode:member.auth_mode,device_name:member.device_name,runtime_id:member.runtime_id,cert_fingerprint:member.cert_fingerprint,
+   member_revision:member.member_revision??'1',transport_epoch:member.transport_epoch,core_version:member.core_version,
+   relay_only:member.relay_only,hole_device:member.hole_device,hole_serve:member.hole_serve,fixed_endpoint:member.fixed_endpoint,
+   voice:member.voice,voice_group:member.voice_group,voice_server:member.voice_server,
+   provide:await Promise.all(member.provide.map(item=>permission('provide',item))),consume:await Promise.all(member.consume.map(item=>permission('consume',item)))};
+  const frame={id:crypto.randomUUID().replaceAll('-',''),room:'fixture',origin:member.device_name,runtime:member.runtime_id,kind:'declaration',
+   body:Buffer.from(JSON.stringify(declaration)).toString('base64'),certificate:member.certificate,hops:16};
+  frame.signature=Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,roomSigningBytes(frame))).toString('base64');
+  const services=[];
+  for(const item of [...member.provide].sort((a,b)=>a.id.localeCompare(b.id))) {
+   if(item.discovery!=='minecraft' || item.service.protocol!=='tcp')continue;
+   const next={id:item.id,protocol:'tcp',kind:'minecraft',...(item.minecraft?{minecraft:item.minecraft}:{})};
+   if(services.length===32 || Buffer.byteLength(JSON.stringify([...services,next]))>2048)break;
+   services.push(next);
+  }
+  const discovery={...frame,kind:'discovery',body:Buffer.from(JSON.stringify({revision:declaration.member_revision,services})).toString('base64')};
+  discovery.signature=Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,roomSigningBytes(discovery))).toString('base64');
+  return {...member,declaration:frame,discovery_declaration:discovery};
+ };
+ const joinProof=async(member,nonce)=>{
+  const frame={id:crypto.randomUUID().replaceAll('-',''),room:'fixture',origin:member.device_name,runtime:member.runtime_id,kind:'join',
+   body:Buffer.from(JSON.stringify({nonce,declaration_id:member.declaration.id})).toString('base64'),certificate:member.certificate,hops:16};
+  frame.signature=Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,roomSigningBytes(frame))).toString('base64');
+  return frame;
+ };
+ const joinPake=async(ws,member,room=r,encode=JSON.stringify)=>{
+  await room.webSocketMessage(ws,encode(member));
+  const challenge=ws.messages.at(-1);
+  assert.equal(challenge.type,'join_challenge');
+  const message={...member,join_proof:await joinProof(member,challenge.join_challenge)};
+  await room.webSocketMessage(ws,encode(message));
+  return message;
+ };
+ const signFrame=async frame=>({...frame,signature:Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,roomSigningBytes(frame))).toString('base64')});
+ return {...f,r,newRoom,nodeFrame,pakeJoin,joinProof,joinPake,signFrame};
 }
+
+test('room certificates reject malformed X509 on join, update and storage migration',async()=>{
+ // Public test certificate only; its private key was discarded.
+ const der=Buffer.from('MIIBnzCCAUWgAwIBAgIUeDXzXPuFwsjM4v+Qp8wXRslN0Y0wCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaaG9sZS1yb29tLWNlcnRpZmljYXRlLXRlc3QwHhcNMjYxMjAzMTA0OTA0WhcNMzYxMTMwMTA0OTA0WjAlMSMwIQYDVQQDDBpob2xlLXJvb20tY2VydGlmaWNhdGUtdGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNTOoDSy/L5cHRx3lq46zJRqXFk2Fm3CdzHiabmmBufpohs6QpXt2qDD4X1vNbesZjbwHv+LBgSSRTBNC5Uslp6jUzBRMB0GA1UdDgQWBBRH634pvW/+Yjpe7Dd0bGf0cs8PTTAfBgNVHSMEGDAWgBRH634pvW/+Yjpe7Dd0bGf0cs8PTTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIEBWktbB4aMBFeVo591nE2DC+Cat72g60uXUGwq96ZIGAiEAvNR/NUwNxQCyrwB9SUZEQNuOrQQHQHwnEz4lzhnFTyw=','base64');
+ const spki=new X509Certificate(der).publicKey.export({type:'spki',format:'der'});
+ const sequence=body=>Buffer.from([0x30,body.length,...body]);
+ const malformed=sequence(sequence(Buffer.from([...Array(5).fill([5,0]).flat(),...spki])));
+ const declaration=async(name,bytes)=>({...modernJoin(name),certificate:bytes.toString('base64'),
+  cert_fingerprint:Buffer.from(await webcrypto.subtle.digest('SHA-256',bytes)).toString('hex')});
+ const f=fixture(),r=new Room(f.state,{}),a=f.socket(),good=await declaration('alpha',der);
+ await r.webSocketMessage(a,JSON.stringify(good));
+ assert.ok(a.messages.some(m=>m.type==='joined'));
+ for(const bytes of [malformed,der.subarray(0,-1),Buffer.concat([der,Buffer.from([0])])]) {
+  const ws=f.socket();
+  await r.webSocketMessage(ws,JSON.stringify(await declaration('beta',bytes)));
+  assert.equal(ws.messages.at(-1).code,'invalid_certificate');
+  assert.equal(r.registered.has('beta'),false);
+ }
+ // The valid key is cached: keeping its fingerprint must not bypass checks.
+ await r.webSocketMessage(a,JSON.stringify(memberUpdate({...good,certificate:malformed.toString('base64')},1)));
+ assert.equal(a.messages.at(-1).code,'invalid_certificate');
+ assert.equal(f.values.get('member:alpha').certificate,good.certificate);
+ await r.webSocketMessage(a,JSON.stringify(memberUpdate(good,1)));
+ assert.ok(a.messages.some(m=>m.type==='member_updated'));
+ const bad=await declaration('beta',malformed),b=f.socket();
+ f.values.set('member:beta',bad);b.serializeAttachment({device_name:'beta'});
+ f.values.delete('member_schema_version');
+ const restored=new Room(f.state,{});await restored.loadState();
+ assert.deepEqual([...restored.registered.keys()],['alpha']);
+ assert.equal(f.values.has('member:beta'),false);
+ assert.equal(b.closed,true);assert.equal(a.closed,false);
+});
+
+test('member storage migration revalidates declarations and preserves healthy transports',async()=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket();
+ const left=await f.pakeJoin(modernJoin('alpha',['one'])),right=await f.pakeJoin(modernJoin('beta',[],['one']));
+ await f.joinPake(a,left);await f.joinPake(b,right);
+ const update=await f.pakeJoin(memberUpdate(right,2));
+ await f.r.webSocketMessage(b,JSON.stringify(update));
+ assert.equal(b.messages.findLast(m=>m.type==='member_updated').member_revision,'2');
+ const record=[...f.r.ice.records.values()][0],identity={id:record.id,generation:record.generation};
+ const badSockets=[];
+ for(const name of ['bad-envelope','bad-signature','bad-mapping','bad-revision']) {
+  const member=await f.pakeJoin(modernJoin(name));
+  if(name==='bad-envelope')member.discovery_declaration=await f.signFrame({...member.discovery_declaration,id:17});
+  if(name==='bad-signature')member.declaration.signature=Buffer.alloc(64).toString('base64');
+  if(name==='bad-mapping')member.provide=[{id:'x'.repeat(65),service:endpoint}];
+  if(name==='bad-revision')Object.assign(member,{member_revision:'18446744073709551616',update_request_id:'c'.repeat(32)});
+  f.values.set('member:'+name,member);
+  const ws=f.socket();ws.serializeAttachment({device_name:name});badSockets.push(ws);
+ }
+ const original=f.values.get('member:alpha');
+ original.discovery_declaration.ID=17;
+ f.values.set('member:wrong-key',structuredClone(original));
+ f.values.delete('member_schema_version');
+ const restored=f.newRoom();await restored.loadState();
+ assert.deepEqual([...restored.registered.keys()].sort(),['alpha','beta']);
+ assert.ok(badSockets.every(ws=>ws.closed));
+ assert.equal(a.closed,false);assert.equal(b.closed,false);
+ assert.deepEqual([...f.values.keys()].filter(key=>key.startsWith('member:')).sort(),['member:alpha','member:beta']);
+ assert.deepEqual(f.values.get('member:alpha').discovery_declaration,left.discovery_declaration);
+ assert.deepEqual(restored.control.snapshot().members.map(m=>m.device_name),['alpha','beta']);
+ assert.equal(f.values.get('member:beta').member_revision,'2');
+ assert.equal(f.values.get('member:beta').update_request_id,update.request_id);
+ const current=[...restored.ice.records.values()][0];
+ assert.deepEqual({id:current.id,generation:current.generation},identity);
+ assert.equal(current.online,true);
+ await restored.webSocketMessage(b,JSON.stringify(update));
+ assert.equal(b.messages.at(-1).type,'member_updated');
+ const writes=f.counts.puts;
+ await f.newRoom().loadState();
+ assert.equal(f.counts.puts,writes);
+});
+
+test('join field limits use UTF-8 bytes before registering members',async()=>{
+ await modernFixture();
+ const fields=[
+  [{device_name:'a'.repeat(128)},true], [{device_name:'a'.repeat(129)},false], [{device_name:'我的设备'},false],
+  ...['映'.repeat(21)+'a','a'.repeat(64),'映'.repeat(21)+'ab','a'.repeat(65),'a\u0085b','a\ufeffb','a\x7fb'].flatMap((id,index)=>[
+   [{provide:[{id,service:endpoint}]},index<2], [{consume:[{id,expose:{addr:'127.0.0.1',port:18080}}]},index<2],
+  ]),
+  [{provide:[{id:'one',service:{...endpoint,addr:'界'.repeat(85)}}]},true],
+  [{provide:[{id:'one',service:{...endpoint,addr:'界'.repeat(85)+'a'}}]},false],
+  [{runtime_id:'0'.repeat(32)},false], [{runtime_id:['a'.repeat(32)]},false],
+ ];
+ for(const [patch,accepted] of fields) {
+  const f=fixture(),r=new Room(f.state,{}),ws=f.socket();
+  await r.webSocketMessage(ws,JSON.stringify({...join('alpha'),...patch}));
+  assert.equal(ws.messages.some(m=>m.type==='joined'),accepted,JSON.stringify(patch));
+  assert.equal(r.registered.size,accepted?1:0);
+  if(!accepted)assert.equal(ws.messages.at(-1).code,'invalid_join');
+ }
+ let lookups=0;
+ const env={PASSWORD:'fixture',ROOMS:{idFromName:name=>name,get:()=>({fetch:async()=>{lookups++;return new Response(null,{status:204});}})}};
+ for(const [room,status] of [['房'.repeat(42)+'ab',204],['房'.repeat(43),400]]) {
+  const request=new Request('https://example.test/ws?room='+encodeURIComponent(room),{headers:{Authorization:'Bearer fixture',Upgrade:'websocket'}});
+  assert.equal((await worker.fetch(request,env)).status,status);
+ }
+ assert.equal(lookups,1,'oversized UTF-8 room name reached storage');
+});
+
+test('PAKE rooms relay endpoint authentication and retain candidate proofs without a password',async()=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket();
+ const left=await f.pakeJoin(modernJoin('alpha',['one'])),right=await f.pakeJoin(modernJoin('beta',[],['one']));
+ const incompatible=f.socket();
+ await f.r.webSocketMessage(incompatible,JSON.stringify({...left,core_version:undefined}));
+ assert.equal(incompatible.messages.at(-1).code,'invalid_join');
+ assert.equal(f.r.registered.size,0);
+ await f.joinPake(a,left);await f.joinPake(b,right);
+ assert.equal(a.messages.find(m=>m.type==='joined')?.auth_mode,'pake-cpace-v1');
+ assert.equal(f.values.has('token'),false);
+ assert.equal(f.values.get('auth_mode'),'pake-cpace-v1');
+ const record=[...f.r.ice.records.values()][0];
+ assert.deepEqual(b.messages.find(m=>m.type==='transport_ready').peer_declaration,left.declaration);
+ assert.deepEqual(f.r.control.snapshot().members.find(m=>m.device_name==='alpha').declaration,left.discovery_declaration);
+ assert.equal(JSON.stringify(f.r.control.snapshot()).includes('127.0.0.1'),false);
+ const identity=m=>({device:m.device_name,runtime:m.runtime_id,fingerprint:m.cert_fingerprint});
+ const auth={type:'peer_auth',to_peer_id:'beta',peer_auth:{from:identity(left),to:identity(right),session:'c'.repeat(32),stage:'hello',data:'AQ=='}};
+ await f.r.webSocketMessage(a,JSON.stringify(auth));assert.deepEqual(b.messages.at(-1).peer_auth,auth.peer_auth);
+ const before=b.messages.length;
+ await f.r.webSocketMessage(a,JSON.stringify({...auth,peer_auth:{...auth.peer_auth,from:identity(right)}}));
+ assert.equal(b.messages.length,before);
+ for(const data of ['!!!!','AQ','AQ=','A===','AQ==\n','AQ=\n',17,null,Buffer.alloc(1025).toString('base64')]) {
+  await f.r.webSocketMessage(a,JSON.stringify({...auth,peer_auth:{...auth.peer_auth,data}}));
+  assert.equal(b.messages.length,before,`malformed authentication data was forwarded: ${JSON.stringify(data)}`);
+ }
+ for(const session of [['c'.repeat(32)],'0'.repeat(32),'C'.repeat(32)]) {
+  await f.r.webSocketMessage(a,JSON.stringify({...auth,peer_auth:{...auth.peer_auth,session}}));
+  assert.equal(b.messages.length,before);
+ }
+ await f.r.webSocketMessage(a,JSON.stringify({...auth,peer_auth:{...auth.peer_auth,Data:'!!!!',Session:17,from:{...identity(left),Device:17}}}));
+ assert.deepEqual(b.messages.at(-1).peer_auth,auth.peer_auth,'unvalidated aliases reached the receiver');
+ for(const data of [undefined,'','AQ==','AQI=','AQID',Buffer.alloc(1024).toString('base64')]) {
+  const message={...auth,peer_auth:{...auth.peer_auth,stage:data===undefined?'request':'hello',data}};
+  await f.r.webSocketMessage(a,JSON.stringify(message));
+  assert.deepEqual(b.messages.at(-1).peer_auth,JSON.parse(JSON.stringify(message.peer_auth)));
+ }
+ const candidate={type:'ice_candidate',transport_id:record.id,transport_generation:record.generation,to_peer_id:'beta',candidate:'candidate:1 1 udp 1 127.0.0.1 34567 typ host'};
+ await f.r.webSocketMessage(a,JSON.stringify(candidate));assert.equal(a.messages.at(-1).code,'peer_auth_required');
+ const proof={session:'c'.repeat(32),sequence:'1',body:Buffer.from(JSON.stringify(candidate)).toString('base64'),mac:Buffer.alloc(32).toString('base64')};
+ await f.r.webSocketMessage(a,JSON.stringify({...candidate,peer_proof:{...proof,Body:17,MAC:'!!!!',Session:17}}));
+ assert.deepEqual(b.messages.at(-1).peer_proof,proof);
+ const restored=f.newRoom();await restored.loadState();
+ await restored.webSocketMessage(b,JSON.stringify({type:'transport_sync'}));
+ assert.deepEqual(b.messages.findLast(m=>m.type==='ice_candidate').peer_proof,proof);
+ const legacy=f.socket();await restored.webSocketMessage(legacy,JSON.stringify(modernJoin('legacy')));
+ assert.equal(legacy.messages.at(-1).code,'auth_mode_mismatch');
+ assert.equal(f.values.has('token'),false);
+ const panelRequest=body=>new Request('https://example.test/__panel_room?room=fixture',{method:'POST',body:JSON.stringify(body)});
+ assert.equal((await restored.fetch(panelRequest({}))).status,204);
+});
+
+test('PAKE declarations reject malformed signed envelopes before publishing room state',async()=>{
+ const f=await modernFixture(),a=f.socket();
+ const original=await f.pakeJoin(modernJoin('alpha'));
+ await f.joinPake(a,original);
+ const update=await f.pakeJoin(memberUpdate(original,1));
+ const before=structuredClone(f.r.control.snapshot()),stored=structuredClone(f.values.get('member:alpha'));
+ const invalid=[{id:17},{id:['c'.repeat(32)]},{id:'c'.repeat(32)+'\n'},{id:'0'.repeat(32)},{hops:'16'},{hops:17},{target:0},{target_runtime:17},{body:17},{body:'!!!!'}];
+ for(const field of ['declaration','discovery_declaration']) {
+  for(const patch of invalid) {
+   const frame=await f.signFrame({...update[field],...patch});
+   await f.r.webSocketMessage(a,JSON.stringify({...update,[field]:frame}));
+   assert.equal(a.messages.at(-1).code,'invalid_certificate',`${field}: ${JSON.stringify(patch)}`);
+   assert.deepEqual(f.r.control.snapshot(),before);
+   assert.deepEqual(f.values.get('member:alpha'),stored);
+  }
+ }
+ const outsider=await f.pakeJoin(modernJoin('beta')),b=f.socket();
+ outsider.discovery_declaration=await f.signFrame({...outsider.discovery_declaration,id:17});
+ await f.joinPake(b,outsider);
+ assert.equal(b.messages.at(-1).code,'invalid_certificate');
+ assert.equal(f.r.registered.has('beta'),false);
+ assert.deepEqual(f.r.control.snapshot(),before);
+ const aliases={ID:17,Body:17,Hops:'16',Target:0,Target_Runtime:17};
+ await f.r.webSocketMessage(a,JSON.stringify({...update,declaration:{...update.declaration,...aliases},discovery_declaration:{...update.discovery_declaration,...aliases}}));
+ assert.ok(a.messages.some(m=>m.type==='member_updated'));
+ assert.deepEqual(f.values.get('member:alpha').declaration,update.declaration);
+ const frame=a.messages.findLast(m=>m.type==='room_frame' && !m.room_frame.target).room_frame;
+ const directory=JSON.parse(Buffer.from(frame.body,'base64').toString());
+ assert.deepEqual(directory.members.find(m=>m.device_name==='alpha').declaration,update.discovery_declaration);
+ const restored=f.newRoom();await restored.loadState();
+ assert.deepEqual(restored.control.snapshot().members.find(m=>m.device_name==='alpha').declaration,update.discovery_declaration);
+ const node=await f.nodeFrame(original);
+ for(const patch of invalid) {
+  const frame=await f.signFrame({...node,...patch});
+  await assert.rejects(restored.control.update([frame]),/envelope/);
+  assert.equal(restored.control.nodes.has('alpha'),false);
+ }
+ assert.equal(await restored.control.update([{...node,...aliases}]),true);
+ assert.deepEqual(restored.control.nodes.get('alpha').frame,node);
+});
+
+test('PAKE joins prove socket ownership and reject online name collisions',async()=>{
+ const f=await modernFixture(),original=f.socket(),replay=f.socket();
+ const member=await f.pakeJoin(modernJoin('alpha'));
+ const signed=await f.joinPake(original,member);
+ await f.r.webSocketMessage(replay,JSON.stringify(member));
+ const restored=f.newRoom();await restored.loadState();
+ await restored.webSocketMessage(replay,JSON.stringify(signed));
+ assert.equal(replay.messages.at(-1).code,'invalid_join_proof');
+ assert.equal(restored.registered.get('alpha').ws,original);
+ assert.equal(original.closed,false);
+ const outsider=f.socket();
+ const different=await f.pakeJoin({...modernJoin('alpha'),runtime_id:'e'.repeat(32),cert_fingerprint:'e'.repeat(64)});
+ await f.joinPake(outsider,different,restored);
+ assert.equal(outsider.messages.at(-1).code,'device_name_in_use');
+ assert.equal(original.closed,false);
+ assert.equal(restored.registered.get('alpha').member.cert_fingerprint,member.cert_fingerprint);
+ const replacement=f.socket();
+ await f.joinPake(replacement,member,restored);
+ assert.equal(restored.registered.get('alpha').ws,replacement);
+ assert.equal(original.closed,true);
+});
+
+test('PAKE signal cache rejects oversized proofs atomically and replaces NAT snapshots',async t=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket();
+ const left=await f.pakeJoin(modernJoin('alpha',['one'])),right=await f.pakeJoin(modernJoin('beta',[],['one']));
+ await f.joinPake(a,left);await f.joinPake(b,right);
+ let room=f.r,record=[...room.ice.records.values()][0];
+ const base={transport_id:record.id,transport_generation:record.generation,to_peer_id:'beta'};
+ const proof=(body,sequence)=>({session:'c'.repeat(32),sequence:String(sequence),body,mac:Buffer.alloc(32).toString('base64')});
+ const candidate=n=>({...base,type:'ice_candidate',candidate:`candidate:${n} 1 udp 1 127.0.0.1 ${34000+n} typ host`});
+ const maximum=Buffer.alloc(32*1024).toString('base64'),empty=structuredClone(record.ice.alpha);
+ const malformed=[{body:Buffer.alloc(32*1024+1).toString('base64')},{body:'!!!!'},
+  {mac:Buffer.alloc(31).toString('base64')},{mac:Buffer.alloc(33).toString('base64')},{mac:'!'.repeat(44)},
+  {session:['c'.repeat(32)]},{session:'0'.repeat(32)},{sequence:'18446744073709551616'}];
+ for(const patch of malformed) {
+  await room.webSocketMessage(a,JSON.stringify({...candidate(0),peer_proof:{...proof(maximum,1),...patch}}));
+  assert.equal(a.messages.at(-1).code,'peer_auth_required');
+  assert.deepEqual(record.ice.alpha,empty,'invalid proof changed the candidate cache');
+ }
+ for(let n=0;n<11;n++)await room.webSocketMessage(a,JSON.stringify({...candidate(n),peer_proof:proof(maximum,n+1)}));
+ assert.equal(record.ice.alpha.candidates.length,11);
+ const before=structuredClone(record.ice.alpha),rejected=candidate(11);
+ await room.webSocketMessage(a,JSON.stringify({...rejected,peer_proof:proof(maximum,12)}));
+ assert.equal(a.messages.at(-1).code,'candidate_limit');
+ assert.deepEqual(record.ice.alpha,before,'rejection changed the live cache');
+ room=f.newRoom();await room.loadState();record=[...room.ice.records.values()][0];
+ assert.deepEqual(record.ice.alpha,before,'rejection changed the persisted cache');
+ const compact=proof(Buffer.from(JSON.stringify(rejected)).toString('base64'),13);
+ await room.webSocketMessage(a,JSON.stringify({...rejected,peer_proof:compact}));
+ assert.equal(record.ice.alpha.candidates.length,12,'rejected candidate could not be retried');
+ await room.webSocketMessage(b,JSON.stringify({type:'transport_sync'}));
+ assert.deepEqual(b.messages.findLast(m=>m.type==='ice_candidate').peer_proof,compact);
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const count=Object.keys(record.ice.alpha.proofs).length;
+ let latest;
+ for(let n=0;n<3;n++) {
+  const message={...base,type:'nat_status',nat:{snapshot:{status:'insufficient',type:'unknown',predictability:'unknown',samples:0,reason:'refresh-'+n},addresses:[]}};
+  latest=proof(Buffer.from(JSON.stringify(message)).toString('base64'),14+n);
+  await room.webSocketMessage(a,JSON.stringify({...message,peer_proof:latest}));
+  now+=31_000;
+ }
+ assert.equal(Object.keys(record.ice.alpha.proofs).length,count+1,'obsolete NAT proofs accumulated');
+ await room.webSocketMessage(b,JSON.stringify({type:'transport_sync'}));
+ assert.deepEqual(b.messages.findLast(m=>m.type==='nat_status').peer_proof,latest);
+});
+
+test('PAKE member verification cannot restore a replaced socket',async t=>{
+ const f=await modernFixture(),old=f.socket(),replacement=f.socket();
+ const first=await f.pakeJoin(modernJoin('alpha'));
+ await f.joinPake(old,first);
+ const update=await f.pakeJoin(memberUpdate(first,1));
+ const verified=Promise.withResolvers(),resume=Promise.withResolvers();
+ const verify=f.r.control.verifyDeclaration.bind(f.r.control);
+ t.mock.method(f.r.control,'verifyDeclaration',async member=>{
+  await verify(member);
+  if(member.declaration.id===update.declaration.id) {
+   verified.resolve();
+   await resume.promise;
+  }
+ });
+ const updating=f.r.webSocketMessage(old,JSON.stringify(update));
+ await verified.promise;
+ try {
+  await f.joinPake(replacement,first);
+ } finally {
+  resume.resolve();
+  await updating;
+ }
+ assert.equal(f.r.registered.get('alpha').ws,replacement);
+ assert.equal(f.values.get('member:alpha').declaration.id,first.declaration.id);
+ assert.ok(!old.messages.some(m=>m.type==='member_updated'));
+});
+
+test('PAKE declarations and encrypted parallel Hole notices preserve large configurations',async()=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket(),h=f.socket();
+ const provider='a'.repeat(100),consumer='b'.repeat(100),relay='relay-node';
+ const ids=Array.from({length:64},(_,i)=>String(i).padStart(64,'0'));
+ const host=Array.from({length:4},(_,i)=>String.fromCharCode(97+i).repeat(i===3?61:63)).join('.');
+ const minecraft={description:'世'.repeat(64),version:'v'.repeat(32),online:1000000,max:1000000};
+ const caps={path_upgrade:true,parallel_start:true,relay_policy:RELAY_POLICY,relay_pairing:'all-pairs-v1',relay_order:['hole'],hole_device:relay};
+ const provide=names=>names.map(id=>({id,service:{...endpoint,addr:host},discovery:'minecraft',minecraft}));
+ const node=await f.pakeJoin({...modernJoin(relay),provide:provide(ids.map(id=>'r'+id.slice(1))),transport_profiles:[ICE_PROFILE,FIXED_PROFILE],
+  fixed_endpoint:'127.0.0.1:39001',hole_serve:{enabled:true,max_pairs:8,bandwidth_mbps:0}});
+ const left=await f.pakeJoin({...modernJoin(provider),...caps,provide:provide(ids)});
+ const right=await f.pakeJoin({...modernJoin(consumer,[],ids),...caps});
+ const padded=message=>{
+  const raw=JSON.stringify(message);
+  return raw+' '.repeat(128*1024-Buffer.byteLength(raw));
+ };
+ assert.ok(Buffer.byteLength(JSON.stringify(left.declaration))<=32*1024);
+ await f.joinPake(h,node);
+ await f.joinPake(a,left,f.r,padded);
+ await f.joinPake(b,right);
+ assert.equal(a.messages.find(m=>m.type==='joined')?.auth_mode,'pake-cpace-v1');
+ const record=[...f.r.ice.records.values()][0],ready=()=>b.messages.findLast(m=>m.type==='transport_ready');
+ assert.equal(record.mappings.length,64);
+ assert.equal(ready().parallel_relay.mappings,undefined);
+ assert.equal(ready().parallel_relay.peer_declaration,undefined);
+ assert.deepEqual(ready().peer_declaration,left.declaration);
+ assert.equal(ready().parallel_relay.hole.auth_mode,'pake-cpace-v1');
+ assert.equal(ready().parallel_relay.hole.keys,undefined);
+ assert.equal(h.messages.findLast(m=>m.type==='hole_grant').hole.keys,undefined);
+ const frame=await f.r.control.signNotice(consumer,ready());
+ const noticeBytes=Buffer.byteLength(JSON.stringify(frame));
+ assert.ok(noticeBytes>128*1024 && noticeBytes<=512*1024);
+ f.r.control.proxy(consumer).send(JSON.stringify(ready()));
+ await f.r.control.flush();
+ assert.equal(b.messages.at(-1).room_frame.target,consumer);
+ assert.ok(Buffer.byteLength(JSON.stringify(b.messages.at(-1)))<=1024*1024);
+ const generation=record.generation,route=record.upgrade.active.hole.route;
+ const update=await f.pakeJoin(memberUpdate({...left,provide:left.provide.map(p=>({...p,minecraft:{...minecraft,version:'new'}}))},2));
+ await f.r.webSocketMessage(a,padded(update));
+ assert.equal(a.messages.findLast(m=>m.type==='member_updated')?.member_revision,'2');
+ assert.equal(record.generation,generation);
+ await f.r.webSocketMessage(a,padded(update)+' ');
+ assert.equal(a.messages.at(-1).code,'message_too_large');
+ await f.r.webSocketMessage(a,JSON.stringify({type:'transport_restart',transport_id:record.id,expected_generation:generation,
+  relay_round:0,reason:'peer_auth_changed'}));
+ assert.notEqual(record.generation,generation);
+ assert.notEqual(record.upgrade.active.hole.route,route);
+ assert.equal(record.mappings.length,64);
+});
 
 function memberUpdate(declaration, revision) {
  return {...declaration,type:'member_update',member_revision:String(revision),request_id:revision.toString(16).padStart(32,'0')};
@@ -2005,6 +2404,12 @@ test('online declarations preserve transport, enforce identity and survive hiber
  await resumed.webSocketMessage(b,JSON.stringify(memberUpdate(join('beta'),2)));
  assert.equal(a.messages.at(-1).reason,'mapping_removed');
  assert.equal(b.closed,false);
+ for(const member_revision of ['18446744073709551616','1\n']) {
+  await resumed.webSocketMessage(b,JSON.stringify({...memberUpdate(join('beta'),3),member_revision}));
+  assert.equal(b.messages.at(-1).code,'invalid_member_update');
+ }
+ await resumed.webSocketMessage(b,JSON.stringify(memberUpdate(join('beta'),0xffffffffffffffffn)));
+ assert.equal(b.messages.findLast(m=>m.type==='member_updated')?.member_revision,'18446744073709551615');
 });
 
 test('voice updates reuse negotiated live transport and restart old peers',async()=>{
@@ -2642,7 +3047,7 @@ test('modern transport retention starts at disconnect after long uptime and pres
   assert.equal(f.values.get('token'),'room-secret');assert.ok(f.values.get('room_control_key'));
  });
 });
-test('cleanup retains delegated members and control edges after long uptime and hibernation',async t=>{
+test('cleanup retains delegated business edges but releases the final revoked service',async t=>{
  for(const controlOnly of [false,true]) await t.test(controlOnly?'control edge':'business edge',async t=>{
   const f=await modernFixture(),a=f.socket(),b=f.socket();
   const left=modernJoin('alpha',['one']),right=modernJoin('beta',[],['one']);
@@ -2656,9 +3061,17 @@ test('cleanup retains delegated members and control edges after long uptime and 
   assert.equal(b.messages.some(m=>m.type==='room_paused'),false);
   assert.equal(b.closed,false);
   assert.deepEqual(f.r.control.snapshot().groups[0].signaling,['alpha','beta']);
-  await f.r.webSocketClose(b,1006,'network disconnected',false);
+  b.closed=true;await f.r.webSocketClose(b,1006,'network disconnected',false);
   if(controlOnly) await f.r.webSocketMessage(a,JSON.stringify(memberUpdate({...left,provide:[]},1)));
-  assert.equal(record.room_control,controlOnly);
+  if(controlOnly) {
+   assert.equal(f.r.ice.records.size,0);
+   assert.equal(f.values.has(`transport:${record.id}`),false);
+   assert.ok(a.messages.some(m=>m.type==='peer_state'&&m.reason==='mapping_removed'&&m.transport_id===record.id));
+   const restored=f.newRoom();await restored.loadState();
+   assert.equal(restored.ice.records.size,0);
+   return;
+  }
+  assert.equal(record.room_control,false);
   const now=Date.now()+25*60*60*1000;t.mock.method(Date,'now',()=>now);
   await f.r.alarm();
   const restored=f.newRoom();await restored.alarm();

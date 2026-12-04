@@ -17,44 +17,56 @@ type peerMappingRecord struct {
 	Expose   HostPort        `json:"expose"`
 }
 type iceSignalMessage struct {
-	Platform         DevicePlatform    `json:"platform,omitempty"`
-	PeerPlatform     DevicePlatform    `json:"peer_platform,omitempty"`
-	CoreVersion      string            `json:"core_version,omitempty"`
-	PeerCoreVersion  string            `json:"peer_core_version,omitempty"`
-	WorkerVersion    string            `json:"worker_version,omitempty"`
-	Certificate      string            `json:"certificate,omitempty"`
-	RoomPublicKey    string            `json:"room_public_key,omitempty"`
-	RoomFrame        *roomFrame        `json:"room_frame,omitempty"`
-	RoomFrames       []roomFrame       `json:"room_frames,omitempty"`
-	RoomGroups       []roomGroup       `json:"groups,omitempty"`
-	StateRevision    uint64            `json:"state_revision,string,omitempty"`
-	RoomControl      bool              `json:"room_control,omitempty"`
-	ManualProbe      bool              `json:"manual_probe,omitempty"`
-	PathUpgrade      bool              `json:"path_upgrade,omitempty"`
-	ParallelStart    bool              `json:"parallel_start,omitempty"`
-	ParallelRelay    *iceSignalMessage `json:"parallel_relay,omitempty"`
-	UpgradeProbe     bool              `json:"upgrade_probe,omitempty"`
-	UpgradeIdle      bool              `json:"upgrade_idle,omitempty"`
-	UpgradeCommit    bool              `json:"upgrade_commit,omitempty"`
-	PeerRelayVersion string            `json:"peer_relay_version,omitempty"`
-	PeerRelay        *peerRelayGrant   `json:"peer_relay,omitempty"`
-	PathType         string            `json:"path_type,omitempty"`
-	DirectOrder      string            `json:"direct_order,omitempty"`
-	DirectStage      string            `json:"direct_stage,omitempty"`
-	PunchSchedule    string            `json:"punch_schedule,omitempty"`
-	PunchModelReuse  bool              `json:"punch_model_reuse,omitempty"`
-	PunchCalibration string            `json:"punch_calibration,omitempty"`
-	PunchConePool    string            `json:"punch_cone_pool,omitempty"`
-	PunchStart       string            `json:"punch_start,omitempty"`
-	PunchVersion     string            `json:"punch_version,omitempty"`
-	Punch            *natPunchSignal   `json:"punch,omitempty"`
-	NAT              *natPlan          `json:"nat,omitempty"`
-	HoleVersion      string            `json:"hole_version,omitempty"`
-	HoleDevice       string            `json:"hole_device,omitempty"`
-	PeerHoleDevice   string            `json:"peer_hole_device,omitempty"`
-	HoleServe        *RelayServeConfig `json:"hole_serve,omitempty"`
-	RelayPlan        []relayPathStep   `json:"relay_plan,omitempty"`
-	Hole             *holeGrant        `json:"hole,omitempty"`
+	authState            *peerAuthState
+	authPeer             *icePeer
+	authRetry            bool
+	JoinChallenge        string            `json:"join_challenge,omitempty"`
+	JoinProof            *roomFrame        `json:"join_proof,omitempty"`
+	PeerAuth             *peerAuthMessage  `json:"peer_auth,omitempty"`
+	PeerProof            *peerSignalProof  `json:"peer_proof,omitempty"`
+	Declaration          *roomFrame        `json:"declaration,omitempty"`
+	DiscoveryDeclaration *roomFrame        `json:"discovery_declaration,omitempty"`
+	PeerDeclaration      *roomFrame        `json:"peer_declaration,omitempty"`
+	RelayDeclaration     *roomFrame        `json:"relay_declaration,omitempty"`
+	MemberDeclarations   []roomFrame       `json:"member_declarations,omitempty"`
+	Platform             DevicePlatform    `json:"platform,omitempty"`
+	PeerPlatform         DevicePlatform    `json:"peer_platform,omitempty"`
+	CoreVersion          string            `json:"core_version,omitempty"`
+	PeerCoreVersion      string            `json:"peer_core_version,omitempty"`
+	WorkerVersion        string            `json:"worker_version,omitempty"`
+	Certificate          string            `json:"certificate,omitempty"`
+	RoomPublicKey        string            `json:"room_public_key,omitempty"`
+	RoomFrame            *roomFrame        `json:"room_frame,omitempty"`
+	RoomFrames           []roomFrame       `json:"room_frames,omitempty"`
+	RoomGroups           []roomGroup       `json:"groups,omitempty"`
+	StateRevision        uint64            `json:"state_revision,string,omitempty"`
+	RoomControl          bool              `json:"room_control,omitempty"`
+	ManualProbe          bool              `json:"manual_probe,omitempty"`
+	PathUpgrade          bool              `json:"path_upgrade,omitempty"`
+	ParallelStart        bool              `json:"parallel_start,omitempty"`
+	ParallelRelay        *iceSignalMessage `json:"parallel_relay,omitempty"`
+	UpgradeProbe         bool              `json:"upgrade_probe,omitempty"`
+	UpgradeIdle          bool              `json:"upgrade_idle,omitempty"`
+	UpgradeCommit        bool              `json:"upgrade_commit,omitempty"`
+	PeerRelayVersion     string            `json:"peer_relay_version,omitempty"`
+	PeerRelay            *peerRelayGrant   `json:"peer_relay,omitempty"`
+	PathType             string            `json:"path_type,omitempty"`
+	DirectOrder          string            `json:"direct_order,omitempty"`
+	DirectStage          string            `json:"direct_stage,omitempty"`
+	PunchSchedule        string            `json:"punch_schedule,omitempty"`
+	PunchModelReuse      bool              `json:"punch_model_reuse,omitempty"`
+	PunchCalibration     string            `json:"punch_calibration,omitempty"`
+	PunchConePool        string            `json:"punch_cone_pool,omitempty"`
+	PunchStart           string            `json:"punch_start,omitempty"`
+	PunchVersion         string            `json:"punch_version,omitempty"`
+	Punch                *natPunchSignal   `json:"punch,omitempty"`
+	NAT                  *natPlan          `json:"nat,omitempty"`
+	HoleVersion          string            `json:"hole_version,omitempty"`
+	HoleDevice           string            `json:"hole_device,omitempty"`
+	PeerHoleDevice       string            `json:"peer_hole_device,omitempty"`
+	HoleServe            *RelayServeConfig `json:"hole_serve,omitempty"`
+	RelayPlan            []relayPathStep   `json:"relay_plan,omitempty"`
+	Hole                 *holeGrant        `json:"hole,omitempty"`
 	SignalMessage
 	SignalVersion       int                 `json:"signal_version,omitempty"`
 	LeaseRenewal        bool                `json:"lease_renewal,omitempty"`
@@ -110,6 +122,7 @@ type iceSignalMessage struct {
 }
 
 type voiceRoomMember struct {
+	Declaration           *roomFrame             `json:"declaration,omitempty"`
 	Services              []ServiceAdvertisement `json:"services,omitempty"`
 	DeviceName            string                 `json:"device_name"`
 	Platform              DevicePlatform         `json:"platform,omitempty"`

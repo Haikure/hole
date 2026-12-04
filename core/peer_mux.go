@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/hmac"
 	"encoding/binary"
 	"errors"
 	"github.com/apernet/quic-go"
@@ -22,6 +23,7 @@ const (
 var muxMagic = [4]byte{'H', 'M', 'X', 1}
 
 type muxHello struct {
+	AuthProof          string `json:"auth_proof,omitempty"`
 	CoreVersion        string `json:"core_version"`
 	WorkerVersion      string `json:"worker_version,omitempty"`
 	PeerRelayVersion   string `json:"peer_relay_version,omitempty"`
@@ -199,6 +201,13 @@ func newMuxPeerPrepared(ctx context.Context, owner *icePeer, conn *quic.Conn, re
 	hello.PeerRelayVersion = peerRelayVersion
 	hello.LiveConfig = true
 	hello.ObservedAddress = conn.RemoteAddr().String()
+	if owner.coordinator.auth != nil {
+		hello.AuthProof, err = owner.coordinator.auth.connectionProof(ready, conn.ConnectionState().TLS, owner.coordinator.deviceID())
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	var remote muxHello
 	if initiator {
 		err = writeMuxPrefix(stream, muxControl, 0)
@@ -221,6 +230,12 @@ func newMuxPeerPrepared(ctx context.Context, owner *icePeer, conn *quic.Conn, re
 		}
 	}
 	remoteRelayProtocol := remote.LocalRelayProtocol
+	if err == nil && owner.coordinator.auth != nil {
+		expected, proofErr := owner.coordinator.auth.connectionProof(ready, conn.ConnectionState().TLS, ready.PeerDevice)
+		if proofErr != nil || !hmac.Equal([]byte(expected), []byte(remote.AuthProof)) {
+			err = &Fault{Code: "peer_identity_mismatch", Message: "QUIC 连接与 PAKE 认证结果不一致"}
+		}
+	}
 	if remoteRelayProtocol == "" {
 		remoteRelayProtocol = remote.RelayProtocol
 	}

@@ -100,8 +100,7 @@ func (c *iceCoordinator) signalUpdates(ctx context.Context, incoming <-chan iceS
 		if !supported {
 			return true, nil
 		}
-		message := c.memberDeclaration(ctx, platform, next)
-		message.TransportEpoch = epoch
+		message := c.memberDeclaration(next, epoch)
 		message.Type = "member_update"
 		revision++
 		message.MemberRevision = revision

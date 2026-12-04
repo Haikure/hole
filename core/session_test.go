@@ -22,7 +22,7 @@ func TestSessionWireAndConfig(t *testing.T) {
 	if parsed, err := parseSessionID(id.String()); err != nil || parsed != id {
 		t.Fatalf("session ID round trip: %v", err)
 	}
-	for _, value := range []string{"", "00000000000000000000000000000000", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"} {
+	for _, value := range []string{"", "00000000000000000000000000000000", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
 		if _, err := parseSessionID(value); err == nil {
 			t.Fatalf("accepted malformed ID %q", value)
 		}

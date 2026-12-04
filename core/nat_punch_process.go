@@ -97,41 +97,41 @@ type NATPunchProcessSocket struct {
 }
 
 type NATPunchProcessEvent struct {
-	Sequence       uint64 `json:"sequence,string"`
-	Generation     uint64 `json:"generation,string"`
-	Time           string `json:"time"`
-	ElapsedMS      int64  `json:"elapsed_ms,string"`
-	Round          int    `json:"round"`
-	Trial          int    `json:"trial"`
-	Kind           string `json:"kind"`
-	Stage          string `json:"stage,omitempty"`
-	Title          string `json:"title"`
-	SocketID       string `json:"socket_id,omitempty"`
-	Direction      string `json:"direction,omitempty"`
-	Packet         string `json:"packet,omitempty"`
-	PacketSequence uint32 `json:"packet_sequence,omitempty"`
-	RetryAfterMS   int64  `json:"retry_after_ms,omitempty"`
-	ProbeLimit     int    `json:"probe_limit,omitempty"` // Zero/omitted means no fixed probe count.
-	PeerSocket     int    `json:"peer_socket,omitempty"`
-	LocalAddress   string `json:"local_address,omitempty"`
-	BoundAddress   string `json:"bound_address,omitempty"`
-	RemoteAddress  string `json:"remote_address,omitempty"`
-	MappedAddress  string `json:"mapped_address,omitempty"`
-	AddressSource  string `json:"address_source,omitempty"`
-	LocalAddressSource string `json:"local_address_source,omitempty"`
-	SocketRole string `json:"socket_role,omitempty"`
-	Bytes          int    `json:"bytes,omitempty"`
-	Validation     string `json:"validation,omitempty"`
-	Detail         string `json:"detail,omitempty"`
-	TransactionID  string `json:"transaction_id,omitempty"`
-	ChangeRequest  int    `json:"change_request,omitempty"`
-	ServerAddress  string `json:"server_address,omitempty"`
-	OtherAddress   string `json:"other_address,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	Result         string `json:"result,omitempty"`
-	Model          *NATSnapshot `json:"model,omitempty"`
-	Plan           *natPunchPlan `json:"plan,omitempty"`
-	RoundSnapshot  *NATPunchProcessRound `json:"round_snapshot,omitempty"`
+	Sequence           uint64                `json:"sequence,string"`
+	Generation         uint64                `json:"generation,string"`
+	Time               string                `json:"time"`
+	ElapsedMS          int64                 `json:"elapsed_ms,string"`
+	Round              int                   `json:"round"`
+	Trial              int                   `json:"trial"`
+	Kind               string                `json:"kind"`
+	Stage              string                `json:"stage,omitempty"`
+	Title              string                `json:"title"`
+	SocketID           string                `json:"socket_id,omitempty"`
+	Direction          string                `json:"direction,omitempty"`
+	Packet             string                `json:"packet,omitempty"`
+	PacketSequence     uint32                `json:"packet_sequence,omitempty"`
+	RetryAfterMS       int64                 `json:"retry_after_ms,omitempty"`
+	ProbeLimit         int                   `json:"probe_limit,omitempty"` // Zero/omitted means no fixed probe count.
+	PeerSocket         int                   `json:"peer_socket,omitempty"`
+	LocalAddress       string                `json:"local_address,omitempty"`
+	BoundAddress       string                `json:"bound_address,omitempty"`
+	RemoteAddress      string                `json:"remote_address,omitempty"`
+	MappedAddress      string                `json:"mapped_address,omitempty"`
+	AddressSource      string                `json:"address_source,omitempty"`
+	LocalAddressSource string                `json:"local_address_source,omitempty"`
+	SocketRole         string                `json:"socket_role,omitempty"`
+	Bytes              int                   `json:"bytes,omitempty"`
+	Validation         string                `json:"validation,omitempty"`
+	Detail             string                `json:"detail,omitempty"`
+	TransactionID      string                `json:"transaction_id,omitempty"`
+	ChangeRequest      int                   `json:"change_request,omitempty"`
+	ServerAddress      string                `json:"server_address,omitempty"`
+	OtherAddress       string                `json:"other_address,omitempty"`
+	Mode               string                `json:"mode,omitempty"`
+	Result             string                `json:"result,omitempty"`
+	Model              *NATSnapshot          `json:"model,omitempty"`
+	Plan               *natPunchPlan         `json:"plan,omitempty"`
+	RoundSnapshot      *NATPunchProcessRound `json:"round_snapshot,omitempty"`
 }
 
 func (v NATPunchProcessEvent) clone() NATPunchProcessEvent {
@@ -165,15 +165,15 @@ type natProcessRecorder struct {
 }
 
 type natProcessRun struct {
-	owner     *natProcessRecorder
-	data      NATPunchProcessRun
-	started   time.Time
-	ended     time.Time
-	enabled   bool
-	active    atomic.Bool
-	sockets   map[string]int
+	owner         *natProcessRecorder
+	data          NATPunchProcessRun
+	started       time.Time
+	ended         time.Time
+	enabled       bool
+	active        atomic.Bool
+	sockets       map[string]int
 	socketIndices map[string]int
-	discovery *natProcessRecorder
+	discovery     *natProcessRecorder
 }
 
 func (r *natProcessRecorder) resetLocked() {

@@ -294,7 +294,7 @@ func isDefaultExcludedInterface(name string) bool {
 }
 
 // makeTLSConfig creates one process identity reused across all peer paths.
-// Peer fingerprints come from authenticated signaling before channels open.
+// PAKE authenticates peer fingerprints before any peer connection attempt.
 func makeTLSConfig() (*tls.Config, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -314,15 +314,13 @@ func makeTLSConfig() (*tls.Config, error) {
 }
 
 // certFingerprint 计算叶子证书 DER 的 SHA-256 指纹，随 join 上报信令，
-// 再由 transport_ready 下发给对端作为数据面认证的比对基准。
+// 对端须先完成绑定双方指纹的 PAKE，再将其作为数据面认证基准。
 func certFingerprint(cert tls.Certificate) string {
 	sum := sha256.Sum256(cert.Certificate[0])
 	return hex.EncodeToString(sum[:])
 }
 
-// verifyPeerCert 校验入向 QUIC 连接的对端证书是否与信令下发的该映射对端
-// 指纹一致。指纹经受密码保护的信令通道分发，伪造证书无法通过比对，
-// 任何知道地址和端口的外部连接都会在这里被拒。
+// verifyPeerCert 校验入向 QUIC 证书是否符合已通过端到端认证的映射身份。
 func (a *sessionPeer) verifyPeerCert(mappingID string, conn sessionConnection) bool {
 	fingerprint := connectionFingerprint(conn)
 	if fingerprint == "" {

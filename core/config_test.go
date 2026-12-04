@@ -115,6 +115,15 @@ func TestConfigValidate(t *testing.T) {
 	if err := validConfig().Validate(); err != nil {
 		t.Fatalf("合法配置不应报错：%v", err)
 	}
+	boundary := validConfig()
+	boundary.Room = strings.Repeat("房", 42) + "ab"
+	boundary.DeviceName = strings.Repeat("a", 128)
+	boundary.Provide[0].ID = strings.Repeat("映", 21) + "a"
+	boundary.Consume[0].ID = strings.Repeat("b", 64)
+	boundary.Provide[0].Service.Addr = strings.Repeat("界", 85)
+	if err := boundary.Validate(); err != nil {
+		t.Fatalf("UTF-8 字节上限应当通过：%v", err)
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -122,6 +131,16 @@ func TestConfigValidate(t *testing.T) {
 		wantErr string
 	}{
 		{"缺少 password", func(c *Config) { c.Password = "" }, "password"},
+		{"房间名超过字节上限", func(c *Config) { c.Room = strings.Repeat("房", 43) }, "room.name"},
+		{"房间名不是 UTF-8", func(c *Config) { c.Room = "\xff" }, "room.name"},
+		{"设备名超过上限", func(c *Config) { c.DeviceName = strings.Repeat("a", 129) }, "device_name"},
+		{"设备名非法字符", func(c *Config) { c.DeviceName = "我的设备" }, "device_name"},
+		{"provide id 超过字节上限", func(c *Config) { c.Provide[0].ID = strings.Repeat("映", 21) + "ab" }, "provide.id"},
+		{"consume id 超过上限", func(c *Config) { c.Consume[0].ID = strings.Repeat("a", 65) }, "consume.id"},
+		{"id 包含空白", func(c *Config) { c.Provide[0].ID = "a\u0085b" }, "provide.id"},
+		{"id 包含 BOM", func(c *Config) { c.Consume[0].ID = "a\ufeffb" }, "consume.id"},
+		{"id 包含控制字符", func(c *Config) { c.Consume[0].ID = "a\x7fb" }, "consume.id"},
+		{"地址超过字节上限", func(c *Config) { c.Provide[0].Service.Addr = strings.Repeat("界", 85) + "a" }, "服务地址"},
 		{"expose 不是字面 IP", func(c *Config) { c.Consume[0].Expose.Addr = "localhost" }, "不是合法 IP"},
 		{"provide 与 consume 同 id", func(c *Config) { c.Consume[0].ID = "ssh" }, "只能扮演一个角色"},
 		{"consume 重复 id", func(c *Config) { c.Consume = append(c.Consume, c.Consume[0]) }, "重复 id"},
@@ -135,6 +154,11 @@ func TestConfigValidate(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), tc.wantErr) {
 			t.Fatalf("%s：错误信息 %q 未包含 %q", tc.name, err.Error(), tc.wantErr)
+		}
+	}
+	for _, id := range []string{strings.Repeat("a", 65), "a\u0085b", "a\ufeffb", "a\x7fb"} {
+		if validServiceAdvertisements([]ServiceAdvertisement{{ID: id, Protocol: "tcp", Kind: "minecraft"}}) {
+			t.Fatalf("发现目录接受了配置禁止的 id %q", id)
 		}
 	}
 }

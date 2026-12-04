@@ -144,6 +144,14 @@ func (p *icePeer) authorized(r peerMappingRecord) bool {
 	return !closed && ok && current == r && (local || until > time.Now().UnixMilli())
 }
 func (p *icePeer) update(m iceSignalMessage) {
+	if p.coordinator.auth != nil {
+		// Deferred admission must return to this lifecycle, including an
+		// unregistered startup relay that shares its parent's transport ID.
+		m.authPeer = p
+		if !p.coordinator.auth.authorize(&m) || p.restartAuthentication(m) {
+			return
+		}
+	}
 	p.syncParallelRelay(m)
 	customOrderConfigured := len(p.coordinator.request().Config.TURN.Order) > 0
 	p.mu.Lock()
@@ -306,6 +314,9 @@ func (p *icePeer) update(m iceSignalMessage) {
 		retired.close()
 	}
 	if identityChanged {
+		if p.coordinator.auth != nil {
+			p.coordinator.auth.forgetIdentityBindings(peerAuthIdentity{old.PeerDevice, old.PeerRuntimeID, old.PeerFingerprint})
+		}
 		for _, r := range old.Mappings {
 			p.coordinator.sessions.terminate(r.ID, old.PeerFingerprint)
 		}
@@ -355,6 +366,10 @@ func (p *icePeer) receive(m iceSignalMessage) {
 	a := p.pending
 	p.mu.Unlock()
 	if a == nil || a.ready.Profile == ProfileFixed || m.TransportGeneration != a.ready.TransportGeneration {
+		return
+	}
+	if p.coordinator.auth != nil && m.Type == "nat_punch" && m.Punch != nil && (m.Punch.Kind == "start_echo" || m.Punch.Kind == "go" && m.Punch.Nonce != "") && a.ready.PunchStart != natPunchStart {
+		// Worker timing hints cannot satisfy the legacy peer-to-peer GO barrier.
 		return
 	}
 	select {

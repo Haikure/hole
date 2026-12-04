@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/hex"
 	"reflect"
 	"strconv"
 	"time"
@@ -66,11 +67,24 @@ func (c *iceCoordinator) validateHoleReady(m iceSignalMessage) error {
 	if g.Devices[side] != local || g.Devices[1-side] != m.PeerDevice || g.Runtimes[side] != c.runtimeID || g.Runtimes[1-side] != m.PeerRuntimeID || g.Epochs[side] != strconv.FormatUint(c.networkEpoch.Load(), 10) || g.RelayRuntime == "" || validateFixedAddress(g.Endpoint, false) != nil || (!m.localAuthorization() && m.LeaseUntil <= time.Now().UnixMilli()) {
 		return bad()
 	}
+	if c.auth != nil {
+		route, err := hex.DecodeString(g.Route)
+		if err != nil || len(route) != 16 || g.AuthMode != peerAuthMode || g.Keys != ([2]string{}) {
+			return bad()
+		}
+		return nil
+	}
 	_, err := newHoleAuth(g)
 	return err
 }
 func (c *iceCoordinator) handleHoleGrant(m iceSignalMessage) error {
 	cfg := c.request().Config
+	if m.Type == "hole_revoke" && c.auth != nil {
+		c.auth.discardGrant("hole_grant", m.TransportID, m.TransportGeneration)
+	}
+	if m.Type == "hole_grant" && c.auth != nil && !c.auth.authorizeRelayGrant(&m) {
+		return nil
+	}
 	c.fixedMu.Lock()
 	defer c.fixedMu.Unlock()
 	f := c.fixed
@@ -85,6 +99,9 @@ func (c *iceCoordinator) handleHoleGrant(m iceSignalMessage) error {
 		return &Fault{Code: "protocol_mismatch", Message: "中继服务授权与本机运行实例不一致"}
 	}
 	if err := f.relay.install(m); err != nil {
+		if c.auth != nil {
+			c.auth.discardGrant("hole_grant", m.TransportID, m.TransportGeneration)
+		}
 		failure := signalMessage("hole_failed")
 		failure.TransportID = m.TransportID
 		failure.TransportGeneration = m.TransportGeneration

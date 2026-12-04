@@ -193,7 +193,9 @@ func Binding(ctx context.Context, pc net.PacketConn, server *net.UDPAddr, change
 	if observer, ok := pc.(interface {
 		ObserveSTUNBinding(netip.AddrPort, [stun.TransactionIDSize]byte, byte, Sample, error)
 	}); ok {
-		defer func() { observer.ObserveSTUNBinding(addrPort(server), request.TransactionID, change, sample, bindingErr) }()
+		defer func() {
+			observer.ObserveSTUNBinding(addrPort(server), request.TransactionID, change, sample, bindingErr)
+		}()
 	}
 	if change != 0 {
 		request.Add(stun.AttrChangeRequest, []byte{0, 0, 0, change})

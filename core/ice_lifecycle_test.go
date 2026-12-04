@@ -20,6 +20,7 @@ func lifecycleCoordinator(t *testing.T) (*iceCoordinator, *icePeer) {
 	r := engineRequest()
 	r.Config.TURN.Mode = "worker"
 	c := newICECoordinator(ctx, r, DefaultPlatform{}, DevicePlatformCLI, nil, identity, strings.Repeat("a", 32), 1, func(Event) {}, func(NetworkSnapshot) {})
+	c.auth = nil // Lifecycle fixtures inject an already-authorized transport.
 	c.online, c.serverV2, c.leaseRenewal = true, true, true
 	c.sink = &iceSignalSink{ctx: ctx, messages: make(chan iceSignalMessage, 16)}
 	p := &icePeer{coordinator: c, ctx: ctx, cancel: func() {}, online: true,

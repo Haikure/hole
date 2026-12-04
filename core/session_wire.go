@@ -44,7 +44,7 @@ func parseSessionID(value string) (sessionID, error) {
 		return id, errors.New("invalid session_id")
 	}
 	_, err := hex.Decode(id[:], []byte(value))
-	if err != nil || id == (sessionID{}) {
+	if err != nil || id == (sessionID{}) || id.String() != value {
 		return id, errors.New("invalid session_id")
 	}
 	return id, nil

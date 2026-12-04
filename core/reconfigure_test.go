@@ -48,7 +48,7 @@ func recordingSignal(t *testing.T) (string, <-chan SignalMessage) {
 			return
 		}
 		joins <- join
-		if conn.WriteJSON(iceSignalMessage{SignalMessage: SignalMessage{Type: "joined"}, SignalVersion: 2}) != nil {
+		if conn.WriteJSON(iceSignalMessage{SignalMessage: SignalMessage{Type: "joined"}, SignalVersion: 2, AuthMode: peerAuthMode}) != nil {
 			return
 		}
 		for {
@@ -126,7 +126,7 @@ func TestLiveConfigFullRejoinAndNetworkPreserveSessionManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := nextJoin(t, joins)
-	if changed.CertFingerprint == first.CertFingerprint || changed.Token != r.Config.Token {
+	if changed.CertFingerprint == first.CertFingerprint || changed.Token != "" {
 		t.Fatal("credentials reused old scope")
 	}
 	waitSnapshot(t, e, func(s Snapshot) bool { return s.SignalState == "joined" })

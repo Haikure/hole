@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"github.com/gorilla/websocket"
 	"net/http"
@@ -23,6 +25,7 @@ type iceSignalSink struct {
 	messages chan iceSignalMessage
 }
 type iceCoordinator struct {
+	auth                     *peerAuthentication
 	room                     *roomControl
 	pendingSignals           map[string]iceSignalMessage
 	peerRelayMu              sync.Mutex
@@ -98,6 +101,7 @@ func newICECoordinator(ctx context.Context, r Request, platform Platform, device
 	c.natSnapshot = natUnknown()
 	c.natAllocation = &natAllocationGate{}
 	c.room = newRoomControl(c)
+	c.auth = newPeerAuthentication(c)
 	c.pendingSignals = map[string]iceSignalMessage{}
 	return c
 }
@@ -216,6 +220,13 @@ func (m iceSignalMessage) wakesSignal() bool {
 }
 
 func (c *iceCoordinator) send(m iceSignalMessage) error {
+	if c.auth != nil && protectedPeerSignal(m) {
+		var err error
+		m, err = c.auth.seal(m)
+		if err != nil {
+			return err
+		}
+	}
 	c.mu.Lock()
 	sink := c.sink
 	c.mu.Unlock()
@@ -279,6 +290,11 @@ func (c *iceCoordinator) send(m iceSignalMessage) error {
 	}
 }
 func (c *iceCoordinator) run() error {
+	if c.auth != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); c.auth.run(c.ctx) }()
+		defer func() { c.cancel(); <-done }()
+	}
 	roomDone := make(chan struct{})
 	if c.room != nil {
 		go func() { defer close(roomDone); c.room.run(c.ctx) }()
@@ -448,13 +464,14 @@ func (c *iceCoordinator) connect(r Request, applied *Request, epoch uint64) (err
 		return err, false
 	}
 	defer conn.Close()
-	conn.SetReadLimit(256 * 1024)
+	// A directed room notice encrypts and base64-encodes the ready message.
+	// Leave room for the wrapper around the bounded room frame.
+	conn.SetReadLimit(1024 * 1024)
 	_ = conn.SetReadDeadline(time.Now().Add(signalPongWait))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(signalPongWait)) })
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	join := c.memberDeclaration(ctx, platform, r)
-	join.TransportEpoch = epoch
+	join := c.memberDeclaration(r, epoch)
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err = conn.WriteJSON(join); err != nil {
 		return err, false
@@ -462,7 +479,7 @@ func (c *iceCoordinator) connect(r Request, applied *Request, epoch uint64) (err
 	return c.serveSignal(ctx, cancel, conn, platform, r, applied)
 }
 
-func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platform, r Request) iceSignalMessage {
+func (c *iceCoordinator) memberDeclaration(r Request, epoch uint64) iceSignalMessage {
 	profiles := []string{ProfileICE, ProfileFixed}
 	relayEnabled := r.Config.TURN.Mode != "off"
 	order := relayOrderForConfig(RelayPolicyUDPTCPTLS, r.Config.TURN)
@@ -470,8 +487,8 @@ func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platfor
 	if !relayEnabled {
 		order = relayOrder(RelayPolicyUDPTCPTLS, nil)
 	}
-	join := iceSignalMessage{SignalMessage: SignalMessage{Type: "join", Room: r.Config.Room, Token: r.Config.Token, DeviceID: r.Config.DeviceName, DeviceName: r.Config.DeviceName, Provide: r.Config.Provide, Consume: r.Config.Consume, CertFingerprint: c.fingerprint},
-		SignalVersion: 2, AuthMode: "shared-secret", RuntimeID: c.runtimeID, TransportEpoch: c.networkEpoch.Load(), TransportProfiles: profiles, SessionVersions: []int{sessionProtocol}, RelayPolicy: RelayPolicyUDPTCPTLS,
+	join := iceSignalMessage{SignalMessage: SignalMessage{Type: "join", Room: r.Config.Room, DeviceID: r.Config.DeviceName, DeviceName: r.Config.DeviceName, Provide: r.Config.Provide, Consume: r.Config.Consume, CertFingerprint: c.fingerprint},
+		SignalVersion: 2, AuthMode: peerAuthMode, RuntimeID: c.runtimeID, TransportEpoch: epoch, TransportProfiles: profiles, SessionVersions: []int{sessionProtocol}, RelayPolicy: RelayPolicyUDPTCPTLS,
 		RelayEnabled: &relayEnabled, RelayOrder: order, RelayPairing: relayPairingAll, RelayOnly: r.Config.ICE.RelayOnly}
 	join.Voice = r.Config.Voice.Enabled
 	join.VoiceGroup = r.Config.Voice.Group
@@ -509,6 +526,9 @@ func (c *iceCoordinator) memberDeclaration(ctx context.Context, platform Platfor
 	if endpoint := r.Config.Transport.FixedEndpoint; endpoint != nil {
 		join.FixedEndpoint = endpoint.Advertise
 	}
+	if c.auth != nil {
+		join.Declaration, join.DiscoveryDeclaration = c.auth.declarations(join)
+	}
 	return join
 }
 
@@ -525,11 +545,15 @@ func (c *iceCoordinator) serveSignal(ctx context.Context, cancel context.CancelF
 	go func() {
 		defer workers.Done()
 		for {
-			var message iceSignalMessage
-			err := conn.ReadJSON(&message)
+			_, data, err := conn.ReadMessage()
 			if err != nil {
 				results <- err
 				return
+			}
+			var message iceSignalMessage
+			if json.Unmarshal(data, &message) != nil {
+				// A malformed peer payload must not tear down signaling.
+				continue
 			}
 			if ctx.Err() != nil {
 				return
@@ -585,7 +609,35 @@ func (c *iceCoordinator) serveSignal(ctx context.Context, cancel context.CancelF
 }
 func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, platform Platform) error {
 	switch m.Type {
+	case "join_challenge":
+		if c.auth == nil || c.signalOnline() {
+			return nil
+		}
+		nonce, err := hex.DecodeString(m.JoinChallenge)
+		if err != nil || len(nonce) != 32 || m.JoinChallenge != hex.EncodeToString(nonce) {
+			return &Fault{Code: "protocol_mismatch", Message: "入房挑战无效"}
+		}
+		join := c.memberDeclaration(sessionRequest, c.networkEpoch.Load())
+		if join.Declaration == nil {
+			return errors.New("missing signed join declaration")
+		}
+		proof, err := c.room.makeFrame("join", struct {
+			Nonce         string `json:"nonce"`
+			DeclarationID string `json:"declaration_id"`
+		}{m.JoinChallenge, join.Declaration.ID}, "", "")
+		if err != nil {
+			return err
+		}
+		join.JoinProof = &proof
+		return c.send(join)
+	case "peer_auth":
+		if c.auth != nil {
+			return c.auth.receive(m.PeerAuth)
+		}
 	case "joined":
+		if c.auth != nil && m.AuthMode != peerAuthMode {
+			return &Fault{Code: "worker_upgrade_required", Message: "公共信令必须支持端到端 PAKE，请更新 Worker；不会回退到上传房间密码"}
+		}
 		if c.room != nil {
 			if err := c.room.joined(m); err != nil {
 				return err
@@ -606,6 +658,9 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 		c.leaseRenewal = m.LeaseRenewal
 		c.signalResume = m.SignalResume
 		c.mu.Unlock()
+		if c.auth != nil {
+			c.auth.resumed()
+		}
 		if c.room != nil {
 			c.room.uploadGraph()
 		}
@@ -630,6 +685,11 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			c.room.accept(*m.RoomFrame, nil)
 		}
 	case "room_state":
+		if c.auth != nil {
+			for _, member := range m.RoomState {
+				c.auth.memberServices(member)
+			}
+		}
 		if err := c.updateVoiceMembers(m.RoomState); err != nil {
 			return &Fault{Code: "protocol_mismatch", Message: err.Error()}
 		}
@@ -651,6 +711,16 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			return nil
 		}
 		cfg := c.request().Config
+		if m.ParallelRelay != nil {
+			relay := *m.ParallelRelay
+			if relay.Mappings == nil {
+				relay.Mappings = m.Mappings
+			}
+			if relay.PeerDeclaration == nil {
+				relay.PeerDeclaration = m.PeerDeclaration
+			}
+			m.ParallelRelay = &relay
+		}
 		if err := c.validateParallelReady(m); err != nil {
 			return err
 		}
@@ -755,6 +825,18 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 		if m.InitiatorID != expected {
 			return &Fault{Code: "protocol_mismatch", Message: "双方连接角色不一致"}
 		}
+		if c.auth != nil && !c.auth.authorize(&m) {
+			return nil
+		}
+		if m.authPeer != nil {
+			// Authentication completion and queued retries retain the original
+			// peer; a parallel relay is not a replacement for the primary.
+			m.authPeer.update(m)
+			if m.Profile != ProfileFixed {
+				c.requestTURN()
+			}
+			return nil
+		}
 		// Offline records can legitimately expire. A replacement transport ID
 		// for the same device must retire the old coordinator entry, not leak a
 		// peer slot on every long offline/rejoin cycle.
@@ -764,15 +846,22 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			}
 			c.mu.Lock()
 			retired := false
+			var retiredIDs []string
 			for id, current := range c.peers {
 				if current == old && id != m.TransportID {
 					delete(c.peers, id)
 					retired = true
+					retiredIDs = append(retiredIDs, id)
 				}
 			}
 			c.mu.Unlock()
 			if retired {
 				old.close()
+				if c.auth != nil {
+					for _, id := range retiredIDs {
+						c.auth.forgetTransport(id)
+					}
+				}
 			}
 		}
 		c.mu.Lock()
@@ -799,12 +888,23 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 		c.mu.Lock()
 		p := c.peers[m.TransportID]
 		c.mu.Unlock()
-		if p != nil {
-			p.receive(m)
+		if p == nil {
+			return nil
 		}
+		if c.auth != nil {
+			var ok bool
+			m, ok = c.auth.open(m)
+			if !ok {
+				return nil
+			}
+		}
+		p.receive(m)
 	case "mapping_ready", "peer_candidates", "mapping_closed":
 		return &Fault{Code: "protocol_mismatch", Message: "旧 IPv6 传输协议已移除，请更新对端和 Worker"}
 	case "peer_state":
+		if c.auth != nil && (m.Reason == "mapping_removed" || m.Reason == "revoked") {
+			c.auth.forgetTransport(m.TransportID)
+		}
 		if c.room != nil && c.room.enabled() && m.Reason == "peer_offline" {
 			break
 		}

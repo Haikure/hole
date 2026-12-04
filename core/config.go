@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -264,6 +266,12 @@ func (cfg Config) Validate() error {
 	if cfg.Room == "" || cfg.Token == "" || cfg.Password == "" || cfg.DeviceName == "" {
 		return errors.New("server.password、room.name、room.password 和 device_name 都是必填项")
 	}
+	if len(cfg.Room) > 128 || !utf8.ValidString(cfg.Room) {
+		return errors.New("room.name 需要有效 UTF-8，最多 128 字节")
+	}
+	if !validDeviceName(cfg.DeviceName) {
+		return errors.New("device_name 只接受字母、数字、点、下划线或连字符，最多 128 字节")
+	}
 	for _, value := range cfg.CandidateAddresses {
 		ip := net.ParseIP(strings.TrimSpace(value))
 		if ip == nil || !isPublicIPv6(ip) {
@@ -272,8 +280,8 @@ func (cfg Config) Validate() error {
 	}
 	provided := make(map[string]bool, len(cfg.Provide))
 	for _, p := range cfg.Provide {
-		if p.ID == "" {
-			return errors.New("provide 项缺少 id")
+		if !validMappingID(p.ID) {
+			return errors.New("provide.id 需要 1–64 字节有效 UTF-8，不能包含空白或控制字符")
 		}
 		if provided[p.ID] {
 			return fmt.Errorf("provide 中存在重复 id %q", p.ID)
@@ -282,7 +290,7 @@ func (cfg Config) Validate() error {
 		if p.Service.Protocol != "tcp" && p.Service.Protocol != "udp" {
 			return fmt.Errorf("provide %q 的协议只支持 tcp 或 udp", p.ID)
 		}
-		if p.Service.Addr == "" || p.Service.Port < 1 || p.Service.Port > 65535 {
+		if p.Service.Addr == "" || len(p.Service.Addr) > 255 || !utf8.ValidString(p.Service.Addr) || p.Service.Port < 1 || p.Service.Port > 65535 {
 			return fmt.Errorf("provide %q 的服务地址或端口无效", p.ID)
 		}
 		if p.Discovery != "" && (p.Discovery != "minecraft" || p.Service.Protocol != "tcp") {
@@ -294,8 +302,8 @@ func (cfg Config) Validate() error {
 	}
 	consumed := make(map[string]bool, len(cfg.Consume))
 	for _, c := range cfg.Consume {
-		if c.ID == "" {
-			return errors.New("consume 项缺少 id")
+		if !validMappingID(c.ID) {
+			return errors.New("consume.id 需要 1–64 字节有效 UTF-8，不能包含空白或控制字符")
 		}
 		if consumed[c.ID] {
 			return fmt.Errorf("consume 中存在重复 id %q", c.ID)
@@ -314,6 +322,12 @@ func (cfg Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func validMappingID(value string) bool {
+	return value != "" && len(value) <= 64 && utf8.ValidString(value) && strings.IndexFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff'
+	}) < 0
 }
 
 func (cfg Config) normalized() Config {

@@ -16,7 +16,7 @@ import (
 	"math/big"
 )
 
-const maxRoomFrame = 128 * 1024
+const maxRoomFrame = 512 * 1024
 const maxRoomHops = 16
 
 // Hops is deliberately outside the signature: each authenticated forwarder

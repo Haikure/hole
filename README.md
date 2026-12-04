@@ -74,9 +74,20 @@ server:
   password: SIGNAL_PASSWORD  # Worker 信令密码
 room:
   name: my-room
-  password: ROOM_PASSWORD   # 房间口令
+  password: ROOM_PASSWORD   # 客户端之间的 PAKE 密码，不上传 Worker
 device_name: device-a      # 设备 B 填 device-b
 ```
+
+两端与 Worker 均需支持 PAKE。旧版升级须换新房间名和新密码，见 [升级与兼容](docs/WORKER.md#升级与兼容)。
+
+配置中的文字长度按 UTF-8 字节计算，中文通常每字占 3 字节。客户端校验配置时会检查以下限制：
+
+| 字段 | 限制 |
+| --- | --- |
+| `room.name` | 非空，最多 128 字节 |
+| `device_name` | 1–128 字节，只接受英文字母、数字、点、下划线和连字符 |
+| `provide.id` / `consume.id` | 1–64 字节，不含空白、控制字符或 BOM；同一设备不能重复，也不能同时提供和访问同一个 ID |
+| `provide.service` 的主机名或地址 | 非空，最多 255 字节；端口为 1–65535 |
 
 ### 3. 配对服务
 

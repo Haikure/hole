@@ -422,11 +422,9 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
         </form>
         <form id="roomForm" hidden>
           <div class="form-symbol"><svg class="icon"><use href="#i-room"/></svg></div>
-          <h2>进入你的房间</h2><p class="form-caption">房间号与密码需和设备上的配置一致。</p>
-          <label class="field-label" for="roomId">房间号</label>
-          <div class="input-wrap"><svg class="icon"><use href="#i-room"/></svg><input id="roomId" name="room" type="text" maxlength="128" placeholder="输入房间号" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="roomError" required></div>
-          <label class="field-label" for="token">房间密码</label>
-          <div class="input-wrap"><svg class="icon"><use href="#i-key"/></svg><input id="token" name="token" type="password" placeholder="输入房间密码" autocomplete="off" aria-describedby="roomError" required><button class="password-toggle" type="button" data-password="token" aria-label="显示房间密码" aria-pressed="false"><svg class="icon"><use href="#i-eye"/></svg></button></div>
+          <h2>查看房间连接</h2><p class="form-caption">输入设备配置中的房间名。</p>
+          <label class="field-label" for="roomId">房间名</label>
+          <div class="input-wrap"><svg class="icon"><use href="#i-room"/></svg><input id="roomId" name="room" type="text" maxlength="128" placeholder="输入房间名" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="roomError" required></div>
           <button class="primary-button" id="roomSubmit" type="submit"><span>查看房间连接</span><svg class="icon"><use href="#i-arrow"/></svg></button><p class="form-error" id="roomError" role="alert"></p>
           <button class="text-button back-button" id="backToAuth" type="button"><svg class="icon"><use href="#i-back"/></svg>返回信令验证</button>
         </form>
@@ -561,7 +559,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     for (const button of document.querySelectorAll('[data-password]')) {
       $(button.dataset.password).type = 'password';
       button.setAttribute('aria-pressed', 'false');
-      button.setAttribute('aria-label', button.dataset.password === 'password' ? '显示信令密码' : '显示房间密码');
+      button.setAttribute('aria-label', '显示信令密码');
       button.replaceChildren(icon('eye'));
     }
   }
@@ -569,7 +567,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     const input = $(button.dataset.password), visible = input.type === 'password';
     input.type = visible ? 'text' : 'password';
     button.setAttribute('aria-pressed', String(visible));
-    button.setAttribute('aria-label', (visible ? '隐藏' : '显示') + (input.id === 'password' ? '信令密码' : '房间密码'));
+    button.setAttribute('aria-label', visible ? '隐藏信令密码' : '显示信令密码');
     button.replaceChildren(icon(visible ? 'eye-off' : 'eye'));
   });
 
@@ -1230,7 +1228,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
   function resetLogin(focus = true) {
     stopWatching(); clearTimeout(expiryTimer); roomName = ''; retryAttempt = 0;
     $('authForm').reset(); $('roomForm').reset(); $('authError').textContent = ''; $('roomError').textContent = '';
-    $('password').removeAttribute('aria-invalid'); $('token').removeAttribute('aria-invalid');
+    $('password').removeAttribute('aria-invalid'); $('roomId').removeAttribute('aria-invalid');
     hidePasswords(); resetGraph(); screen('auth'); setState('尚未连接');
     busy('authSubmit', false);
     $('restoreRetry').hidden = true;
@@ -1260,7 +1258,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     stopWatching(); resetGraph(); screen('room'); setState('未连接', 'error');
     $('roomId').value = roomName;
     $('roomError').textContent = message;
-    $('token').setAttribute('aria-invalid', String(invalid)); $('token').focus({ preventScroll: true });
+    $('roomId').setAttribute('aria-invalid', String(invalid)); $('roomId').focus({ preventScroll: true });
   }
   function scheduleRetry() {
     if (!watching) return;
@@ -1276,7 +1274,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
       const session = await api('session');
       if (!watching || epoch !== currentEpoch) return;
       sessionExpiry(session.expires);
-      if (!session.room) { roomFailed(session.roomExpired ? '房间验证已失效，请重新输入房间密码。' : '请选择房间并输入房间密码。'); return; }
+      if (!session.room) { roomFailed(session.roomExpired ? '房间已不可用，请重新选择。' : '请输入房间名。'); return; }
       if (roomName !== session.room) resetGraph();
       roomName = session.room; connect();
     } catch (error) {
@@ -1304,7 +1302,11 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     current.onmessage = event => {
       if (socket !== current) return;
       let data; try { data = JSON.parse(event.data); } catch { return; }
-      if (data.type === 'error') { roomFailed(data.code === 'panel_auth_failed' ? '房间不存在或房间密码错误。' : '无法订阅房间，请稍后重试。', data.code === 'panel_auth_failed'); return; }
+      if (data.type === 'error') {
+        if (data.code === 'panel_auth_failed') expired();
+        else roomFailed('无法订阅房间，请稍后重试。');
+        return;
+      }
       if (data.type !== 'panel_snapshot') return;
       clearTimeout(connectionTimer); connectionTimer = null; retryAttempt = 0;
       busy('roomSubmit', false); screen('dashboard'); render(data); setState('已连接房间', 'live');
@@ -1334,34 +1336,33 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
     } catch (error) {
       if (epoch !== currentEpoch) return;
       const invalid = error.status === 401;
-      $('authError').textContent = invalid ? '信令密码不正确，请重新输入。' : '验证失败，请检查网络或信令服务配置。';
+      $('authError').textContent = invalid ? '信令密码不正确，请重新输入。' : error.status === 429 ? '登录请求过多，请稍后重试。' : '验证失败，请检查网络或信令服务配置。';
       $('password').setAttribute('aria-invalid', String(invalid));
     } finally { if (epoch === currentEpoch) busy('authSubmit', false); }
   });
   $('roomForm').addEventListener('submit', async event => {
     event.preventDefault();
     if ($('roomSubmit').disabled) return;
-    stopWatching(); resetGraph(); $('roomError').textContent = ''; $('token').removeAttribute('aria-invalid');
+    stopWatching(); resetGraph(); $('roomError').textContent = ''; $('roomId').removeAttribute('aria-invalid');
     roomName = $('roomId').value;
     const currentEpoch = epoch;
     busy('roomSubmit', true, '正在进入房间…'); setState('正在连接房间', 'busy');
     try {
-      const pending = api('room', { room: $('roomId').value, token: $('token').value });
-      $('token').value = ''; hidePasswords();
-      const session = await pending;
+      const session = await api('room', { room: roomName });
       if (epoch !== currentEpoch) return;
       roomName = session.room; sessionExpiry(session.expires);
       watching = true; retryAttempt = 0; connect();
     } catch (error) {
       if (epoch !== currentEpoch) return;
       if (error.status === 401) expired();
-      else roomFailed(error.status === 403 ? '房间不存在或房间密码错误。' : '暂时无法进入房间，请稍后重试。', error.status === 403);
+      else if (error.status === 429) roomFailed('查找房间过于频繁，请稍后重试。');
+      else roomFailed(error.status === 404 ? '找不到该房间，请核对房间名。' : '暂时无法进入房间，请稍后重试。', error.status === 404);
     }
   });
   $('switchRoom').addEventListener('click', async () => {
     stopWatching(); resetGraph(); screen('room');
     const currentEpoch = epoch;
-    busy('roomSubmit', true, '正在切换房间…'); $('roomError').textContent = ''; $('token').value = '';
+    busy('roomSubmit', true, '正在切换房间…'); $('roomError').textContent = '';
     try {
       await api('room', { room: '' });
       if (epoch !== currentEpoch) return;
@@ -1383,7 +1384,7 @@ input::placeholder { color: var(--subtle); font-size: 12px; }
       if (roomName) { watching = true; connect(); }
       else {
         screen('room'); setState('信令已验证', 'live');
-        if (session.roomExpired) $('roomError').textContent = '房间验证已失效，请重新输入房间信息。';
+        if (session.roomExpired) $('roomError').textContent = '房间已不可用，请重新选择。';
       }
     } catch (error) {
       if (epoch !== currentEpoch) return;

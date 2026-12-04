@@ -90,15 +90,15 @@ func (c *natProcessProbeConn) ObserveSTUNBinding(server netip.AddrPort, transact
 
 func (c *natProcessProbeConn) ObserveNATProbeStage(stage string) {
 	title := map[string]string{
-		"nat_base": "同一 socket 逐目标重复采样",
-		"nat_extra": "使用新 socket 验证端口分配",
-		"nat_filter_base": "新 socket 建立过滤探测基准",
-		"nat_filter_ip_port": "请求从不同 IP 与端口响应",
-		"nat_filter_port": "请求从同 IP 的不同端口响应",
+		"nat_base":             "同一 socket 逐目标重复采样",
+		"nat_extra":            "使用新 socket 验证端口分配",
+		"nat_filter_base":      "新 socket 建立过滤探测基准",
+		"nat_filter_ip_port":   "请求从不同 IP 与端口响应",
+		"nat_filter_port":      "请求从同 IP 的不同端口响应",
 		"nat_filter_alternate": "确认备用 IP 的连通性",
-		"nat_classify": "汇总映射与过滤证据",
-		"nat_validate": "在额外 socket 上验证分配步长",
-		"nat_reuse": "重复访问同一目标确认映射稳定",
+		"nat_classify":         "汇总映射与过滤证据",
+		"nat_validate":         "在额外 socket 上验证分配步长",
+		"nat_reuse":            "重复访问同一目标确认映射稳定",
 	}[stage]
 	if title == "" {
 		return

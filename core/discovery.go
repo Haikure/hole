@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"unicode"
@@ -53,7 +54,7 @@ func validServiceAdvertisements(items []ServiceAdvertisement) bool {
 		if item.Kind != "" && (item.Kind != "minecraft" || item.Protocol != "tcp") {
 			return false
 		}
-		if item.ID == "" || len(item.ID) > 256 || strings.IndexFunc(item.ID, func(r rune) bool { return unicode.IsSpace(r) || r < 32 }) >= 0 || seen[item.ID] || (item.Protocol != "tcp" && item.Protocol != "udp") {
+		if !validMappingID(item.ID) || seen[item.ID] || (item.Protocol != "tcp" && item.Protocol != "udp") {
 			return false
 		}
 		seen[item.ID] = true
@@ -61,11 +62,42 @@ func validServiceAdvertisements(items []ServiceAdvertisement) bool {
 	return true
 }
 
-// Called under roomControl.mu. Includes all authenticated room members, even
-// before a data connection exists; Members remains the reachable graph view.
-func (r *roomControl) servicesLocked() []DiscoveredService {
+func discoveryServices(provide []Provide) []ServiceAdvertisement {
+	provide = append([]Provide(nil), provide...)
+	sort.Slice(provide, func(i, j int) bool { return provide[i].ID < provide[j].ID })
+	services := []ServiceAdvertisement{}
+	for _, p := range provide {
+		if p.Discovery != "minecraft" || p.Service.Protocol != "tcp" {
+			continue
+		}
+		next := append(services, ServiceAdvertisement{ID: p.ID, Protocol: p.Service.Protocol, Kind: p.Discovery, Minecraft: p.Minecraft})
+		encoded, _ := json.Marshal(next)
+		if len(next) > 32 || len(encoded) > 2048 {
+			break
+		}
+		services = next
+	}
+	return services
+}
+
+// Uses a copied directory after releasing roomControl.mu: authentication can
+// acquire the signaling lock. Includes members before a data connection exists;
+// Members remains the reachable graph view.
+func (r *roomControl) services(directory []voiceRoomMember) []DiscoveredService {
 	items := []DiscoveredService{}
-	for _, member := range r.directory {
+	for _, member := range directory {
+		if r.owner.auth != nil {
+			if member.DeviceName == r.device {
+				member.Services = discoveryServices(r.owner.request().Config.Provide)
+				member.RuntimeID = r.runtime
+			} else {
+				services, ok := r.owner.auth.memberServices(member)
+				if !ok {
+					continue
+				}
+				member.Services = services
+			}
+		}
 		for _, service := range member.Services {
 			// Earlier experimental Workers advertised unmarked provide entries.
 			// Preserve room compatibility without exposing those as discoveries.

@@ -22,7 +22,7 @@ func TestDevicePlatformDeclarationAndSnapshots(t *testing.T) {
 			}
 			c := newICECoordinator(context.Background(), request, DefaultPlatform{}, e.devicePlatform, nil, identity, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, func(Event) {}, func(NetworkSnapshot) {})
 			defer c.cancel()
-			data, err := json.Marshal(c.memberDeclaration(c.ctx, c.platform, request))
+			data, err := json.Marshal(c.memberDeclaration(request, 1))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -39,7 +39,7 @@ func TestDevicePlatformDeclarationAndSnapshots(t *testing.T) {
 				t.Fatal(err)
 			}
 			var directory iceSignalMessage
-			if err := json.Unmarshal(data, &directory); err != nil || !c.room.installDirectory(directory, nil) {
+			if err := json.Unmarshal(data, &directory); err != nil || !c.room.installDirectory(&directory, nil) {
 				t.Fatalf("room directory rejected the platform: %v", err)
 			}
 			if members := c.room.snapshot().Members; len(members) != 1 || members[0].Platform != platform {

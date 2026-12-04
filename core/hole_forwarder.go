@@ -330,6 +330,11 @@ func (f *holeForwarder) route(frame *holeFrame) bool {
 		}
 		frame.address = r.address[1-side]
 		frame.oob, frame.oobn = r.oob[1-side], r.oobn[1-side]
+		if r.auth.pake {
+			// Each endpoint knows only its own endpoint-to-relay key. Keep
+			// the sender's side/sequence and the encrypted QUIC payload.
+			r.auth.resign(b, 1-side)
+		}
 		r.queue[(r.head+r.size)%holePairQueue] = frame
 		r.size++
 		select {

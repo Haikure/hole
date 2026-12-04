@@ -295,8 +295,15 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 	if first > second {
 		first, second = second, first
 	}
-	key := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s/%s", natPunchVersion, a.ready.TransportID, a.ready.TransportGeneration, first, second)))
-	s := &natPunchSession{local: local, remote: *peer.Snapshot, config: config, mode: punchMode(local, *peer.Snapshot), key: key[:]}
+	legacyKey := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s/%s", natPunchVersion, a.ready.TransportID, a.ready.TransportGeneration, first, second)))
+	key := legacyKey[:]
+	if auth := p.coordinator.auth; auth != nil {
+		key, err = auth.punchKey(a.ready, first, second)
+		if err != nil {
+			return nil, err
+		}
+	}
+	s := &natPunchSession{local: local, remote: *peer.Snapshot, config: config, mode: punchMode(local, *peer.Snapshot), key: key}
 	s.poolPrediction = peer.PoolPrediction
 	s.modelReuse = modelReuse && peer.ModelReuse
 	if s.mode == "pool" && !s.poolPrediction {

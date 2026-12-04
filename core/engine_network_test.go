@@ -64,7 +64,7 @@ func TestEngineJoinedAndStopReleasesSignal(t *testing.T) {
 		}
 		joined <- message
 		<-allowJoin
-		if err := conn.WriteJSON(iceSignalMessage{SignalMessage: SignalMessage{Type: "joined"}, SignalVersion: 2}); err != nil {
+		if err := conn.WriteJSON(iceSignalMessage{SignalMessage: SignalMessage{Type: "joined"}, SignalVersion: 2, AuthMode: peerAuthMode}); err != nil {
 			return
 		}
 		for {
@@ -86,7 +86,7 @@ func TestEngineJoinedAndStopReleasesSignal(t *testing.T) {
 	}
 	select {
 	case join := <-joined:
-		if join.Type != "join" || join.Token != r.Config.Token || join.Provide == nil || join.Consume == nil || join.CertFingerprint == "" {
+		if join.Type != "join" || join.Token != "" || join.Provide == nil || join.Consume == nil || join.CertFingerprint == "" {
 			t.Fatalf("wrong join: %+v", join)
 		}
 	case <-time.After(3 * time.Second):

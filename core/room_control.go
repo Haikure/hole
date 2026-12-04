@@ -99,6 +99,7 @@ type roomControl struct {
 	workerVersion    string
 	directory        map[string]voiceRoomMember
 	nodes            map[string]roomNodeRecord
+	pendingNodes     map[string]roomNodeRecord
 	peers            map[string]roomPeer
 	seen             map[string]bool
 	seenOrder        []string
@@ -122,7 +123,7 @@ type roomControl struct {
 
 func newRoomControl(c *iceCoordinator) *roomControl {
 	r := &roomControl{owner: c, room: c.request().Config.Room, device: c.deviceID(), runtime: c.runtimeID,
-		directory: map[string]voiceRoomMember{}, nodes: map[string]roomNodeRecord{}, peers: map[string]roomPeer{},
+		directory: map[string]voiceRoomMember{}, nodes: map[string]roomNodeRecord{}, pendingNodes: map[string]roomNodeRecord{}, peers: map[string]roomPeer{},
 		seen: map[string]bool{}, recovery: map[string]uint64{}, waking: map[string]roomWakeWaiter{}, peerWakes: map[string]roomPeerWake{}, changed: make(chan struct{}, 1), wake: make(chan struct{}, 1), notices: make(chan iceSignalMessage, 128)}
 	if c.identity != nil && len(c.identity.Certificates) > 0 {
 		r.private, _ = c.identity.Certificates[0].PrivateKey.(*ecdsa.PrivateKey)
@@ -566,6 +567,10 @@ func (r *roomControl) accept(frame roomFrame, from roomPeer) {
 		if err != nil || !verifyRoomFrame(key, frame) {
 			return
 		}
+		if r.owner.auth != nil && !r.owner.auth.trusted(frame.Origin, frame.Runtime, member.CertFingerprint) {
+			r.deferNode(frame, member)
+			return
+		}
 	}
 	r.mu.Lock()
 	if r.seen[frame.ID] {
@@ -594,7 +599,7 @@ func (r *roomControl) accept(frame roomFrame, from roomPeer) {
 			return
 		}
 		if message.Type == "room_state" {
-			if !r.installDirectory(message, &frame) {
+			if !r.installDirectory(&message, &frame) {
 				return
 			}
 		}
@@ -658,16 +663,9 @@ func (r *roomControl) accept(frame roomFrame, from roomPeer) {
 			r.mu.Unlock()
 			return
 		case "node":
-			var node roomNode
-			if json.Unmarshal(data, &node) != nil || node.DeviceName != frame.Origin || node.RuntimeID != frame.Runtime || node.Revision == 0 || node.Epoch < member.TransportEpoch || len(node.Neighbours) > maxPeerTransports || node.CoreVersion != member.CoreVersion {
+			node, ok := decodeRoomNode(frame, member)
+			if !ok {
 				return
-			}
-			seen := map[string]bool{}
-			for _, link := range node.Neighbours {
-				if link.PeerID == node.DeviceName || !validDeviceName(link.PeerID) || seen[link.PeerID] || link.TransportID == "" || len(link.TransportID) > 256 || link.Generation == 0 || len(link.RuntimeID) != 32 {
-					return
-				}
-				seen[link.PeerID] = true
 			}
 			r.mu.Lock()
 			old := r.nodes[node.DeviceName]
@@ -706,7 +704,64 @@ func (r *roomControl) accept(frame roomFrame, from roomPeer) {
 	}
 }
 
-func (r *roomControl) installDirectory(message iceSignalMessage, frame *roomFrame) bool {
+func decodeRoomNode(frame roomFrame, member voiceRoomMember) (roomNode, bool) {
+	var node roomNode
+	data, err := base64.StdEncoding.DecodeString(frame.Body)
+	if err != nil || json.Unmarshal(data, &node) != nil || node.DeviceName != frame.Origin || node.RuntimeID != frame.Runtime || node.Revision == 0 || node.Epoch < member.TransportEpoch || len(node.Neighbours) > maxPeerTransports || node.CoreVersion != member.CoreVersion {
+		return node, false
+	}
+	seen := map[string]bool{}
+	for _, link := range node.Neighbours {
+		_, runtimeErr := parseSessionID(link.RuntimeID)
+		if link.PeerID == node.DeviceName || !validDeviceName(link.PeerID) || seen[link.PeerID] || link.TransportID == "" || len(link.TransportID) > 256 || link.Generation == 0 || runtimeErr != nil {
+			return node, false
+		}
+		seen[link.PeerID] = true
+	}
+	return node, true
+}
+
+// Retain only the latest signed topology for an identity awaiting PAKE. Node
+// publication is event driven, so dropping it here could lose a stable graph.
+func (r *roomControl) deferNode(frame roomFrame, member voiceRoomMember) {
+	if frame.Kind != "node" || frame.Target != "" || len(frame.Body) > 32*1024 {
+		return
+	}
+	node, ok := decodeRoomNode(frame, member)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	current := r.directory[frame.Origin]
+	old, exists := r.pendingNodes[frame.Origin]
+	if current.RuntimeID == member.RuntimeID && current.CertFingerprint == member.CertFingerprint &&
+		(exists || len(r.pendingNodes) < peerAuthLimit) && (!exists || old.node.Revision < node.Revision) {
+		r.pendingNodes[frame.Origin] = roomNodeRecord{node: node, frame: frame}
+	}
+	r.mu.Unlock()
+	peer := peerAuthIdentity{frame.Origin, frame.Runtime, member.CertFingerprint}
+	// Confirmation may have raced the insertion after the first trust check.
+	if r.owner.auth.trusted(peer.Device, peer.Runtime, peer.Fingerprint) {
+		r.authenticated(peer)
+	}
+}
+
+func (r *roomControl) authenticated(peer peerAuthIdentity) {
+	r.mu.Lock()
+	record, exists := r.pendingNodes[peer.Device]
+	member := r.directory[peer.Device]
+	if exists && record.frame.Runtime == peer.Runtime && member.RuntimeID == peer.Runtime && member.CertFingerprint == peer.Fingerprint {
+		delete(r.pendingNodes, peer.Device)
+	} else {
+		exists = false
+	}
+	r.mu.Unlock()
+	if exists {
+		r.accept(record.frame, nil)
+	}
+}
+
+func (r *roomControl) installDirectory(message *iceSignalMessage, frame *roomFrame) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if message.StateRevision < r.stateRevision {
@@ -715,29 +770,30 @@ func (r *roomControl) installDirectory(message iceSignalMessage, frame *roomFram
 	if len(message.RoomState) > 128 || len(message.RoomGroups) > 16 {
 		return false
 	}
+	directory := make(map[string]voiceRoomMember, len(message.RoomState)+1)
+	seen := make(map[string]bool, len(message.RoomState))
+	members := make([]voiceRoomMember, 0, len(message.RoomState))
 	for _, member := range message.RoomState {
 		if !validServiceAdvertisements(member.Services) {
 			return false
 		}
-		if member.DeviceName == "" || member.RuntimeID == "" || len(member.DeviceName) > 128 {
+		if member.DeviceName == "" || member.RuntimeID == "" || len(member.DeviceName) > 128 || seen[member.DeviceName] {
 			return false
 		}
+		seen[member.DeviceName] = true
 		if modernSoftware(member.CoreVersion) {
 			if _, _, err := roomCertificate(member.Certificate, member.CertFingerprint); err != nil {
-				return false
+				// Worker and client certificate parsers may differ. Quarantine
+				// this identity without blocking unrelated directory updates.
+				continue
 			}
-		}
-	}
-	directory := make(map[string]voiceRoomMember, len(message.RoomState)+1)
-	for _, member := range message.RoomState {
-		if _, exists := directory[member.DeviceName]; exists {
-			return false
 		}
 		member.Services = slices.Clone(member.Services)
 		if !member.Platform.Valid() {
 			member.Platform = ""
 		}
 		directory[member.DeviceName] = member
+		members = append(members, member)
 	}
 	if _, exists := directory[r.device]; !exists {
 		directory[r.device] = r.directory[r.device]
@@ -746,12 +802,15 @@ func (r *roomControl) installDirectory(message iceSignalMessage, frame *roomFram
 		member, exists := directory[device]
 		if !exists || old.RuntimeID != member.RuntimeID || old.CertFingerprint != member.CertFingerprint {
 			delete(r.nodes, device)
+			delete(r.pendingNodes, device)
 			delete(r.recovery, device+"/"+old.RuntimeID)
 		}
 	}
 	r.directory = directory
 	r.stateRevision = message.StateRevision
 	r.remoteGroups = message.RoomGroups
+	// Downstream authentication and voice discovery see only accepted members.
+	message.RoomState = members
 	if frame != nil && frame.Target == "" {
 		copy := *frame
 		r.lastDirectory = &copy
@@ -767,6 +826,7 @@ func (r *roomControl) bindPeer(device, runtime, fingerprint, version string, pla
 	member := r.directory[device]
 	if member.RuntimeID != runtime || member.CertFingerprint != fingerprint {
 		delete(r.nodes, device)
+		delete(r.pendingNodes, device)
 		member.Services = nil
 		member.Platform = ""
 	}
@@ -851,7 +911,6 @@ func (r *roomControl) recoverTogether() {
 
 func (r *roomControl) snapshot() RoomSnapshot {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	reachable := r.reachableLocked()
 	members := make([]voiceRoomMember, 0, len(reachable))
 	ids := make([]string, 0, len(reachable))
@@ -877,7 +936,15 @@ func (r *roomControl) snapshot() RoomSnapshot {
 	for i, group := range r.remoteGroups {
 		groups[i] = roomGroup{ID: group.ID, Members: slices.Clone(group.Members), Signaling: slices.Clone(group.Signaling)}
 	}
-	return RoomSnapshot{DiscoverySupported: r.directory[r.device].Services != nil, Services: r.servicesLocked(), GroupID: groupID, WorkerVersion: r.workerVersion, SignalVia: r.signalViaLocked(), Members: members, Groups: groups}
+	directory := make([]voiceRoomMember, 0, len(r.directory))
+	for _, member := range r.directory {
+		member.Services = slices.Clone(member.Services)
+		directory = append(directory, member)
+	}
+	snapshot := RoomSnapshot{DiscoverySupported: r.directory[r.device].Services != nil, GroupID: groupID, WorkerVersion: r.workerVersion, SignalVia: r.signalViaLocked(), Members: members, Groups: groups}
+	r.mu.Unlock()
+	snapshot.Services = r.services(directory)
+	return snapshot
 }
 
 func (r *roomControl) run(ctx context.Context) {

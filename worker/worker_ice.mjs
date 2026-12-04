@@ -1,6 +1,16 @@
 import { WORKER_VERSION, modernMember, versionAtLeast } from './software_version.mjs';
+import { validBase64, validDeviceName, validRoomName, validSessionID, validUint64 as decimal } from './worker_validation.mjs';
 import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
 const encoder = new TextEncoder();
+
+function proofKey(message) {
+  if (message.type==='nat_status') return 'nat_status';
+  return JSON.stringify([message.type,message.ufrag??'',message.pwd??'',message.candidate??'',message.end_of_candidates===true,message.punch??null,message.nat??null]);
+}
+function withProof(cached, message) {
+  const proof=cached.proofs?.[proofKey(message)];
+  return proof ? {...message,peer_proof:proof} : message;
+}
 
 // ICE signaling is scoped by an authenticated socket and a persisted device pair.
 export const ICE_PROFILE = "ice-quic-mux-v1";
@@ -105,7 +115,6 @@ export const VOICE_MEMBER_LIMIT = 8;
 const send = (ws, value) => { try { ws.send(JSON.stringify(value)); } catch {} };
 const fault = (ws, code, message, request = {}) => send(ws, { type: "error", code, message, request_id: request.request_id, transport_id: request.transport_id, transport_generation:request.transport_generation??request.expected_generation });
 const liveRecord = record => !!record?.online && (record.local_management || record.lease_until > Date.now());
-const decimal = value => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const pairKey = (a, b) => JSON.stringify([a, b].sort());
 export const RELAY_POLICY = "udp-tcp-tls-v1";
@@ -204,8 +213,9 @@ export function iceJoinFields(message) {
       punch_version: PUNCH_VERSION, direct_order: DIRECT_ORDER, punch_schedule: PUNCH_SCHEDULE,
       punch_calibration: PUNCH_CALIBRATION, punch_cone_pool: PUNCH_CONE_POOL };
   }
-  if (message.signal_version !== 2 || message.auth_mode !== "shared-secret") return null;
-  if (!/^[a-f0-9]{32}$/.test(message.runtime_id ?? "") || !decimal(message.transport_epoch)) return null;
+  if (message.signal_version !== 2 || !['shared-secret','pake-cpace-v1'].includes(message.auth_mode)) return null;
+  if (message.auth_mode === 'pake-cpace-v1' && !modernMember(message)) return null;
+  if (!validSessionID(message.runtime_id) || !decimal(message.transport_epoch)) return null;
   if (!Array.isArray(message.transport_profiles) || message.transport_profiles.length > 2 || !message.transport_profiles.every(p => [ICE_PROFILE, FIXED_PROFILE].includes(p))) return null;
   if (message.fixed_endpoint !== undefined && (!validFixedEndpoint(message.fixed_endpoint) || message.relay_only === true || !message.transport_profiles.includes(FIXED_PROFILE))) return null;
   if (!Array.isArray(message.session_versions) || message.session_versions.length > 4 || !message.session_versions.includes(2)) return null;
@@ -237,9 +247,10 @@ export function iceJoinFields(message) {
   if (message.peer_relay_version !== undefined && message.peer_relay_version !== PEER_RELAY_VERSION) return null;
   if (message.path_upgrade !== undefined && typeof message.path_upgrade !== 'boolean') return null;
   if (message.parallel_start !== undefined && typeof message.parallel_start !== 'boolean') return null;
-  return { parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_start?{punch_start:PUNCH_START}:{}), ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: "shared-secret", runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
+  return { parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_start?{punch_start:PUNCH_START}:{}), ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: message.auth_mode, runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
 }
 export function negotiateProfile(left, right) {
+  if (left.auth_mode !== right.auth_mode) return null;
   if (modernMember(left) !== modernMember(right)) return null;
   const a = left.transport_profiles ?? [];
   const b = right.transport_profiles ?? [];
@@ -531,7 +542,7 @@ export class RoomICE {
     g.lease_until=String(record.lease_until);
     if (relay?.member.runtime_id!==g.runtime) return;
     send(relay.ws,{type:'peer_relay_grant',...(record.local_management?{worker_version:WORKER_VERSION}:{}),peer_relay_version:PEER_RELAY_VERSION,transport_id:record.id,
-      transport_generation:record.generation,peer_relay:g});
+      transport_generation:record.generation,peer_relay:g,member_declarations:[record.a,record.b].map(name=>this.member(name)?.member.declaration).filter(Boolean)});
   }
   async prepareHole(record) {
     await this.revokeHole(record);
@@ -545,7 +556,7 @@ export class RoomICE {
     const count=[...this.records.values()].filter(r=>r!==record && liveRecord(r) && r.hole?.device===device && !r.hole.error).length;
     if (!record.local_management && count>=relay.hole_serve.max_pairs) {unavailable('中继设备容量已满');return;}
     record.hole={device,endpoint:relay.fixed_endpoint,relay_runtime:relay.runtime_id,relay_epoch:relay.transport_epoch,
-      route:randomHex(16),keys:[randomHex(32),randomHex(32)],generation:record.generation,
+      route:randomHex(16),...(this.room.authMode==='pake-cpace-v1'?{auth_mode:'pake-cpace-v1'}:{keys:[randomHex(32),randomHex(32)]}),generation:record.generation,
       devices:[record.a,record.b],runtimes:record.runtime,epochs:record.epochs,local_management:record.local_management===true};
     this.grantHole(record);
   }
@@ -553,7 +564,8 @@ export class RoomICE {
     const h=record.hole,relay=h&&this.member(h.device);
     if (!liveRecord(record) || !h || h.error || !relay || !relay.member.hole_serve?.enabled || relay.member.runtime_id!==h.relay_runtime || relay.member.transport_epoch!==h.relay_epoch || relay.member.fixed_endpoint!==h.endpoint) return;
     send(relay.ws,{type:'hole_grant',...(record.local_management?{worker_version:WORKER_VERSION}:{}),hole_version:HOLE_VERSION,transport_id:record.id,transport_generation:record.generation,
-      runtime_id:h.relay_runtime,transport_epoch:h.relay_epoch,lease_until:String(record.lease_until),hole:h});
+      runtime_id:h.relay_runtime,transport_epoch:h.relay_epoch,lease_until:String(record.lease_until),hole:h,
+      member_declarations:[record.a,record.b].map(name=>this.member(name)?.member.declaration).filter(Boolean)});
   }
   notify(record, name, replay = false) {
     record=record[relayParent]??record;
@@ -566,7 +578,14 @@ export class RoomICE {
     }
     const own = this.member(name); if (!own) return;
     const ready=this.ready(record,name);
-    if(record.upgrade?.bootstrap) ready.parallel_relay=this.ready(activeRecord(record),name);
+    if(record.upgrade?.bootstrap) {
+      ready.parallel_relay=this.ready(activeRecord(record),name);
+      if (own.member.auth_mode === 'pake-cpace-v1') {
+        // PAKE clients inherit these fields from the primary branch.
+        delete ready.parallel_relay.mappings;
+        delete ready.parallel_relay.peer_declaration;
+      }
+    }
     send(own.ws,ready);
     if(replay && record.profile!==FIXED_PROFILE) {
       this.replayICE(record,name,own.ws);
@@ -581,6 +600,8 @@ export class RoomICE {
     const phase = record.peer_relay ? 'peer_relay' : fixed ? "fixed" : record.round_mode ? recordPhase(record, record.round ?? 0, index) : record.phase;
     const ready = { type: "transport_ready", transport_id: record.id, transport_generation: record.generation, profile: record.profile ?? ICE_PROFILE, session_version: 2, phase, relay_policy: fixed ? "" : record.relay_policy ?? "", peer_device: peerName, peer_runtime_id: record.runtime[1-index], peer_fingerprint: record.fingerprints[1-index], runtime_id: record.runtime[index], initiator_id: fixed ? direction.dialer_id : record.a, ...direction, mappings: record.mappings, voice: record.voice === true, live_config: record.live_config === true, voice_revision: record.voice_revision ?? "1", lease_until: String(record.lease_until), retry_after_ms: record.retry_after_ms ?? 0 };
     const peer = this.room.registered.get(peerName)?.member;
+    if (peer?.declaration) ready.peer_declaration = peer.declaration;
+    if (record.hole?.device) ready.relay_declaration = this.room.registered.get(record.hole.device)?.member.declaration;
     if (peer?.runtime_id === ready.peer_runtime_id && peer.platform) ready.peer_platform = peer.platform;
     if (record.local_management) Object.assign(ready, {core_version:record.core_versions[index],peer_core_version:record.core_versions[1-index],worker_version:WORKER_VERSION,room_control:record.room_control===true});
     if (record.voice_group) ready.voice_group = record.voice_group;
@@ -608,16 +629,16 @@ export class RoomICE {
       const peerName=record.a===name?record.b:record.a;
       const cached = record.ice[peerName]; if (!cached) return;
       const common = { transport_id: record.id, transport_generation: record.generation, peer_device: peerName };
-      if (cached.description) send(ws, { ...common, type: "ice_description", ...cached.description });
-      for (const candidate of cached.candidates ?? []) send(ws, { ...common, type: "ice_candidate", candidate });
-      if (cached.end) send(ws, { ...common, type: "ice_candidate", end_of_candidates: true });
+      if (cached.description) send(ws, withProof(cached,{ ...common, type: "ice_description", ...cached.description }));
+      for (const candidate of cached.candidates ?? []) send(ws, withProof(cached,{ ...common, type: "ice_candidate", candidate }));
+      if (cached.end) send(ws, withProof(cached,{ ...common, type: "ice_candidate", end_of_candidates: true }));
       // Relative start delays are valid only for the original live broadcast.
       // Replaying GO after reconnect would restart an already elapsed window.
       for (const punch of cached.punch ?? []) {
         if (record.punch_start && ['start_probe','start_ready','go'].includes(punch.kind)) continue;
-        send(ws, {...common,type:'nat_punch',punch});
+        send(ws, withProof(cached,{...common,type:'nat_punch',punch}));
       }
-      if (cached.nat_status) send(ws, {...common,type:'nat_status',nat:cached.nat_status});
+      if (cached.nat_status) send(ws, withProof(cached,{...common,type:'nat_status',nat:cached.nat_status}));
   }
   async finish(seen, resumeNames = new Set()) {
     for (const [key, record] of this.records) {
@@ -642,7 +663,12 @@ export class RoomICE {
         }
         const sameIdentity = a && b && a.member.runtime_id === record.runtime[0] && b.member.runtime_id === record.runtime[1] && a.member.cert_fingerprint === record.fingerprints[0] && b.member.cert_fingerprint === record.fingerprints[1];
         const connected = record.room_control ? this.controlEdge(record) : this.established(record);
-        if (removed && sameIdentity && connected) {
+        // Delegation alone must not keep an otherwise unused QUIC alive.
+        // A direct edge can still carry another live pair's Peer Relay traffic.
+        const relayDependency = [...this.records].some(([otherKey, other]) => seen.has(otherKey) &&
+          [other.peer_relay, other.upgrade?.active.peer_relay].some(grant =>
+            grant?.links?.some(link => link.id === record.id && link.generation === record.generation)));
+        if (removed && sameIdentity && connected && relayDependency) {
           const changed = record.mappings.length || record.voice || !record.room_control;
           if (record.voice) record.voice_revision = String(BigInt(record.voice_revision ?? '1') + 1n);
           record.online = true; record.room_control = true; record.mappings = []; record.voice = false;
@@ -705,12 +731,13 @@ export class RoomICE {
       this.notify(record,record.a,true);this.notify(record,record.b,true);
     }
   }
-  takeRate(ws, limit = 512) {
+  takeRate(ws, limit = 512, prefix = 'ice') {
     const attachment = ws.deserializeAttachment() ?? {};
     const window = Math.floor(Date.now()/10_000);
-    attachment.ice_rate_count = attachment.ice_rate_window === window ? (attachment.ice_rate_count ?? 0) + 1 : 1;
-    attachment.ice_rate_window = window; ws.serializeAttachment(attachment);
-    return attachment.ice_rate_count <= limit;
+    const countKey=prefix+'_rate_count',windowKey=prefix+'_rate_window';
+    attachment[countKey] = attachment[windowKey] === window ? (attachment[countKey] ?? 0) + 1 : 1;
+    attachment[windowKey] = window; ws.serializeAttachment(attachment);
+    return attachment[countKey] <= limit;
   }
   async handle(ws, member, message, messageBytes = encoder.encode(JSON.stringify(message)).length) {
     if (!['transport_upgrade_prepared','peer_relay_failed','nat_punch','nat_status','hole_failed','transport_sync','transport_renew','transport_restart','ice_description','ice_candidate','transport_established','transport_failed','turn_request'].includes(message.type)) return false;
@@ -884,7 +911,21 @@ export class RoomICE {
     }
     if (record.profile === FIXED_PROFILE) { fault(ws, 'invalid_phase', '固定入口连接不接受 ICE 消息', message); return true; }
     if (message.to_peer_id !== peerName) { fault(ws, "transport_not_authorized", "ICE 消息目标不属于该传输", message); return true; }
-    const cached = record.ice[name] ?? { candidates: [], candidate_bytes: 0 };
+    // Admit payload and proof together. Rejected messages must not mutate the
+    // live arrays and then become permanent duplicates without a replay proof.
+    const previous = record.ice[name] ?? { candidates: [], candidate_bytes: 0 };
+    const cached = { ...previous, candidates: [...(previous.candidates ?? [])], candidate_bytes: previous.candidate_bytes ?? 0,
+      ...(previous.punch ? {punch:[...previous.punch]} : {}) };
+    const protectedMessage = ['ice_description','ice_candidate','nat_status'].includes(message.type) || message.type==='nat_punch' && !['start_probe','start_ready'].includes(message.punch?.kind);
+    let peerProof;
+    if (member.auth_mode==='pake-cpace-v1' && protectedMessage) {
+      const p=message.peer_proof;
+      if (!p || !validSessionID(p.session) || !decimal(p.sequence, true) ||
+          !validBase64(p.body, 32*1024) || !validBase64(p.mac, 32, 32)) {
+        fault(ws,'peer_auth_required','协调消息缺少端到端认证',message); return true;
+      }
+      peerProof={session:p.session,sequence:p.sequence,body:p.body,mac:p.mac};
+    }
     let outgoing, changed = true;
     if(message.type==='nat_punch') {
       const index=record.a===name?0:1, p=message.punch;
@@ -1013,6 +1054,13 @@ export class RoomICE {
       if (cached.end || cached.candidates.length >= MAX_CANDIDATES || cached.candidate_bytes + candidate.length > 16*1024) { fault(ws,"candidate_limit","ICE 候选达到本代次上限",message); return true; }
       cached.candidates.push(candidate); cached.candidate_bytes += candidate.length; outgoing = { type: message.type, candidate };
     }
+    if (member.auth_mode==='pake-cpace-v1' && protectedMessage) {
+      const proofs={...cached.proofs,[proofKey(message)]:peerProof};
+      if (JSON.stringify(proofs).length>512*1024) { fault(ws,'candidate_limit','认证消息缓存达到上限',message);return true; }
+      cached.proofs=proofs;
+      outgoing.peer_proof=peerProof;
+      changed=true;
+    }
     record.ice[name] = cached;
     // Candidates, credentials and NAT diagnostics do not change the panel.
     // Repeated descriptions/end markers still replay to the peer without a write.
@@ -1081,7 +1129,7 @@ export class TurnBroker {
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return Response.json({code:"relay_unavailable"},{status:503});
     let input;
     try { const body=await request.text(); if(body.length>4096)throw new Error(); input=JSON.parse(body); } catch {return Response.json({code:"invalid_request"},{status:400});}
-    if (typeof input.room!=="string"||input.room.length>128||typeof input.device!=="string"||!/^[A-Za-z0-9._-]{1,128}$/.test(input.device)) return Response.json({code:"invalid_request"},{status:400});
+    if (!validRoomName(input.room)||!validDeviceName(input.device)) return Response.json({code:"invalid_request"},{status:400});
     const ttl=Math.max(600,Math.min(21600,Number.isFinite(input.ttl)?Math.floor(input.ttl):21600));
     const identityKey=JSON.stringify([input.room,input.device,this.env.TURN_KEY_ID,this.env.TURN_POLICY_VERSION??"1"]);
     // Invalidate filtered endpoint caches from before plain TURN/TCP support,

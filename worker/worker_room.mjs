@@ -1,8 +1,11 @@
+import { X509Certificate } from 'node:crypto';
 import { modernMember, versionAtLeast, WORKER_VERSION } from './software_version.mjs';
+import { decodeBase64, validBase64, validDeviceName, validRoomName, validSessionID, validText, validUint64 as decimal } from './worker_validation.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const MAX_FRAME = 128 * 1024;
+const MAX_FRAME = 512 * 1024;
+export const MAX_DECLARATION = 32 * 1024;
 const MAX_MEMBERS = 128;
 const MAX_HOPS = 16;
 class RoomNoticeTooLarge extends Error {}
@@ -23,14 +26,19 @@ const b64 = bytes => {
   for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(text);
 };
-const unb64 = (value, maximum = MAX_FRAME) => {
-  if (typeof value !== 'string' || value.length > maximum * 4 / 3 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) throw new Error('invalid base64');
-  const text = atob(value);
-  if (text.length > maximum) throw new Error('room message too large');
-  return Uint8Array.from(text, c => c.charCodeAt(0));
-};
+const unb64 = (value, maximum = MAX_FRAME) => decodeBase64(value, maximum);
 const hex = bytes => [...bytes].map(n => n.toString(16).padStart(2, '0')).join('');
-const decimal = value => typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) && BigInt(value) <= 0xffffffffffffffffn;
+
+function memberFrame(frame, maximum) {
+  const strings = ['id', 'room', 'origin', 'runtime', 'kind', 'body', 'certificate', 'signature'];
+  if (!frame || !strings.every(key => typeof frame[key] === 'string') ||
+      !['target', 'target_runtime'].every(key => frame[key] === undefined || frame[key] === '') ||
+      !validSessionID(frame.id) || !validRoomName(frame.room) || !validDeviceName(frame.origin) || !validSessionID(frame.runtime) ||
+      !validText(frame.certificate, 4096) || !Number.isInteger(frame.hops) || frame.hops < 0 || frame.hops > MAX_HOPS ||
+      !validBase64(frame.body, maximum) || !validBase64(frame.signature, 64, 64) || encoded(JSON.stringify(frame)).length > maximum) throw new Error('invalid room frame envelope');
+  // Only canonical fields may reach Go's case-insensitive JSON decoder.
+  return Object.fromEntries([...strings, 'target', 'target_runtime', 'hops'].filter(key => frame[key] !== undefined).map(key => [key, frame[key]]));
+}
 
 export function roomSigningBytes(frame) {
   const values = [frame.room, frame.id, frame.origin, frame.runtime, frame.target ?? '', frame.target_runtime ?? '', frame.kind, frame.body, frame.certificate ?? ''].map(encoded);
@@ -45,31 +53,14 @@ export function roomSigningBytes(frame) {
   return bytes;
 }
 
-function derElement(bytes, start) {
-  if (start + 2 > bytes.length) throw new Error('invalid certificate');
-  let length = bytes[start + 1], content = start + 2;
-  if (length & 128) {
-    const count = length & 127;
-    if (!count || count > 4 || content + count > bytes.length) throw new Error('invalid certificate');
-    length = 0;
-    for (let i = 0; i < count; i++) length = length * 256 + bytes[content++];
-  }
-  if (content + length > bytes.length) throw new Error('invalid certificate');
-  return { tag: bytes[start], start, content, end: content + length };
-}
-
 export async function roomCertificate(member) {
   const bytes = unb64(member.certificate, 3072);
   if (hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== member.cert_fingerprint) throw new Error('certificate fingerprint mismatch');
-  const certificate = derElement(bytes, 0);
-  const tbs = derElement(bytes, certificate.content);
-  if (certificate.tag !== 48 || tbs.tag !== 48) throw new Error('invalid certificate');
-  let offset = tbs.content;
-  if (bytes[offset] === 160) offset = derElement(bytes, offset).end;
-  for (let i = 0; i < 5; i++) offset = derElement(bytes, offset).end;
-  const spki = derElement(bytes, offset);
-  if (spki.tag !== 48 || spki.end > tbs.end) throw new Error('invalid certificate public key');
-  const publicBytes = bytes.slice(spki.start, spki.end);
+  const certificate = new X509Certificate(bytes), raw = certificate.raw;
+  // Match the client's DER input contract; the native parser also accepts PEM
+  // and a certificate followed by trailing data.
+  if (raw.length !== bytes.length || !raw.every((value, index) => value === bytes[index])) throw new Error('invalid certificate encoding');
+  const publicBytes = certificate.publicKey.export({ type: 'spki', format: 'der' });
   const verify = await crypto.subtle.importKey('spki', publicBytes, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
   const encrypt = await crypto.subtle.importKey('spki', publicBytes, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   return { verify, encrypt };
@@ -115,11 +106,39 @@ export class RoomControl {
 
   async certificate(member) {
     const key = member.runtime_id + '/' + member.cert_fingerprint;
-    if (!this.keys.has(key)) {
+    const cached = this.keys.get(key);
+    if (!cached || cached.certificate !== member.certificate) {
       if (this.keys.size >= MAX_MEMBERS * 2) this.keys.clear();
-      this.keys.set(key, await roomCertificate(member));
+      this.keys.set(key, { ...await roomCertificate(member), certificate: member.certificate });
     }
     return this.keys.get(key);
+  }
+
+  async verifyDeclaration(member) {
+    if (member.auth_mode !== 'pake-cpace-v1') return;
+    const frame=memberFrame(member.declaration, MAX_DECLARATION);
+    if (frame.room!==this.room.ice.roomName || frame.origin!==member.device_name || frame.runtime!==member.runtime_id ||
+        frame.kind!=='declaration' || frame.certificate!==member.certificate) throw new Error('invalid declaration');
+    const key=await this.certificate(member);
+    if (!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key.verify,unb64(frame.signature,64),roomSigningBytes(frame))) throw new Error('invalid declaration signature');
+    const body=JSON.parse(decoder.decode(unb64(frame.body)));
+    if (body.auth_mode!=='pake-cpace-v1' || body.token!==undefined || body.device_name!==member.device_name || body.runtime_id!==member.runtime_id || body.cert_fingerprint!==member.cert_fingerprint) throw new Error('declaration identity mismatch');
+    const discovery=memberFrame(member.discovery_declaration, 5*1024);
+    if (discovery.room!==frame.room || discovery.origin!==frame.origin || discovery.runtime!==frame.runtime || discovery.kind!=='discovery' || discovery.certificate!==frame.certificate ||
+        !await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key.verify,unb64(discovery.signature,64),roomSigningBytes(discovery))) throw new Error('invalid discovery declaration');
+    member.declaration=frame;
+    member.discovery_declaration=discovery;
+  }
+
+  async verifyJoin(member, frame, nonce) {
+    frame=memberFrame(frame, 4096);
+    if (frame.room!==this.room.ice.roomName ||
+        frame.origin!==member.device_name || frame.runtime!==member.runtime_id || frame.kind!=='join' ||
+        frame.certificate!==member.certificate) throw new Error('invalid join proof');
+    const key=await this.certificate(member);
+    if (!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key.verify,unb64(frame.signature,64),roomSigningBytes(frame))) throw new Error('invalid join signature');
+    const body=JSON.parse(decoder.decode(unb64(frame.body,1024)));
+    if (body.nonce!==nonce || body.declaration_id!==member.declaration.id) throw new Error('join challenge mismatch');
   }
 
   proxy(device) {
@@ -148,7 +167,8 @@ export class RoomControl {
   }
 
   async acceptNode(frame, member, nodes = this.nodes) {
-    if (!frame || frame.room !== this.room.ice.roomName || frame.origin !== member.device_name || frame.runtime !== member.runtime_id || frame.kind !== 'node' || !/^[a-f0-9]{32}$/.test(frame.id ?? '') || !Number.isInteger(frame.hops) || frame.hops < 0 || frame.hops > MAX_HOPS || JSON.stringify(frame).length > MAX_FRAME || frame.certificate !== member.certificate) throw new Error('invalid room node envelope');
+    frame=memberFrame(frame, MAX_FRAME);
+    if (frame.room !== this.room.ice.roomName || frame.origin !== member.device_name || frame.runtime !== member.runtime_id || frame.kind !== 'node' || frame.certificate !== member.certificate) throw new Error('invalid room node envelope');
     const previous = nodes.get(member.device_name);
     // Only an exact, previously authenticated envelope may bypass verification.
     // Hops are mutable in transit and are checked separately above.
@@ -160,7 +180,7 @@ export class RoomControl {
     if (node.device_name !== member.device_name || node.runtime_id !== member.runtime_id || node.core_version !== member.core_version || !decimal(node.revision) || node.revision === '0' || !decimal(node.transport_epoch) || typeof node.signal_online !== 'boolean' || typeof node.resident !== 'boolean' || !Array.isArray(node.neighbours) || node.neighbours.length > 16) throw new Error('invalid room node');
     const neighbours = new Set();
     for (const link of node.neighbours) {
-      if (!/^[a-zA-Z0-9._-]{1,128}$/.test(link.peer_id ?? '') || link.peer_id === node.device_name || neighbours.has(link.peer_id) || !/^[a-f0-9]{32}$/.test(link.runtime_id ?? '') || typeof link.transport_id !== 'string' || !link.transport_id || link.transport_id.length > 256 || !decimal(link.generation)) throw new Error('invalid room link');
+      if (!validDeviceName(link.peer_id) || link.peer_id === node.device_name || neighbours.has(link.peer_id) || !validSessionID(link.runtime_id) || !validText(link.transport_id, 256) || !link.transport_id || !decimal(link.generation, true)) throw new Error('invalid room link');
       neighbours.add(link.peer_id);
     }
     const current = this.room.registered.get(member.device_name)?.member;
@@ -231,7 +251,7 @@ export class RoomControl {
     }
   }
 
-  snapshot() {
+  snapshot(includeDeclarations = true) {
     const groups = [], seen = new Set();
     for (const device of [...this.room.members.keys()].sort()) {
       if (seen.has(device)) continue;
@@ -244,7 +264,8 @@ export class RoomControl {
       ...(member.platform ? { platform: member.platform } : {}),
       // Bound the signed directory even when all 16 devices declare 64 maps.
       // Only explicitly advertised names/protocols/kinds are discoverable.
-      services: discoverableServices(member.provide),
+      services: includeDeclarations && member.discovery_declaration ? [] : discoverableServices(member.provide),
+      ...(includeDeclarations && member.discovery_declaration ? {declaration:member.discovery_declaration} : {}),
       core_version: member.core_version ?? '', worker_version: WORKER_VERSION,
       certificate: member.certificate ?? '', cert_fingerprint: member.cert_fingerprint,
       transport_epoch: member.transport_epoch, signal_online: !!this.direct(member.device_name),
@@ -304,7 +325,7 @@ export class RoomControl {
     const frame = { id, room: this.room.ice.roomName, origin: '$worker', runtime: 'worker', kind: 'notice', body: b64(body), hops: MAX_HOPS };
     if (member) Object.assign(frame, { target, target_runtime: member.runtime_id });
     frame.signature = b64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, this.privateKey, roomSigningBytes(frame))));
-    if (JSON.stringify(frame).length > MAX_FRAME) throw new RoomNoticeTooLarge('room notice too large');
+    if (encoded(JSON.stringify(frame)).length > MAX_FRAME) throw new RoomNoticeTooLarge('room notice too large');
     return frame;
   }
 

@@ -67,6 +67,9 @@ func (c *iceCoordinator) validatePeerRelayReady(m iceSignalMessage) error {
 }
 
 func (c *iceCoordinator) handlePeerRelayGrant(m iceSignalMessage) error {
+	if m.Type == "peer_relay_grant" && c.auth != nil && !c.auth.authorizeRelayGrant(&m) {
+		return nil
+	}
 	g := m.PeerRelay
 	if g == nil {
 		return nil
@@ -74,6 +77,9 @@ func (c *iceCoordinator) handlePeerRelayGrant(m iceSignalMessage) error {
 	id, err := parseSessionID(g.Route)
 	if err != nil {
 		return nil
+	}
+	if m.Type == "peer_relay_revoke" && c.auth != nil {
+		c.auth.discardGrant("peer_relay_grant", g.TransportID, g.Generation)
 	}
 	c.peerRelayMu.Lock()
 	defer c.peerRelayMu.Unlock()

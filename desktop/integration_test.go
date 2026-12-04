@@ -41,7 +41,7 @@ func TestBridgeRealCoreStartReconfigureNetworkStopRestart(t *testing.T) {
 		active.Add(1)
 		defer active.Add(-1)
 		joined.Add(1)
-		if ws.WriteJSON(map[string]any{"type": "joined", "signal_version": 2}) != nil {
+		if ws.WriteJSON(map[string]any{"type": "joined", "signal_version": 2, "auth_mode": "pake-cpace-v1"}) != nil {
 			return
 		}
 		for {

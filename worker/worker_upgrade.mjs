@@ -103,7 +103,7 @@ export async function handleUpgrade(ice,r,name,m) {
     Object.assign(r,active,{generation,upgrade:null,ice:{}});
     return false;
   }
-  if(m.reason==='upgrade_path_lost' || m.reason==='path_lost' || m.reason==='retry' || r.upgrade.committed) {
+  if(m.reason==='upgrade_path_lost' || m.reason==='path_lost' || m.reason==='retry' || m.reason==='peer_auth_changed' || r.upgrade.committed) {
     // The active route really failed, or a committed candidate was lost.
     // Return to normal recovery with a fresh generation, never revive a grant.
     await clearUpgrade(ice,r);ice.revokePeerRelay(r);
