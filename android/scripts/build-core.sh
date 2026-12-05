@@ -9,8 +9,8 @@ hole_load_android_toolchain
 # A caller may be cross-compiling the CLI in the same shell.
 unset GOOS GOARCH GOARM GOARM64 GOAMD64 GO386
 export CGO_ENABLED=1
-MOBILE_VERSION=v0.0.0-20261011034528-197770444867
-NDK_VERSION=28.2.13676358
+MOBILE_VERSION=v0.0.0-20261202152028-1141fba19917
+NDK_VERSION=30.0.16248370
 for command in go gomobile gobind java javac python3; do
   command -v "$command" >/dev/null || { echo "缺少工具 $command，请先安装。" >&2; exit 1; }
 done
@@ -22,7 +22,7 @@ for binary in gomobile gobind; do
     echo "$binary 需要 x/mobile $MOBILE_VERSION。" >&2; exit 1;
   }
 done
-[[ -f "${ANDROID_HOME:?请设置 ANDROID_HOME}/platforms/android-37.0/android.jar" ]] || { echo '缺少 SDK Platform 37.0。' >&2; exit 1; }
+[[ -f "${ANDROID_HOME:?请设置 ANDROID_HOME}/platforms/android-37.2/android.jar" ]] || { echo '缺少 SDK Platform 37.2。' >&2; exit 1; }
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 [[ -f "$ANDROID_NDK_HOME/source.properties" ]] || { echo "缺少 NDK $NDK_VERSION。" >&2; exit 1; }

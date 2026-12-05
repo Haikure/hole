@@ -24,7 +24,7 @@ PenMods 使用 [插件构建入口](../penmods/README.md#构建)。
 | CLI / `core` | Bash、Python 3、Go 1.27.4 |
 | MyGo 桌面 | Go 1.27.4、本机 cgo 编译器；Linux 需 GTK 3 开发文件、ALSA、AppIndicator、AppImage 工具与本架构 runtime；Windows 需 MinGW-w64 GCC |
 | 旧 Rust 桌面 | Rust 1.95+ / Cargo；Linux 需 ALSA 开发库和 pkg-config |
-| Minecraft | Linux x64 构建机、Go 1.27.4、JDK 17、Gradle 8、下表 SDK / NDK |
+| Minecraft | Linux x64 构建机、Go 1.27.4、JDK 17、Gradle 8、SDK 37.0 / NDK 28.2.13676358 |
 
 ### MyGo 桌面
 
@@ -49,12 +49,13 @@ Windows 与 Linux 均只交付一个可运行文件，另附 SHA-256 校验文�
 | --- | --- |
 | Go | 1.27.4 |
 | JDK | 构建 17；JVM 测试宿主 21+ |
-| x/mobile | `v0.0.0-20261011034528-197770444867` |
-| Gradle Wrapper / AGP | 9.4.1 / 9.2.1 |
-| Kotlin / Compose compiler | 2.4.0 |
-| SDK Platform | `platforms;android-37.0` |
-| Build Tools | 36.0.0 |
-| NDK | 28.2.13676358（r28c） |
+| x/mobile | `v0.0.0-20261202152028-1141fba19917` |
+| Gradle Wrapper / AGP | 9.9.3 / 9.5.3 |
+| Kotlin / Compose compiler | 2.5.0 |
+| SDK Platform | `platforms;android-37.2` |
+| Command-line Tools | 24.0 |
+| Build Tools | 37.0.0 |
+| NDK | 30.0.16248370（r30） |
 | minSdk / targetSdk | 26 / 36 |
 
 在 Linux x86_64 上已有 Go 1.27.4 和 JDK 17 后，可主动安装其余 Android 工具：

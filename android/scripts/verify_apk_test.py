@@ -3,11 +3,31 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location("verify_apk", Path(__file__).with_name("verify-apk.py"))
 verify = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify)
+
+
+class CertificateTests(unittest.TestCase):
+    def test_certificate_formats(self):
+        digest = "a" * 64
+        header = "Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\n"
+        for labels in (("Signer #1",), ("V2 Signer:",), ("V2 Signer:", "V3.1 Signer:")):
+            output = header + "\n".join(f"{label} certificate SHA-256 digest: {digest}" for label in labels)
+            with self.subTest(labels=labels), patch.object(verify, "run", return_value=output):
+                self.assertEqual(digest, verify.cert("apksigner", "release.apk"))
+
+    def test_invalid_or_ambiguous_signers_are_rejected(self):
+        valid = ("Verified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1\n"
+                 + "V2 Signer: certificate SHA-256 digest: " + "a" * 64)
+        for output in (valid.replace("true", "false"), valid.replace("signers: 1", "signers: 2"),
+                       valid[:-1], valid + "\nV3 Signer: certificate SHA-256 digest: " + "b" * 64):
+            with self.subTest(output=output), patch.object(verify, "run", return_value=output):
+                with self.assertRaises(AssertionError):
+                    verify.cert("apksigner", "release.apk")
 
 
 def elf(bits, alignment=16384, virtual_address=0):

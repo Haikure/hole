@@ -145,21 +145,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
           cache: false
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
       - name: Cache project build data
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             .cache/go-build
@@ -236,7 +236,7 @@ jobs:
           fi
 
       - name: Upload target artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: hole-${{ matrix.target }}-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ matrix.artifact_path }}
@@ -254,29 +254,29 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
           cache: false
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358'
+          packages: 'platform-tools platforms;android-37.2 build-tools;37.0.0 ndk;30.0.16248370'
 
       - name: Pin the Android environment to this runner
         shell: bash
@@ -287,7 +287,7 @@ jobs:
           printf 'HOLE_TOOLCHAIN_ENV=%s\n' "$toolchain_env" >> "$GITHUB_ENV"
 
       - name: Cache project build data
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             .cache/bin
@@ -303,7 +303,7 @@ jobs:
       - name: Install gomobile and gobind
         shell: bash
         env:
-          MOBILE_VERSION: v0.0.0-20261011034528-197770444867
+          MOBILE_VERSION: v0.0.0-20261202152028-1141fba19917
         run: |
           set -euo pipefail
           source scripts/build-env.sh
@@ -364,7 +364,7 @@ jobs:
           fi
 
       - name: Upload ${{ matrix.target }} artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: hole-${{ matrix.target }}-${{ matrix.abis }}
           path: "dist/${{ matrix.target }}/*.apk"
@@ -466,10 +466,10 @@ jobs:
       contents: write
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: hole-*
           path: artifacts
@@ -514,7 +514,7 @@ jobs:
           find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           body_path: CHANGELOG.md

@@ -128,8 +128,8 @@ if (( BUILD_ANDROID || BUILD_WEAR )); then
   [[ "$(go env GOVERSION)" == go1.27.4 ]] || die 'Android 绑定锁定 Go 1.27.4'
   [[ "$(javac -version 2>&1)" == 'javac 17.'* ]] || die 'Android 绑定需要 JDK 17'
   [[ -n "${ANDROID_HOME:-}" ]] || die '请配置 ANDROID_HOME 或 HOLE_TOOLCHAIN_ENV'
-  for sdk_file in platforms/android-37.0/android.jar ndk/28.2.13676358/source.properties \
-      build-tools/36.0.0/apksigner build-tools/36.0.0/zipalign build-tools/36.0.0/aapt2; do
+  for sdk_file in platforms/android-37.2/android.jar ndk/30.0.16248370/source.properties \
+      build-tools/37.0.0/apksigner build-tools/37.0.0/zipalign build-tools/37.0.0/aapt2; do
     [[ -f "$ANDROID_HOME/$sdk_file" ]] || die "缺少 Android SDK/NDK 文件：$sdk_file"
   done
   keytool -list -keystore "$HOLE_SIGNING_STORE_FILE" \

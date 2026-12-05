@@ -39,9 +39,14 @@ def sha(path):
 def cert(apksigner, apk):
     output = run(apksigner, "verify", "--verbose", "--print-certs", apk)
     assert "Verified using v2 scheme (APK Signature Scheme v2): true" in output, "APK v2 signature missing"
-    matches = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)", output)
+    assert re.search(r"^Number of signers: 1$", output, re.M), "Expected one APK signer"
+    # Build Tools 37 labels certificates per signature scheme. The same
+    # certificate may appear for both v2 and v3; conflicting identities fail.
+    matches = {digest.lower() for digest in re.findall(
+        r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer:) certificate SHA-256 digest: ([0-9a-fA-F]{64})$",
+        output, re.M)}
     assert len(matches) == 1, "Expected one APK signer"
-    return matches[0]
+    return matches.pop()
 
 
 def elf_load_alignments(data, name):
@@ -159,7 +164,7 @@ def main():
     args = parser.parse_args()
     apk = args.apk.resolve()
     sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / ".local/share/hole-android/android-sdk"))
-    build_tools = sdk / "build-tools/36.0.0"
+    build_tools = sdk / "build-tools/37.0.0"
     signer = build_tools / "apksigner"
     certificate = cert(signer, apk)
     if args.debug_keystore:
@@ -270,7 +275,7 @@ def main():
         protocols=dict(ice="ice-quic-mux-v1", alpn="hole", application_session=2),
         worker_sources={f"worker/{name}": sha(ROOT / "worker" / name) for name in ("worker.js", "worker_ice.mjs", "worker_room.mjs", "software_version.mjs", "wrangler.toml") if (ROOT / "worker" / name).is_file()},
         source_commit=source_commit(), source_state="worktree",
-        tools=dict(go=run("go", "version"), javac=run("javac", "-version"), gradle="9.4.1", agp="9.2.1", kotlin="2.4.0", sdk_compile=37, sdk_target=36, sdk_min=26, ndk="28.2.13676358", build_tools="36.0.0"),
+        tools=dict(go=run("go", "version"), javac=run("javac", "-version"), gradle="9.9.3", agp="9.5.3", kotlin="2.5.0", sdk_compile=37, sdk_compile_minor=2, sdk_target=36, sdk_min=26, ndk="30.0.16248370", build_tools="37.0.0"),
         checks=dict(apk_v2_signature=True, configured_signing_identity=signing_checked, existing_debug_identity=bool(args.debug_keystore), zip_alignment_16k=True,
                     elf_libraries=libraries, reports_checked=args.check_reports, unit_tests=reports,
                     unit_test_variant=args.test_variant if args.check_reports else None,

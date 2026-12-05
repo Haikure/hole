@@ -447,7 +447,7 @@ func TestICEServerReflexiveCandidateUsesSTUN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := ice.NewAgentWithOptions(ice.WithNet(source), ice.WithUrls([]*stun.URI{uri}), ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4}), ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost, ice.CandidateTypeServerReflexive}), ice.WithIncludeLoopback(), ice.WithInterfaceFilter(func(name string) bool { return name == "lo" }), ice.WithMulticastDNSMode(ice.MulticastDNSModeDisabled), ice.WithLoggerFactory(logger), ice.WithSTUNGatherTimeout(time.Second))
+	agent, err := newICEAgent(ice.WithNet(source), ice.WithUrls([]*stun.URI{uri}), ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4}), ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost, ice.CandidateTypeServerReflexive}), ice.WithIncludeLoopback(), ice.WithInterfaceFilter(func(name string) bool { return name == "lo" }), ice.WithMulticastDNSMode(ice.MulticastDNSModeDisabled), ice.WithLoggerFactory(logger), ice.WithSTUNGatherTimeout(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,17 @@ func TestICEServerReflexiveCandidateUsesSTUN(t *testing.T) {
 	}
 	for _, c := range candidates {
 		if c.Type() == ice.CandidateTypeServerReflexive {
-			return
+			// The gathered mapping must identify an actual local socket so
+			// process events and MTU probing can follow the selected path.
+			base := candidateSocket(c)
+			source.mu.Lock()
+			defer source.mu.Unlock()
+			for _, local := range source.sockets {
+				if local.LocalAddr().String() == base {
+					return
+				}
+			}
+			t.Fatalf("srflx base %q does not identify a gathered socket", base)
 		}
 	}
 	t.Fatalf("no srflx candidate collected: %v", candidates)

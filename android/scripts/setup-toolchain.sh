@@ -7,7 +7,7 @@ usage() {
   cat <<'EOF'
 用法：bash android/scripts/setup-toolchain.sh [--accept-licenses]
 
---accept-licenses  自动接受 Android SDK/NDK 许可；省略时交互确认。
+--accept-licenses  兼容旧命令；Command-line Tools 24 不再单独确认许可。
 安装目录：${TOOLCHAIN_DIR:-$HOME/.local/share/hole-android}
 可选环境变量：JDK17_HOME、MOBILE_VERSION、GOPROXY。
 默认锁定工程使用的 x/mobile 版本；gomobile/gobind 使用同一版本。
@@ -16,10 +16,9 @@ usage() {
 EOF
 }
 
-AUTO_LICENSES=0
 for arg in "$@"; do
   case "$arg" in
-    --accept-licenses) AUTO_LICENSES=1 ;;
+    --accept-licenses) ;;
     -h|--help) usage; exit 0 ;;
     *) printf '未知参数：%s\n' "$arg" >&2; usage; exit 2 ;;
   esac
@@ -27,7 +26,7 @@ done
 
 die() { printf '\n失败：%s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || die '本脚本针对 Linux x86_64。'
-for tool in go curl unzip python3 sha256sum flock yes; do
+for tool in go curl unzip python3 sha256sum flock; do
   command -v "$tool" >/dev/null || die "请先安装 $tool。"
 done
 export GOTOOLCHAIN=local
@@ -56,11 +55,11 @@ source "$ROOT/scripts/build-env.sh"
 WORK=$(mktemp -d "$HOLE_CACHE_ROOT/tmp/setup.XXXXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 
-GRADLE_VERSION=9.4.1
-SDK_API=37.0
-BUILD_TOOLS_VERSION=36.0.0
-NDK_VERSION=28.2.13676358
-CMDLINE_VERSION=19.0
+GRADLE_VERSION=9.9.3
+SDK_API=37.2
+BUILD_TOOLS_VERSION=37.0.0
+NDK_VERSION=30.0.16248370
+CMDLINE_VERSION=24.0
 export ANDROID_HOME="$PREFIX/android-sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
@@ -134,14 +133,6 @@ PY
 fi
 
 printf '\n[2/4] SDK %s / Build-Tools %s / NDK %s\n' "$SDK_API" "$BUILD_TOOLS_VERSION" "$NDK_VERSION"
-if (( AUTO_LICENSES )); then
-  # yes 在 sdkmanager 结束后可能以 SIGPIPE 退出；仅检查 sdkmanager 的状态。
-  yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || {
-    (( ${PIPESTATUS[1]} == 0 )) || die 'Android 许可确认失败。'
-  }
-else
-  "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
-fi
 "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
   'platform-tools' "platforms;android-$SDK_API" \
   "build-tools;$BUILD_TOOLS_VERSION" "ndk;$NDK_VERSION"
@@ -162,7 +153,7 @@ fi
 printf '\n[4/4] gomobile / gobind\n'
 cd "$HOLE_CACHE_ROOT/mobile-tools"
 [[ -f go.mod ]] || "$GO_BIN" mod init local/hole-android-toolchain
-MOBILE_VERSION=$("$GO_BIN" list -m -f '{{.Version}}' "golang.org/x/mobile@${MOBILE_VERSION:-v0.0.0-20261011034528-197770444867}")
+MOBILE_VERSION=$("$GO_BIN" list -m -f '{{.Version}}' "golang.org/x/mobile@${MOBILE_VERSION:-v0.0.0-20261202152028-1141fba19917}")
 [[ "$MOBILE_VERSION" == v* ]] || die 'x/mobile 版本解析失败。'
 printf '%s\n' "$MOBILE_VERSION" > "$PREFIX/x-mobile.version"
 "$GO_BIN" get "golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION" "golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION"

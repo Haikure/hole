@@ -4,8 +4,8 @@ plugins {
 
 android {
     namespace = "dev.hole.corebridge"
-    compileSdk = 37
-    buildToolsVersion = "36.0.0"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = "37.0.0"
     defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -19,7 +19,7 @@ kotlin {
 }
 
 val aar = layout.projectDirectory.file("libs/holecore.aar")
-val bindGoCore by tasks.registering(Exec::class) {
+val bindGoCore = tasks.register<Exec>("bindGoCore") {
     group = "build"
     description = "Build armeabi-v7a / arm64-v8a AAR from the current shared Go Core."
     workingDir(rootProject.projectDir.parentFile)

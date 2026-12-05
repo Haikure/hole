@@ -747,6 +747,12 @@ func (p *icePeer) failed(a *iceAttempt, err error) {
 		}
 	}
 }
+func newICEAgent(options ...ice.AgentOption) (*ice.Agent, error) {
+	// NAT diagnostics and direct-path MTU probing need the reflexive
+	// candidate's real base socket, which Pion otherwise hides.
+	return ice.NewAgentWithOptions(append(options, ice.WithRevealRelatedAddresses())...)
+}
+
 func (p *icePeer) attempt(a *iceAttempt) {
 	owned := false
 	defer func() {
@@ -921,7 +927,7 @@ func (p *icePeer) attempt(a *iceAttempt) {
 	} else {
 		options = append(options, ice.WithTURNTransportProtocols([]ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeUDP6}))
 	}
-	agent, err := ice.NewAgentWithOptions(options...)
+	agent, err := newICEAgent(options...)
 	if err != nil {
 		p.failed(a, err)
 		return

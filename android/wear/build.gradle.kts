@@ -16,9 +16,9 @@ val coreBinding = coreBridgeProject.tasks.named("bindGoCore")
 android {
     // 手机和手表共用前端版本；共享 UI 根据 watch 设备类型选择小屏布局。
     namespace = "dev.hole.app"
-    compileSdk = 37
-    buildToolsVersion = "36.0.0"
-    ndkVersion = "28.2.13676358"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
     defaultConfig {
         applicationId = "dev.hole.app"
         minSdk = 26
@@ -70,7 +70,7 @@ android {
     packaging { jniLibs.useLegacyPackaging = false }
 }
 
-val verifyReleaseSigning by tasks.registering {
+val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
     doLast {
         require(releaseSigningConfigured) { "Release 构建需要设置四个 HOLE_SIGNING_* 环境变量；覆盖安装时指向现有签名文件。" }
         require(file(requireNotNull(signingValues["HOLE_SIGNING_STORE_FILE"])).isFile) { "签名文件不存在" }

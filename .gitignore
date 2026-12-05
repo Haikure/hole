@@ -11,7 +11,7 @@ android/corebridge/libs/
 *.keystore
 *.jks
 __pycache__/
-
+minecraft/logs/
 # Project-local build caches, release artifacts and local signing settings.
 /.cache/
 /dist/

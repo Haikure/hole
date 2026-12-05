@@ -120,7 +120,7 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         verifier.parent.mkdir(parents=True)
         verifier.write_text(VERIFY)
         sdk = self.root / "sdk"
-        for relative in ("platforms/android-37.0/android.jar", "ndk/28.2.13676358/source.properties", "build-tools/36.0.0/apksigner", "build-tools/36.0.0/zipalign", "build-tools/36.0.0/aapt2"):
+        for relative in ("platforms/android-37.2/android.jar", "ndk/30.0.16248370/source.properties", "build-tools/37.0.0/apksigner", "build-tools/37.0.0/zipalign", "build-tools/37.0.0/aapt2"):
             path = sdk / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
