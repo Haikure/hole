@@ -174,6 +174,12 @@ func TestPeerPAKEAdmissionAndSignalBinding(t *testing.T) {
 				if a.auth.authorize(&ma) || b.auth.authorize(&mb) || len(a.peers) != 0 || len(b.peers) != 0 {
 					t.Fatal("unauthenticated peer obtained transport admission")
 				}
+				if attack == "password" {
+					left, right := a.auth.pendingFault(time.Now()), b.auth.pendingFault(time.Now())
+					if (left == nil || left.Code != "peer_auth_failed") && (right == nil || right.Code != "peer_auth_failed") {
+						t.Fatal("password rejection was lost before transport admission", left, right)
+					}
+				}
 				return
 			}
 			if !a.auth.authorize(&ma) || !b.auth.authorize(&mb) {
@@ -336,6 +342,65 @@ func TestPeerPAKEAdmissionAndSignalBinding(t *testing.T) {
 				t.Fatal("silently downgraded to legacy authentication")
 			}
 		})
+	}
+}
+
+func TestPendingAuthenticationFaultLifetime(t *testing.T) {
+	c, peer := roomTestCoordinator(t, "a"), roomTestCoordinator(t, "b")
+	c.auth, peer.auth = newPeerAuthentication(c), newPeerAuthentication(peer)
+	m := peerAuthTestReady(c, peer, peer.memberDeclaration(peer.request(), 1))
+	m.RoomControl = true
+	if c.auth.authorize(&m) || c.auth.pendingFault(time.Now()) != nil {
+		t.Fatal("pending authentication was admitted or reported as failed immediately")
+	}
+	fault := c.auth.pendingFault(time.Now().Add(peerAuthTimeout))
+	if fault == nil || fault.Code != "peer_auth_timeout" || !strings.Contains(fault.Message, "设备 b") {
+		t.Fatal("timed out admission was invisible", fault)
+	}
+	state := c.auth.states[peer.auth.local]
+	state.failure = &Fault{Code: "peer_auth_failed", Message: "fixture failure"}
+	r := c.request()
+	e := NewEngine(Options{})
+	e.request, e.run = &r, &engineRun{ctx: c.ctx, ice: c}
+	e.requested, e.state, e.signal = true, "running", "joined"
+	t.Cleanup(func() { e.run = nil; _ = e.Close() })
+	if snapshot := e.Snapshot(); snapshot.Error == nil || snapshot.Error.Code != "peer_auth_failed" || snapshot.EngineState != "running" || snapshot.SignalState != "joined" || len(snapshot.PeerTransports) != 0 {
+		t.Fatal("pre-transport fault was lost or changed connection state", snapshot)
+	}
+	e.lastError = &Fault{Code: "signal_auth_failed", Message: "signal failed"}
+	if e.Snapshot().Error.Code != "signal_auth_failed" {
+		t.Fatal("pending peer failure hid the signaling failure")
+	}
+	e.lastError = nil
+	fault = c.auth.pendingFault(time.Now())
+	fault.Message = "caller mutation"
+	if state.failure.Message != "fixture failure" {
+		t.Fatal("snapshot exposed a mutable authentication failure")
+	}
+	state.confirmed = true
+	if c.auth.pendingFault(time.Now()) != nil {
+		t.Fatal("confirmed authentication retained an old failure")
+	}
+	if e.Snapshot().Error != nil {
+		t.Fatal("engine snapshot retained a resolved authentication failure")
+	}
+	state.confirmed = false
+	c.auth.pendingAt[authTransportKey(m)] = time.Now().Add(-peerAuthTimeout)
+	state.failure = nil
+	var notices []Event
+	c.emit = func(event Event) { notices = append(notices, event) }
+	c.auth.retry(time.Now())
+	c.auth.retry(time.Now())
+	if len(notices) != 1 || notices[0].Error == nil || notices[0].Error.Code != "peer_auth_timeout" {
+		t.Fatal("timeout did not notify snapshot-only hosts once", notices)
+	}
+	c.auth.forgetTransport(m.TransportID)
+	c.auth.retry(time.Now())
+	if len(notices) != 2 || notices[1].Error != nil {
+		t.Fatal("clearing a pending fault did not refresh hosts", notices)
+	}
+	if c.auth.pendingFault(time.Now().Add(peerAuthTimeout)) != nil {
+		t.Fatal("revoked transport retained an authentication failure")
 	}
 }
 

@@ -97,7 +97,7 @@ Android corebridge 以单个 20 ms 帧接入 `AudioRecord` / `AudioTrack`。
 
 ### 事件与错误
 
-错误 JSON 包含 `code`、`message`；快照和事件不含配置凭据。
+错误 JSON 保留 `code`、`message`，并提供中文原因、处理建议及提示级别；字段见 [核心错误约定](../core/README.md#日志与事件)。快照和事件不含配置凭据。
 `core_version` 表示软件版本，`core_build_id` 表示具体构建。
 
 `EventSink.onEvent` 在 Go 后台线程执行，须及时返回；生命周期命令调度到其他线程。

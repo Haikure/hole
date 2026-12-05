@@ -166,7 +166,7 @@ func (a *desktopApp) beginSave(text string, done func()) {
 				}
 			}
 			if err != nil {
-				a.configError, a.configNoticeKind = err.Error(), "error"
+				a.configError, a.configNoticeKind = commandErrorText(err.Error()), "error"
 				a.setToast(err.Error())
 			} else {
 				a.configError, a.configNoticeKind = "已保存，核心已接受配置", "success"

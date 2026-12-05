@@ -40,6 +40,7 @@ internal fun homeConnectionPhase(snapshot: CoreSnapshot): HomeConnectionPhase = 
     snapshot.engineState == "stopping" -> HomeConnectionPhase.STOPPING
     snapshot.engineState == "error" -> HomeConnectionPhase.ERROR
     !snapshot.runRequested -> HomeConnectionPhase.OFFLINE
+    snapshot.fault?.severity == "error" -> HomeConnectionPhase.ERROR
     snapshot.signalState == "error" -> HomeConnectionPhase.ERROR
     snapshot.engineState == "recovering" -> HomeConnectionPhase.WAITING_NETWORK
     snapshot.signalState in setOf("joined", "delegated") -> HomeConnectionPhase.CONNECTED

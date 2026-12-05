@@ -115,15 +115,9 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
             if (peer.pathType == "relay") DetailRow("凭据有效期", remainingTime(peer.turnExpiresAt))
         }
     }
-    val issue = fixedConnectionIssue(peer.errorCode) ?: peer.errorMessage
-    if (!issue.isNullOrBlank()) {
-        HoleCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
-            Row(Modifier.padding(screenSpacing(16.dp)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                Text(issue, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
+    val fault = peer.fault ?: peer.errorCode?.let { dev.hole.corebridge.CoreFault(it, peer.errorMessage.orEmpty()) }
+    if (fault != null) ConnectionFaultNotice(fault)
+    else peer.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

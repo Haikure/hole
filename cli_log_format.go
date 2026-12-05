@@ -140,29 +140,7 @@ func logCause(f *core.Fault) string {
 	if f == nil {
 		return ""
 	}
-	causes := map[string]string{
-		"member_limit": "房间设备数已达上限", "duplicate_provide_id": "服务 ID 重复",
-		"stale_client_epoch": "设备状态已更新，重新同步", "not_joined": "尚未加入房间",
-		"invalid_join": "加入房间的参数无效", "server_error": "信令服务器内部错误",
-		"turn_rate_limited": "中继申请过于频繁", "transport_not_authorized": "对端连接未获确认",
-		"network_error": "网络错误", "address_in_use": "本地端口被占用",
-		"signal_auth_failed": "信令密码错误，检查 password", "auth_failed": "房间认证失败",
-		"invalid_token": "房间 token 错误，检查 token", "signal_backpressure": "信令消息拥塞",
-		"worker_upgrade_required": "信令服务器版本过旧，需更新 Worker",
-		"peer_identity_mismatch":  "对端身份校验失败", "protocol_mismatch": "连接协议不兼容",
-		"transport_limit": "对端连接数已达上限", "no_ipv6": "没有可用的 IPv6 地址",
-		"ice_network_adapter_missing": "缺少网络适配", "ice_path_failed": "路径未连通",
-		"fixed_path_failed": "固定入口未连通", "fixed_relay_conflict": "固定入口与仅中继要求冲突",
-		"relay_unavailable": "没有可用的中继服务器", "relay_credentials_unavailable": "中继凭据未就绪",
-		"turn_request_timeout": "申请中继凭据超时", "service_refused": "拒绝连接",
-		"service_timeout": "连接超时", "service_unavailable": "不可用",
-		"session_open_timeout": "建立会话超时", "session_expired": "会话已过期",
-		"session_limit": "会话数已达上限", "session_closed": "会话已关闭",
-		"session_canceled": "会话已取消", "session_transport_interrupted": "会话传输中断",
-		"mapping_not_authorized": "映射未获确认", "stale_generation": "连接状态已更新，等待同步",
-		"invalid_handshake": "握手失败", "invalid_session_state": "会话状态不一致",
-	}
-	return causes[f.Code]
+	return core.ExplainFault(f.Code, "").Title
 }
 
 func logDetail(f *core.Fault) string {
@@ -177,7 +155,11 @@ func logDetail(f *core.Fault) string {
 }
 
 func logFault(f *core.Fault) string {
-	return logDetail(f)
+	detail := logDetail(f)
+	if f == nil {
+		return detail
+	}
+	return detail + "; " + logText(core.ExplainFault(f.Code, "").Hint)
 }
 
 func logAppendField(line, name, value string) string {

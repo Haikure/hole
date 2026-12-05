@@ -457,9 +457,7 @@ func (c *iceCoordinator) connect(r Request, applied *Request, epoch uint64) (err
 			if response.Body != nil {
 				response.Body.Close()
 			}
-			if response.StatusCode == 401 || response.StatusCode == 403 {
-				return &Fault{Code: "signal_auth_failed", Message: "协调服务密码不匹配"}, false
-			}
+			return signalHandshakeFault(response.StatusCode), false
 		}
 		return err, false
 	}

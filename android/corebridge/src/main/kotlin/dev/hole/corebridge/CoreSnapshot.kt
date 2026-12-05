@@ -25,6 +25,8 @@ data class MappingSnapshot(
     val readBytes: String = "0", val writtenBytes: String = "0", val replayBytes: String = "0",
     val error: String? = null,
     val profile: String = "",
+    val fault: CoreFault? = null,
+    val listenerFault: CoreFault? = null,
 )
 
 data class PeerSnapshot(
@@ -49,6 +51,7 @@ data class PeerSnapshot(
     val bandwidth: BandwidthSnapshot? = null,
     // Bounded structured round summaries, retained across relay fallback.
     val punchDiagnostics: List<String> = emptyList(),
+    val fault: CoreFault? = null,
 ) {
     companion object {
         fun fromJson(j: JSONObject): PeerSnapshot = PeerSnapshot(
@@ -71,6 +74,7 @@ data class PeerSnapshot(
             droppedDatagrams = j.optString("dropped_datagrams", "0"), retryCount = j.optString("retry_count", "0"), relayState = j.optString("relay_state"),
             leaseUntil = j.optString("lease_until", "0"), turnExpiresAt = j.optString("turn_expires_at", "0"),
             errorCode = j.optJSONObject("error")?.optString("code"), errorMessage = j.optJSONObject("error")?.optString("message"),
+            fault = CoreFault.fromJson(j.optJSONObject("error")),
             relaySide = j.optString("relay_side"), relayPolicy = j.optString("relay_policy"),
             relayOrder = j.optJSONArray("relay_order")?.let { array -> List(array.length()) { array.optString(it) } }.orEmpty(),
             peerRelayOrder = j.optJSONArray("peer_relay_order")?.let { array -> List(array.length()) { array.optString(it) } }.orEmpty(),
@@ -139,6 +143,7 @@ data class CoreSnapshot(
     val networkBinding: Boolean = false,
     val peers: List<PeerSnapshot> = emptyList(),
     val voice: VoiceSnapshot = VoiceSnapshot(),
+    val fault: CoreFault? = null,
 ) {
     val tcpSessions: Long get() = mappings.sumOf { it.tcpSessions }
     val udpSessions: Long get() = mappings.sumOf { it.udpSessions }
@@ -168,6 +173,8 @@ data class CoreSnapshot(
                     writtenBytes = item.optString("written_bytes", item.optString("tcp_written_bytes", "0")),
                     replayBytes = item.optString("replay_bytes", "0"),
                     error = item.optJSONObject("error")?.optString("message"),
+                    fault = CoreFault.fromJson(item.optJSONObject("error")),
+                    listenerFault = CoreFault.fromJson(item.optJSONObject("listener")?.optJSONObject("error")),
                     profile = item.optString("profile"),
                 )
             }
@@ -193,6 +200,7 @@ data class CoreSnapshot(
                 consumeCount = consume,
                 errorCode = error?.optString("code"),
                 errorMessage = error?.optString("message"),
+                fault = CoreFault.fromJson(error),
                 generation = json.optString("generation", "0"),
                 transportGeneration = json.optString("transport_generation", "0"),
                 networkChanges = json.optString("network_changes", "0"),

@@ -140,8 +140,8 @@ func TestICEFailedKeepsRawDiagnosticAndFriendlySnapshot(t *testing.T) {
 	a.diagnostics = newICEDiagnostics(ctx, a.ready, Config{TURN: TURNConfig{Credential: "old-credential"}}, c.emit)
 	p.pending = a
 	p.failed(a, errors.New("dial tcp 127.0.0.1:3478: connection refused old-credential"))
-	if p.stats.Error == nil || p.stats.Error.Code != "ice_path_failed" || strings.Contains(p.stats.Error.Message, "connection refused") {
-		t.Fatal("普通快照提示改变", p.stats.Error)
+	if p.stats.Error == nil || p.stats.Error.Code != "ice_path_failed" || !strings.Contains(p.stats.Error.Message, "connection refused") || strings.Contains(p.stats.Error.Message, "old-credential") {
+		t.Fatal("快照缺少原始原因或泄露凭据", p.stats.Error)
 	}
 	diagnostic, transport := <-events, <-events
 	if diagnostic.Kind != "log" || diagnostic.Error == nil || diagnostic.Error.Code != "network_error" || !strings.Contains(diagnostic.Error.Message, "connection refused") || strings.Contains(diagnostic.Error.Message, "old-credential") {

@@ -93,6 +93,7 @@ type peerAuthState struct {
 	responder          *cpace.Responder
 	key                []byte
 	confirmed          bool
+	failure            *Fault
 	created, sent      time.Time
 	last               *peerAuthMessage
 	sequence, received uint64
@@ -138,6 +139,7 @@ type peerAuthentication struct {
 	starts    int
 	resync    bool
 	revision  uint64
+	lastFault string
 }
 
 func newPeerAuthentication(c *iceCoordinator) *peerAuthentication {
@@ -377,6 +379,7 @@ func (a *peerAuthentication) receive(m *peerAuthMessage) error {
 	// A malformed new hello must not erase an already authenticated session:
 	// live transport bindings may still refer to that state and its key.
 	if err != nil && s != nil && !s.confirmed {
+		s.failure = &Fault{Code: "peer_auth_failed", Message: "房间密码或端到端身份认证不一致"}
 		s.last = nil
 		s.initiator = nil
 		s.responder = nil
@@ -384,6 +387,7 @@ func (a *peerAuthentication) receive(m *peerAuthMessage) error {
 	}
 	var pending []iceSignalMessage
 	if completed {
+		s.failure = nil
 		// Reauthentication rotates keys, not the signed identity's revision
 		// history. Admissions during the exchange may have advanced it.
 		if previous := s.previous; previous != nil {
@@ -439,6 +443,36 @@ func (a *peerAuthentication) synchronize() {
 		a.resync = true
 		a.mu.Unlock()
 	}
+}
+
+// Admission can fail before an icePeer exists. Keep that failure visible to
+// snapshot-only hosts, without creating a transport or marking the engine dead.
+// The existing bounded pending queue owns its lifetime: admission, revocation
+// and expiry remove the notice along with the pending request.
+func (a *peerAuthentication) pendingFault(now time.Time) *Fault {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var fault *Fault
+	device, selected := "", ""
+	for key, m := range a.pending {
+		s := a.states[peerAuthIdentity{m.PeerDevice, m.PeerRuntimeID, m.PeerFingerprint}]
+		if s.authenticated() != nil {
+			continue
+		}
+		var current *Fault
+		if s != nil {
+			current = s.failure
+		}
+		if current == nil && now.Sub(a.pendingAt[key]) >= peerAuthTimeout {
+			current = &Fault{Code: "peer_auth_timeout", Message: "等待对端完成身份认证超时"}
+		}
+		if current != nil && (fault == nil || m.PeerDevice < device || m.PeerDevice == device && key < selected) {
+			copy := *current
+			copy.Message = "设备 " + m.PeerDevice + "：" + copy.Message
+			fault, device, selected = &copy, m.PeerDevice, key
+		}
+	}
+	return fault
 }
 
 func (a *peerAuthentication) enqueue(m iceSignalMessage) {
@@ -548,6 +582,20 @@ func (a *peerAuthentication) retry(now time.Time) {
 		a.enqueue(m)
 	}
 	a.synchronize()
+	// Timeout may have no incoming packet/event. Wake event-driven hosts when
+	// the pending failure changes so their snapshot reflects it too.
+	fault := a.pendingFault(now)
+	key := ""
+	if fault != nil {
+		key = fault.Error()
+	}
+	a.mu.Lock()
+	changed := key != a.lastFault
+	a.lastFault = key
+	a.mu.Unlock()
+	if changed && a.owner.emit != nil {
+		a.owner.emit(Event{Kind: "transport", State: "changed", Error: fault})
+	}
 }
 
 func (a *peerAuthentication) resumed() {

@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -197,5 +198,14 @@ func TestFacadeStrictRequests(t *testing.T) {
 		if !json.Valid([]byte(err.Error())) {
 			t.Fatal("exception is not structured JSON:", err)
 		}
+	}
+}
+
+func TestBridgeFaultCarriesAdviceWithoutChangingDiagnostics(t *testing.T) {
+	original := &core.Fault{Code: "peer_auth_failed", Message: "设备 peer：认证未完成"}
+	err := bridgeError(fmt.Errorf("wrapped: %w", original))
+	var fault map[string]string
+	if json.Unmarshal([]byte(err.Error()), &fault) != nil || fault["code"] != original.Code || fault["message"] != original.Message || fault["title"] == "" || fault["hint"] == "" {
+		t.Fatal("bridge dropped error advice or changed diagnostics", err)
 	}
 }

@@ -827,6 +827,14 @@ func (r *cliReporter) peerWithPresence(p core.PeerTransportSnapshot, presence cl
 }
 
 func (r *cliReporter) snapshot(s core.Snapshot) {
+	if s.RunRequested && s.Error != nil && (s.Error.Code == "peer_auth_failed" || s.Error.Code == "peer_auth_timeout") {
+		func() {
+			defer r.logScope(logEventContext(core.Event{Kind: "transport", State: "error", Error: s.Error}))()
+			r.once("authentication", logLevelError, logCause(s.Error)+" ("+logFault(s.Error)+")")
+		}()
+	} else {
+		delete(r.messages, "authentication")
+	}
 	if !s.Configured {
 		return
 	}

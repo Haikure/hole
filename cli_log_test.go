@@ -61,6 +61,22 @@ func TestCLILogFormatAndCauseRules(t *testing.T) {
 	}
 }
 
+func TestCLIFaultKeepsRawCauseAndActionableAdvice(t *testing.T) {
+	r, output := testReporter(t)
+	r.event(core.Event{Kind: "signal", State: "reconnecting", Error: &core.Fault{Code: "network_dns_failed", Message: "lookup signal.invalid: no such host\n"}})
+	text := output.String()
+	if !strings.Contains(text, "network_dns_failed: lookup signal.invalid: no such host\\n") || !strings.Contains(text, "DNS") || strings.Count(text, "\n") != 2 {
+		t.Fatal("raw error or actionable advice lost, or line escaping changed", text)
+	}
+	output.Reset()
+	snapshot := core.Snapshot{RunRequested: true, SignalState: "joined", Error: &core.Fault{Code: "peer_auth_failed", Message: "设备 peer：认证未完成"}}
+	r.snapshot(snapshot)
+	r.snapshot(snapshot)
+	if strings.Count(output.String(), "peer_auth_failed") != 1 || !strings.Contains(output.String(), "房间密码") || strings.Contains(output.String(), "hole 已停止") {
+		t.Fatal("pre-transport authentication failure was lost, repeated or stopped the engine", output)
+	}
+}
+
 func TestCLIPeerRelayPathShowsTheNode(t *testing.T) {
 	r, output := testReporter(t)
 	p := core.PeerTransportSnapshot{PeerID: "peer", TransportID: "peer-relay-1", Profile: core.ProfileICE, Phase: "peer_relay", State: "connecting"}
@@ -666,7 +682,7 @@ func TestCLIDelegatedOutageEscalatesWhenLastConnectionIsLost(t *testing.T) {
 	s.PeerTransports, s.Room = nil, testCLIRoom(t, `{"groups":[{"members":["desktop"],"signaling":["desktop"]}]}`)
 	r.followEvent(core.Event{Kind: "room", State: "changed"}, s)
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) < 2 || !strings.HasSuffix(lines[len(lines)-2], "ERROR 信令断开原因: network_error: EOF") || !strings.HasSuffix(lines[len(lines)-1], "ERROR 信令连接断开") {
+	if len(lines) < 2 || !strings.Contains(lines[len(lines)-2], "ERROR 信令断开原因: network_error: EOF;") || !strings.HasSuffix(lines[len(lines)-1], "ERROR 信令连接断开") {
 		t.Fatal("last connection loss did not escalate with its cause", output)
 	}
 	output.Reset()

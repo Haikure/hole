@@ -21,9 +21,9 @@ func serviceSessionFault(err error, target string, resume bool) *Fault {
 		switch {
 		case errors.Is(err, context.Canceled):
 			code = "session_canceled"
-		case errors.Is(err, syscall.ECONNREFUSED):
+		case isSocketError(err, syscall.ECONNREFUSED):
 			code = "service_refused"
-		case errors.As(err, &network) && network.Timeout():
+		case isSocketError(err, syscall.ETIMEDOUT), errors.As(err, &network) && network.Timeout():
 			code = "service_timeout"
 		}
 	}

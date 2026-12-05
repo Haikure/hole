@@ -42,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.json.JSONObject
 
 /** One engine, one serialized command loop; Activity lifetime never owns a run. */
 @OptIn(FlowPreview::class)
@@ -282,7 +281,10 @@ open class EngineService : Service() {
 
     private fun describeFault(failure: Throwable): String {
         val raw = failure.message ?: "核心命令执行失败"
-        val message = runCatching { JSONObject(raw).optString("message").ifEmpty { raw } }.getOrDefault(raw)
+        val fault = dev.hole.corebridge.CoreFault.fromException(failure)
+        val message = fault?.let {
+            listOf(it.description(), it.message).filter { text -> text.isNotBlank() }.distinct().joinToString("\n")
+        } ?: raw
         return redactDiagnostic(message, secrets)
     }
 

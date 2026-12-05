@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.hole.app.ConfigUiState
 import dev.hole.corebridge.CoreSnapshot
+import dev.hole.corebridge.CoreFault
 
 @Composable
 fun HomeScreen(
@@ -62,7 +63,9 @@ fun HomeScreen(
             if (configState.config.connection.serverUrl.isBlank()) item {
                 HoleButton("配置连接", { onNavigate("connection-settings") }, Modifier.fillMaxWidth())
             }
-            listOfNotNull(fixedConnectionIssue(snapshot.errorCode), snapshot.errorMessage, configState.lastError, commandError).distinct().forEach { error ->
+            val fault = snapshot.fault ?: snapshot.errorCode?.let { CoreFault(it, snapshot.errorMessage.orEmpty()) }
+            if (fault != null) item { ConnectionFaultNotice(fault) }
+            listOfNotNull(configState.lastError, commandError).distinct().forEach { error ->
                 item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
         }

@@ -612,6 +612,12 @@ func (e *Engine) Snapshot() Snapshot {
 	activeMappings := map[string]bool{}
 	if coordinator != nil {
 		s.PeerTransports = coordinator.snapshot()
+		if s.Error == nil && coordinator.auth != nil {
+			s.Error = coordinator.auth.pendingFault(time.Now())
+			if s.Error != nil {
+				s.Error.Message = redact(s.Error.Message, redactConfig)
+			}
+		}
 		if coordinator.room != nil {
 			room := coordinator.room.snapshot()
 			s.Room = &room

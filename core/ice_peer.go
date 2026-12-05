@@ -682,11 +682,17 @@ func (p *icePeer) failed(a *iceAttempt, err error) {
 		return
 	}
 	fault := classifyError(err)
-	if fault.Code == "network_error" {
-		fault = &Fault{Code: "ice_path_failed", Message: "当前网络路径尚未连通，正在尝试下一条路径"}
+	switch fault.Code {
+	case "network_error", "network_dns_failed", "network_timeout", "network_unreachable", "connection_refused", "connection_closed", "tls_certificate_invalid":
+		fault = &Fault{Code: "ice_path_failed", Message: "当前网络路径尚未连通：" + detail}
 		if a.ready.Profile == ProfileFixed {
-			fault = &Fault{Code: "fixed_path_failed", Message: "固定入口 " + a.ready.FixedEndpoint + " 连接失败：" + err.Error()}
+			fault = &Fault{Code: "fixed_path_failed", Message: "固定入口 " + a.ready.FixedEndpoint + " 连接失败：" + detail}
 		}
+	}
+	if a.diagnostics != nil {
+		fault.Message = a.diagnostics.redact(fault.Message)
+	} else {
+		fault.Message = redact(fault.Message, p.coordinator.request().Config)
 	}
 	p.mu.Lock()
 	if p.pending != a {

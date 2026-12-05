@@ -1,11 +1,9 @@
 package core
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
-	"syscall"
 )
 
 const APIVersion = 1
@@ -121,19 +119,6 @@ type Snapshot struct {
 // CoreVersion and CoreBuildID are injected by release builds.
 var CoreVersion = "1.1.0-dev"
 var CoreBuildID = "development"
-
-func classifyError(err error) *Fault {
-	var fault *Fault
-	if errors.As(err, &fault) {
-		copy := *fault
-		return &copy
-	}
-	code := "network_error"
-	if errors.Is(err, syscall.EADDRINUSE) {
-		code = "address_in_use"
-	}
-	return &Fault{Code: code, Message: err.Error()}
-}
 
 func redact(text string, cfg Config) string {
 	for _, secret := range []string{cfg.Password, cfg.Token, cfg.TURN.Credential, cfg.TURN.Username} {

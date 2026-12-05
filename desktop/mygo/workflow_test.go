@@ -207,6 +207,9 @@ func TestConnectionHelpUsesFaultScopeAndCurrentState(t *testing.T) {
 		{"network_error", "signal", "暂时无法连接信令服务器", "settings"},
 		{"network_error", "peer", "设备或服务网络连接失败", "diagnostics"},
 		{"unknown_fault", "peer", "连接出现问题", "logs"},
+		{"peer_auth_failed", "peer", "对端认证未通过", "settings"},
+		{"network_dns_failed", "signal", "无法解析服务器地址", "network"},
+		{"fixed_path_failed", "peer", "固定入口连接失败", "network"},
 	} {
 		h := explainFault(&core.Fault{Code: tc.code, Message: "original detail"}, tc.scope)
 		if h.Title != tc.title || h.Action != tc.action || h.Raw != "original detail" {
@@ -221,5 +224,16 @@ func TestConnectionHelpUsesFaultScopeAndCurrentState(t *testing.T) {
 	s.Error = &core.Fault{Code: "network_error"}
 	if connectionProblem(s).Title != "" {
 		t.Fatal("stopped connection displayed a stale failure")
+	}
+}
+
+func TestCommandErrorTextDecodesBridgeFaultAndKeepsContext(t *testing.T) {
+	raw := `应用失败，仍保留原配置：{"code":"invalid_config","message":"provide[0].service.port 无效"}`
+	got := commandErrorText(raw)
+	if !strings.HasPrefix(got, "应用失败，仍保留原配置：") || !strings.Contains(got, "invalid_config: provide[0].service.port 无效") || !strings.Contains(got, "请按原始错误修正配置") || strings.Contains(got, `"message"`) {
+		t.Fatal(got)
+	}
+	if commandErrorText("plain failure") != "plain failure" {
+		t.Fatal("unstructured error was replaced")
 	}
 }

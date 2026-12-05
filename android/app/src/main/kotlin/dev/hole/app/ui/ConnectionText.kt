@@ -7,7 +7,7 @@ import dev.hole.corebridge.PeerSnapshot
 fun connectionTitle(s: CoreSnapshot): String = when {
     !s.runRequested -> "连接已停止"
     s.mappings.any { it.state == "active" } || s.peers.any { it.state in setOf("active", "switching") } -> "转发连接正常"
-    s.errorCode in setOf("signal_auth_failed", "invalid_token", "protocol_mismatch", "worker_upgrade_required", "invalid_config", "insecure_signal", "fixed_relay_conflict") -> "连接需要处理"
+    s.fault?.severity == "error" || s.errorCode in setOf("signal_auth_failed", "invalid_token", "peer_auth_failed", "peer_auth_timeout", "protocol_mismatch", "worker_upgrade_required", "invalid_config", "insecure_signal", "fixed_relay_conflict") -> "连接需要处理"
     s.signalState in setOf("joined", "delegated") && s.mappings.isEmpty() -> "已就绪，尚未启用服务"
     s.signalState in setOf("joined", "delegated") && s.peers.isEmpty() -> "等待对端设备"
     s.peers.any { it.state == "reconnecting" } || s.engineState == "recovering" -> "正在恢复连接"
@@ -15,7 +15,8 @@ fun connectionTitle(s: CoreSnapshot): String = when {
 }
 fun configurationText(s: CoreSnapshot, config: ConfigUiState): String = when {
     !s.runRequested -> "设置已保存，开启连接后使用"
-    s.errorCode != null -> "设置尚未生效，请检查连接提示"
+    s.errorCode in setOf("invalid_config", "insecure_signal", "fixed_relay_conflict") -> "设置尚未生效，请检查连接提示"
+    s.errorCode != null && s.signalState in setOf("joined", "delegated") -> "设置已应用，请检查连接提示"
     s.signalState in setOf("joined", "delegated") -> "当前启用的设置已生效"
     else -> "正在应用设置并加入房间"
 }
@@ -111,13 +112,14 @@ fun candidateLabel(type: String): String = when (type) {
 fun connectionIssue(code: String?): String = when (code) {
     "signal_auth_failed" -> "协调服务密码不匹配，请检查“信令密码”。"
     "invalid_token" -> "房间密码不匹配，请与对端使用相同的房间密码。"
+    "peer_auth_failed", "auth_failed" -> "对端认证未通过，请核对两端房间、房间密码及客户端版本。"
     "no_network" -> "当前没有可用网络，恢复网络后会自动重试。"
     "network_dns_failed" -> "当前网络未能解析服务器地址，请检查 DNS 或切换网络。"
     "address_in_use" -> "本地监听端口已被占用，请修改该服务的端口。"
     "worker_upgrade_required" -> "协调服务尚未支持当前协议，请更新 Worker。"
     "protocol_mismatch" -> "双方传输协议不一致，请同步更新共享核心，并检查 Worker 版本和连接设置。"
     "peer_identity_mismatch" -> "对端身份校验没有通过，请核对设备与协调服务配置。"
-    "relay_unavailable", "turn_rate_limited" -> "中继暂未就绪；设备仍会优先尝试直连。"
+    "relay_unavailable", "turn_rate_limited" -> "中继暂未就绪，核心会按当前连接策略继续尝试。"
     "service_unavailable" -> "目标服务未响应，请检查提供端的服务地址、端口及运行状态。"
     "insecure_signal" -> "ICE 默认使用 wss://。本地 ws:// 测试需在连接方式中显式开启。"
     "ice_path_failed" -> "此路径未连通，正在尝试其他直连或中继路径。"

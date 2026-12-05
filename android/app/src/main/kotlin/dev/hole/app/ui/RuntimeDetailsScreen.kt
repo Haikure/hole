@@ -116,7 +116,9 @@ fun RuntimeDetailsScreen(
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            listOfNotNull(commandError, fixedConnectionIssue(snapshot.errorCode), snapshot.errorMessage).distinct().forEach { error ->
+            val fault = snapshot.fault ?: snapshot.errorCode?.let { dev.hole.corebridge.CoreFault(it, snapshot.errorMessage.orEmpty()) }
+            if (fault != null) item { ConnectionFaultNotice(fault) }
+            listOfNotNull(commandError).forEach { error ->
                 item { Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
             }
             if ((tab == "devices" && peers.isEmpty()) || (tab == "services" && mappings.isEmpty())) item {
@@ -157,7 +159,9 @@ fun RuntimeDetailsScreen(
                 InspectionValue("TCP / UDP", "${mapping.tcpSessions} / ${mapping.udpSessions}")
                 InspectionValue("上行 / 下行", "${formatBytes(mapping.readBytes)} / ${formatBytes(mapping.writtenBytes)}")
                 InspectionValue("待确认数据", formatBytes(mapping.replayBytes))
-                mapping.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val faults = listOfNotNull(mapping.listenerFault, mapping.fault).distinct()
+                faults.forEach { ConnectionFaultNotice(it) }
+                if (faults.isEmpty()) mapping.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
     }

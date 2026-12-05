@@ -76,6 +76,22 @@ func run(ctx context.Context, data []byte) error {
 
 ## 日志与事件
 
+快照、事件和命令返回的错误 JSON 使用同一组字段：
+
+| 字段 | 用途 |
+| --- | --- |
+| `code` | 稳定的错误分类，用于诊断与兼容处理 |
+| `message` | 脱敏后的原始原因，保留地址、HTTP 状态等排障信息 |
+| `title`、`hint` | 中文原因与处理建议，由共享核心生成 |
+| `severity` | 提示级别：`error`、`warning` 或 `info` |
+| `action` | 建议入口：`settings`、`network`、`services`、`diagnostics` 或 `logs` |
+
+提示级别不决定是否重试，重试与连接状态以快照为准。旧宿主可忽略新增字段；未知错误仍保留代码和原始原因。
+
+DNS、连接超时、拒绝连接、网络不可达与证书错误分别分类，信令 HTTP 失败保留状态码，不展示响应正文。
+
+尚未建立设备通道的认证失败和超时也会进入快照；认证完成或待处理连接撤销、过期后清除。
+
 底层 ICE / TURN 诊断使用 `kind=log`，附带设备、阶段和传输代次：
 
 | 字段 / 限额 | 说明 |
@@ -85,7 +101,7 @@ func run(ctx context.Context, data []byte) error {
 | 每次尝试 64 条 | 超出后给出省略提示；最终失败原因另行保留 |
 
 核心处理配置、TURN 和 ICE 中的已知凭据后发布诊断；不启用报文级 info/debug/trace 日志。
-CLI 普通状态行保留原文，底层诊断只在 `-debug` 下展示。输出选项见 [CLI 日志](../README.md#cli-日志)。
+CLI 错误行保留代码和原始原因，并附带处理建议；额外底层日志只在 `-debug` 下展示。输出选项见 [CLI 日志](../README.md#cli-日志)。
 
 ## 网络与诊断
 

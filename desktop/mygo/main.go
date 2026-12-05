@@ -169,7 +169,7 @@ func main() {
 		app.loadPreferences()
 		if request, err := startRequest(app.configText); err == nil {
 			if err = app.engine.ApplyConfig(request); err != nil {
-				app.configError, app.configNoticeKind = err.Error(), "error"
+				app.configError, app.configNoticeKind = commandErrorText(err.Error()), "error"
 			}
 		} else {
 			app.configError, app.configNoticeKind = err.Error(), "error"
@@ -650,6 +650,7 @@ func (a *desktopApp) refresh() {
 }
 
 func (a *desktopApp) setToast(s string) {
+	s = commandErrorText(s)
 	win := a.win
 	if win != nil && !win.IsDestroyed() {
 		win.Update(func() { a.toast = s })

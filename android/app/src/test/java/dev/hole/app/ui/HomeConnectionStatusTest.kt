@@ -6,6 +6,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.hole.app.config.ThemeMode
 import dev.hole.corebridge.CoreSnapshot
+import dev.hole.corebridge.CoreFault
 import dev.hole.corebridge.MappingSnapshot
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -30,6 +31,9 @@ class HomeConnectionStatusTest {
         assertEquals(HomeConnectionPhase.RECONNECTING, homeConnectionPhase(running.copy(signalState = "reconnecting")))
         assertEquals(HomeConnectionPhase.OFFLINE, homeConnectionPhase(running.copy(runRequested = false)))
         assertEquals(HomeConnectionPhase.ERROR, homeConnectionPhase(running.copy(signalState = "error")))
+        val auth = CoreFault("peer_auth_failed", "authentication failed", severity = "error")
+        assertEquals(HomeConnectionPhase.ERROR, homeConnectionPhase(running.copy(fault = auth)))
+        assertEquals(HomeConnectionPhase.OFFLINE, homeConnectionPhase(running.copy(fault = auth, runRequested = false)))
         assertEquals(HomeConnectionPhase.WAITING_NETWORK, homeConnectionPhase(running.copy(engineState = "recovering")))
         assertEquals(HomeConnectionPhase.STOPPING, homeConnectionPhase(running.copy(runRequested = false, engineState = "stopping")))
     }
