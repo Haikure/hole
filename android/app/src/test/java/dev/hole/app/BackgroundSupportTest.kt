@@ -60,6 +60,36 @@ class BackgroundSupportTest {
             holder.close()
         }
     }
+    @Test fun sessionLockRetainsIdleSessionsAndReleasesAtSessionEndOrStop() {
+        val holder = SessionWakeLock(context)
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        try {
+            holder.update(true, 0)
+            holder.update(false, 1)
+            assertFalse(lock.isHeld)
+            holder.update(true, 1)
+            assertTrue(lock.isHeld)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
+            assertTrue(lock.isHeld)
+            repeat(20) { holder.update(true, 2) }
+            holder.update(true, 1)
+            assertEquals(1, shadowOf(lock).timesHeld)
+            assertTrue(lock.isHeld)
+            holder.update(true, 0)
+            assertFalse(lock.isHeld)
+            holder.update(true, 1)
+            assertTrue(lock.isHeld)
+            holder.update(false, 1)
+            assertFalse(lock.isHeld)
+            holder.update(true, 1)
+            assertTrue(lock.isHeld)
+        } finally {
+            holder.close()
+        }
+        assertFalse(lock.isHeld)
+        holder.update(true, 1)
+        assertFalse(lock.isHeld)
+    }
     @Test fun stoppedIntentAndOptOutNeverAutoStartOnBootOrUpgrade() {
         val store = RunStateStore(context)
         val receiver = ResumeReceiver()

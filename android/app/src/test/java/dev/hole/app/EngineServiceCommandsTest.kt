@@ -11,6 +11,7 @@ import dev.hole.app.config.ProvideEntry
 import dev.hole.app.config.StoredConfig
 import dev.hole.corebridge.CoreController
 import dev.hole.corebridge.CoreSnapshot
+import dev.hole.corebridge.MappingSnapshot
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,6 +29,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowPowerManager
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -117,6 +119,35 @@ class EngineServiceCommandsTest {
             until { !FixtureEngineService.core.telemetry.last() }
             assertTrue(FixtureEngineService.core.starts.isEmpty())
             assertEquals(0, FixtureEngineService.core.stops.get())
+        } finally { controller.destroy() }
+    }
+    @Test fun backgroundSessionsHoldWakeLockUntilLastSessionOrStop() {
+        FixtureEngineService.gate.complete(Unit)
+        val controller = Robolectric.buildService(FixtureEngineService::class.java).create()
+        val service = controller.get()
+        val core = FixtureEngineService.core
+        try {
+            service.onStartCommand(Intent().setAction(EngineService.ACTION_START_RUN), 0, 1)
+            until { core.starts.size == 1 && service.state.value.signalState == "joined" }
+            val lock = ShadowPowerManager.getLatestWakeLock()
+            assertFalse(lock.isHeld)
+            val tcp = MappingSnapshot("ssh", "consume", "tcp", "active", tcpSessions = 1)
+            core.snapshots.value = core.snapshots.value.copy(mappings = listOf(tcp), signalState = "delegated")
+            until { lock.isHeld }
+            assertFalse(core.telemetry.last())
+            service.onTaskRemoved(Intent())
+            assertTrue(lock.isHeld)
+            core.snapshots.value = core.snapshots.value.copy(mappings = emptyList())
+            until { !lock.isHeld }
+            val udp = MappingSnapshot("dns", "consume", "udp", "active", udpSessions = 1)
+            core.snapshots.value = core.snapshots.value.copy(mappings = listOf(udp))
+            until { lock.isHeld }
+            service.onStartCommand(Intent().setAction(EngineService.ACTION_STOP_RUN), 0, 2)
+            assertFalse(lock.isHeld)
+            until { core.stops.get() == 1 }
+            core.snapshots.value = core.snapshots.value.copy(runRequested = true, generation = "late", mappings = listOf(tcp))
+            until { service.state.value.generation == "late" }
+            assertFalse(lock.isHeld)
         } finally { controller.destroy() }
     }
     @Test fun coldStartWaitsForCoreButUserStopDoesNotWaitBehindIt() {

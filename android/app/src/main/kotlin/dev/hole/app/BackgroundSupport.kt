@@ -45,6 +45,25 @@ class RecoveryWakeLock(context: Context) : AutoCloseable {
     }
 }
 
+/** Live application sessions need CPU time even while idle; their lifecycle releases the lock. */
+class SessionWakeLock(context: Context) : AutoCloseable {
+    private val wakeLock = context.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hole:active-sessions").apply { setReferenceCounted(false) }
+    private var closed = false
+
+    @Synchronized fun update(runRequested: Boolean, activeSessions: Long) {
+        if (closed) return
+        val active = runRequested && activeSessions > 0
+        if (active && !wakeLock.isHeld) wakeLock.acquire()
+        if (!active && wakeLock.isHeld) wakeLock.release()
+    }
+
+    @Synchronized override fun close() {
+        update(false, 0)
+        closed = true
+    }
+}
+
 /** Only system boot/update events. Explicit user Stop always wins persisted intent. */
 class ResumeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
