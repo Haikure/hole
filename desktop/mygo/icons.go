@@ -36,6 +36,11 @@ var (
 	iconFile     = lineIcon(`<path d="M14 2H5v20h14V7Zm0 0v6h5M8 12h8m-8 4h8"/>`)
 	iconSearch   = lineIcon(`<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>`)
 	iconMoon     = lineIcon(`<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>`)
+	iconNAT      = lineIcon(`<path d="M3 9a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0m-9 3a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/>`)
+	iconMapping  = lineIcon(`<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>`)
+	iconShield   = lineIcon(`<path d="m12 2 8 3v6c0 5-4 8-8 11-4-3-8-6-8-11V5Z"/><path d="m8 12 3 3 5-6"/>`)
+	iconTrend    = lineIcon(`<path d="M3 3v18h18M6 15l5-5 4 3 6-8m-5 0h5v5"/>`)
+	iconSteps    = lineIcon(`<path d="M3 19h6v-6h6V7h6M4 4h.01m5 0h.01m5 0h.01"/>`)
 )
 
 var iconMinecraft = lineIcon(`<g stroke="none"><path fill="#95643f" d="m2 7 10 5v10L2 17Z"/><path fill="#69462f" d="m12 12 10-5v10l-10 5Z"/><path fill="#7cbb48" d="m12 2 10 5-10 5L2 7Z"/><path fill="#579936" d="m2 7 10 5v4l-3-1.5v-2l-3-1.5v2l-4-2Z"/><path fill="#3d752b" d="m12 12 10-5v4l-3 1.5v-1l-3 1.5v2l-4 2Z"/><path fill="#a1d565" d="m8 4 3 1.5-3 1.5L5 5.5Zm6 3 3 1.5-3 1.5L11 8.5Z"/><path fill="#754c32" d="m4 13 2 1v2l-2-1Zm5 4 2 1v2l-2-1Z"/><path fill="#95643f" d="m14 17 2-1v2l-2 1Zm5-3 2-1v2l-2 1Z"/></g>`)

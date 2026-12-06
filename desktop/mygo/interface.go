@@ -22,8 +22,14 @@ func latencyColor(rtt int64, look appearance) ui.Color {
 	}
 }
 
-func paper(look appearance) ui.Color        { return look.colors().Paper }
-func sheet(look appearance) ui.Color        { return look.colors().Surface }
+func paper(look appearance) ui.Color { return look.colors().Paper }
+func sheet(look appearance) ui.Color { return look.colors().Surface }
+func contentSurface(look appearance) ui.Color {
+	if look.dark {
+		return paper(look).Mix(ui.Hex("#000000"), .14)
+	}
+	return sheet(look)
+}
 func hair(look appearance) ui.Color         { return look.colors().Divider }
 func ink(look appearance) ui.Color          { return look.colors().Text }
 func muted(look appearance) ui.Color        { return look.colors().Muted }

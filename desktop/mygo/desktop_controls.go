@@ -44,7 +44,13 @@ func (a *desktopApp) requestOpenConfig() {
 }
 
 func (a *desktopApp) requestQuit() {
+	if a.quitting.Load() {
+		return
+	}
 	if a.configSaving {
+		if a.win != nil {
+			a.win.Show()
+		}
 		a.setToast("配置正在保存，请完成后再退出")
 		return
 	}
@@ -56,6 +62,29 @@ func (a *desktopApp) requestQuit() {
 		return
 	}
 	go a.quit()
+}
+
+func (a *desktopApp) windowClosing(e *mygo.CloseEvent) {
+	// App.Quit closes windows through this same callback. Only an ordinary
+	// window-close request should be intercepted and sent to the tray.
+	if a.quitting.Load() {
+		return
+	}
+	e.PreventDefault()
+	if a.win == nil {
+		return
+	}
+	if a.tray != nil {
+		a.win.Hide()
+		return
+	}
+	a.win.Update(func() {
+		if a.configSaving {
+			a.setToast("配置正在保存，请完成后再退出")
+			return
+		}
+		a.confirm("退出 Hole", "系统托盘不可用。退出将停止连接和语音，未保存的修改将丢失。", func() { go a.quit() })
+	})
 }
 
 func (a *desktopApp) updateTray() {

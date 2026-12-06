@@ -24,12 +24,46 @@ type networkRoute struct {
 }
 
 type routeAnimation struct {
-	appeared, last       time.Time
-	online               bool
-	focus                float32
-	opacity              float32
-	upload, download     float64
-	sendPhase, recvPhase float64
+	appeared, last time.Time
+	online         bool
+	focus          float32
+	opacity        float32
+	sent, received packetStream
+}
+
+type routePacket struct {
+	progress, speed, rate float64
+}
+
+type packetStream struct {
+	packets []routePacket
+	until   float64
+}
+
+// Emission follows current traffic. Every packet already emitted keeps its
+// own speed and lifetime until it reaches the far end of the complete route.
+func (s *packetStream) advance(dt, rate float64, length float32, emit bool) {
+	alive := s.packets[:0]
+	for _, packet := range s.packets {
+		if packet.progress >= 1 {
+			continue
+		}
+		packet.progress = min(1, packet.progress+dt*packet.speed/float64(max(80, length)))
+		alive = append(alive, packet)
+	}
+	s.packets = alive
+	count := packetCount(rate)
+	if !emit || count == 0 {
+		s.until = 0
+		return
+	}
+	speed := 65 + min(105, math.Log10(1+rate)*17)
+	interval := float64(max(80, length)) / speed / float64(count)
+	s.until -= dt
+	for s.until <= 0 {
+		s.packets = append(s.packets, routePacket{speed: speed, rate: rate})
+		s.until += interval
+	}
 }
 
 func cubicPoint(t float32, a, b, c, d ui.Point) ui.Point {
@@ -143,16 +177,14 @@ func (m *routeAnimation) advance(now time.Time, online, reduced bool, emphasis, 
 	}
 	m.focus += (emphasis - m.focus) * float32(blend)
 	m.opacity += (opacity - m.opacity) * float32(blend)
-	m.upload += (rate.Sent - m.upload) * blend
-	m.download += (rate.Received - m.download) * blend
-	if !reduced {
-		m.sendPhase = cycle(m.sendPhase + dt*(65+min(105, math.Log10(1+m.upload)*17))/float64(max(80, length)))
-		m.recvPhase = cycle(m.recvPhase + dt*(65+min(105, math.Log10(1+m.download)*17))/float64(max(80, length)))
-	}
 	progress := max(0, min(1, float32(now.Sub(m.appeared).Seconds()/.95)))
 	if reduced {
+		m.sent, m.received = packetStream{}, packetStream{}
 		return 1
 	}
+	emit := online && progress >= 1
+	m.sent.advance(dt, rate.Sent, length, emit)
+	m.received.advance(dt, rate.Received, length, emit)
 	return 1 - (1-progress)*(1-progress)*(1-progress)
 }
 
@@ -176,22 +208,18 @@ func packetCount(rate float64) int {
 	return 1 + min(2, int(math.Log2(1+rate/65_000)))
 }
 
-func drawRoutePackets(p *ui.Painter, route *networkRoute, phase, rate float64, lane, reveal float32, reverse bool, color ui.Color) {
-	count := packetCount(rate)
-	for i := 0; i < count; i++ {
-		head := float32(cycle(phase + float64(i)/float64(count)))
+func drawRoutePackets(p *ui.Painter, route *networkRoute, packets []routePacket, lane float32, reverse bool, color ui.Color) {
+	for _, packet := range packets {
+		head := float32(packet.progress)
 		if reverse {
 			head = 1 - head
 		}
-		if head > reveal {
-			continue
-		}
-		trail := (28 + min(32, float32(math.Log10(1+rate)*5))) / max(80, route.length)
+		trail := (28 + min(32, float32(math.Log10(1+packet.rate)*5))) / max(80, route.length)
 		tail := max(0, head-trail)
 		if reverse {
-			tail = min(reveal, head+trail)
+			tail = min(1, head+trail)
 		}
-		fade := min(1, min(head/.025, (1-head)/.035))
+		fade := min(1, float32(packet.progress)/.025)
 		color := color.Alpha(fade)
 		var ribbon ui.Path
 		for side := 0; side < 2; side++ {
@@ -341,7 +369,7 @@ func (a *desktopApp) drawNetworkDiagram(c *ui.Context, expanded bool) {
 				key := transportKey(peer)
 				motion := a.routeAnimations[key]
 				if motion == nil {
-					motion = &routeAnimation{appeared: now.Add(time.Duration(i) * 70 * time.Millisecond), last: now, online: routeOnline(peer.State), opacity: 1, sendPhase: cycle(float64(i) * .27), recvPhase: cycle(float64(i)*.19 + .43)}
+					motion = &routeAnimation{appeared: now.Add(time.Duration(i) * 70 * time.Millisecond), last: now, online: routeOnline(peer.State), opacity: 1}
 					a.routeAnimations[key] = motion
 				}
 				selected := a.metricPeerID == peer.PeerID && (a.metricTransportID == "" || a.metricTransportID == peer.TransportID)
@@ -373,10 +401,6 @@ func (a *desktopApp) drawNetworkDiagram(c *ui.Context, expanded bool) {
 					if relay {
 						p.StrokePath(base.Dash(0, 1, 9), .8, col.Alpha(.35))
 					}
-					if !reduced {
-						drawRoutePackets(p, &route, motion.sendPhase, motion.upload, -lane, reveal, false, col)
-						drawRoutePackets(p, &route, motion.recvPhase, motion.download, lane, reveal, true, col.Mix(paper(look), .10))
-					}
 				} else {
 					offset := float32(0)
 					if routePending(peer.State) && !reduced {
@@ -384,7 +408,11 @@ func (a *desktopApp) drawNetworkDiagram(c *ui.Context, expanded bool) {
 					}
 					p.StrokePath(base.Dash(offset, 4, 8), 1.5, col.Alpha(.48))
 				}
-				moving = moving || routeOnline(peer.State) || routePending(peer.State) || reveal < 1 || math.Abs(float64(motion.focus-emphasis)) > .002 || math.Abs(float64(motion.opacity-opacity)) > .002
+				if !reduced {
+					drawRoutePackets(p, &route, motion.sent.packets, -lane, false, col)
+					drawRoutePackets(p, &route, motion.received.packets, lane, true, col.Mix(paper(look), .10))
+				}
+				moving = moving || routeOnline(peer.State) || routePending(peer.State) || len(motion.sent.packets)+len(motion.received.packets) > 0 || reveal < 1 || math.Abs(float64(motion.focus-emphasis)) > .002 || math.Abs(float64(motion.opacity-opacity)) > .002
 				endpoints = append(endpoints, endpoint{peer, route, motion, col, reveal, motion.opacity, relayIndex})
 			}
 			for index, node := range endpoints {
@@ -418,11 +446,12 @@ func (a *desktopApp) drawNetworkDiagram(c *ui.Context, expanded bool) {
 				diagramDisc(p, end, 14+motion.focus*2, col.Alpha(.14))
 				diagramDisc(p, end, 11, paper(look))
 				p.Icon(a.deviceIcon(peer.PeerID, peer.Platform), ui.Rect{X: end.X - 8, Y: end.Y - 8, W: 16, H: 16}, col)
-				if !reduced && packetCount(motion.upload) > 0 {
-					arrival := float32(cycle(motion.sendPhase * float64(packetCount(motion.upload))))
-					if arrival < .22 {
-						pulse := arrival / .22
-						diagramRing(p, end, 10+pulse*14, 1.25*(1-pulse), 0, 1, col.Alpha((1-pulse)*.5))
+				if !reduced {
+					for _, packet := range motion.sent.packets {
+						if packet.progress >= .82 {
+							pulse := float32((packet.progress - .82) / .18)
+							diagramRing(p, end, 10+pulse*14, 1.25*(1-pulse), 0, 1, col.Alpha((1-pulse)*.5))
+						}
 					}
 				}
 				if motion.focus > .01 {

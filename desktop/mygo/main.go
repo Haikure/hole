@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -73,9 +74,12 @@ type desktopApp struct {
 	audioMuted        bool
 	audioDesired      bool
 	busy              bool
+	quitting          atomic.Bool
 	preview           bool
 	boardFocus        string
-	history           []trafficSample
+	history           []trafficFrame
+	trafficPeer       string
+	trafficScales     map[string]float64
 	previousPeers     map[string]peerCounters
 	sampleTime        time.Time
 	peerLatencies     map[string][]int64
@@ -112,7 +116,7 @@ type desktopApp struct {
 func main() {
 	preview := flag.Bool("preview", false, "show the UI with sample connection data")
 	screenshot := flag.String("screenshot", "", "render a UI preview PNG and exit")
-	screenshotPage := flag.String("screenshot-page", "home", "home, map, traffic, services, devices, diagnostics, voice, settings, appearance, punch or logs")
+	screenshotPage := flag.String("screenshot-page", "home", "home, hero, map, traffic, services, devices, diagnostics, voice, settings, appearance, punch or logs")
 	screenshotDark := flag.Bool("screenshot-dark", false, "render the dark appearance")
 	screenshotTheme := flag.String("screenshot-theme", "paper", "paper, nord, everforest or catppuccin")
 	screenshotEmpty := flag.Bool("screenshot-empty", false, "render the unconfigured state")
@@ -159,7 +163,7 @@ func main() {
 			app.page = pageLogs
 		case "punch":
 			app.openPunch("preview-laptop")
-		case "map", "traffic", "devices", "diagnostics", "voice":
+		case "hero", "map", "traffic", "devices", "diagnostics", "voice":
 			app.boardFocus = *screenshotPage
 		}
 	} else {
@@ -188,20 +192,7 @@ func main() {
 			Title: "Hole", Width: 1260, Height: 850, MinWidth: 900, MinHeight: 620,
 			BackgroundColor: "#F6F5F1", Content: ui.View(app.view),
 		})
-		app.win.OnClose(func(e *mygo.CloseEvent) {
-			e.PreventDefault()
-			if app.tray != nil {
-				app.win.Hide()
-			} else {
-				app.win.Update(func() {
-					if app.configSaving {
-						app.setToast("配置正在保存，请完成后再退出")
-						return
-					}
-					app.confirm("退出 Hole", "系统托盘不可用。退出将停止连接和语音，未保存的修改将丢失。", func() { go app.quit() })
-				})
-			}
-		})
+		app.win.OnClose(app.windowClosing)
 		mygo.GlobalShortcut.Register("CmdOrCtrl+Shift+Space", func() { app.win.Show() })
 		if !*preview {
 			app.installTray()
@@ -347,6 +338,9 @@ func (a *desktopApp) toggleConnection(text string) {
 }
 
 func (a *desktopApp) quit() {
+	if !a.quitting.CompareAndSwap(false, true) {
+		return
+	}
 	a.mu.Lock()
 	a.resumeRequest = a.resumeOnOpen && a.snapshot.RunRequested
 	a.audioDesired = false

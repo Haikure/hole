@@ -44,6 +44,7 @@ func (a *desktopApp) recordSnapshot(s core.Snapshot, now time.Time) {
 	}
 	next := make(map[string]peerCounters, len(s.PeerTransports))
 	nextRates := make(map[string]trafficSample, len(s.PeerTransports))
+	peerRates := make(map[string]trafficSample, len(s.PeerTransports))
 	var sample trafficSample
 	nextLatencies := make(map[string][]int64, len(s.PeerTransports))
 	for _, p := range s.PeerTransports {
@@ -63,6 +64,10 @@ func (a *desktopApp) recordSnapshot(s core.Snapshot, now time.Time) {
 		nextRates[key] = rate
 		sample.Sent += rate.Sent
 		sample.Received += rate.Received
+		total := peerRates[p.PeerID]
+		total.Sent += rate.Sent
+		total.Received += rate.Received
+		peerRates[p.PeerID] = total
 		if p.RTTMS > 0 {
 			history := append(a.peerLatencies[key], p.RTTMS)
 			if len(history) > 20 {
@@ -73,10 +78,19 @@ func (a *desktopApp) recordSnapshot(s core.Snapshot, now time.Time) {
 	}
 	a.peerLatencies = nextLatencies
 	a.peerRates = nextRates
+	if !a.sampleTime.IsZero() {
+		a.history = append(a.history, trafficFrame{Start: a.sampleTime, End: now, Total: sample, Peers: peerRates})
+	}
 	a.previousPeers, a.sampleTime = next, now
-	a.history = append(a.history, sample)
-	if len(a.history) > 90 {
-		a.history = append([]trafficSample(nil), a.history[len(a.history)-90:]...)
+	// Retain one extra miniature-chart bucket so its oldest completed column
+	// remains intact until the whole column scrolls out of view.
+	cutoff := now.Add(-trafficWindow - 9*time.Second)
+	first := 0
+	for first < len(a.history) && !a.history[first].End.After(cutoff) {
+		first++
+	}
+	if first > 0 {
+		a.history = append([]trafficFrame(nil), a.history[first:]...)
 	}
 }
 
@@ -84,7 +98,7 @@ func (a *desktopApp) latestRate() trafficSample {
 	if len(a.history) == 0 {
 		return trafficSample{}
 	}
-	return a.history[len(a.history)-1]
+	return a.history[len(a.history)-1].Total
 }
 
 func (a *desktopApp) metricPeer() *core.PeerTransportSnapshot {
@@ -186,7 +200,8 @@ func defaultConfig() string {
 
 func previewSnapshot() core.Snapshot {
 	return core.Snapshot{Platform: core.DevicePlatformDesktop, Configured: true, RunRequested: true, EngineState: "running", SignalState: "joined", CoreVersion: core.CoreVersion,
-		Room: &core.RoomSnapshot{GroupID: "studio", DiscoverySupported: true},
+		NATDiagnostic: previewNATDiagnostic(),
+		Room:          &core.RoomSnapshot{GroupID: "studio", DiscoverySupported: true},
 		Mappings: []core.MappingSnapshot{
 			{ID: "ssh", Role: "provide", Protocol: "tcp", State: "active", Endpoint: "127.0.0.1:22", Peer: "studio-laptop", Path: "direct", TCPSessions: 3, ReadBytes: 14_000_000, WrittenBytes: 4_100_000},
 			{ID: "web-preview", Role: "provide", Protocol: "tcp", State: "active", Endpoint: "127.0.0.1:5173", Peer: "studio-laptop", Path: "direct", TCPSessions: 5, ReadBytes: 38_200_000, WrittenBytes: 9_800_000},
@@ -207,10 +222,18 @@ func previewSnapshot() core.Snapshot {
 }
 
 func (a *desktopApp) seedPreview() {
+	now := time.Now().Truncate(time.Second)
 	for i := 0; i < 90; i++ {
 		x := float64(i)
-		a.history = append(a.history, trafficSample{Sent: 180_000 + 46_000*math.Sin(x*.35) + 22_000*math.Cos(x*.81), Received: 1_650_000 + 650_000*math.Sin(x*.065) + 210_000*math.Cos(x*.37)})
+		rate := trafficSample{Sent: 180_000 + 46_000*math.Sin(x*.35) + 22_000*math.Cos(x*.81), Received: 1_650_000 + 650_000*math.Sin(x*.065) + 210_000*math.Cos(x*.37)}
+		peers := map[string]trafficSample{}
+		for j, p := range a.snapshot.PeerTransports {
+			peers[p.PeerID] = trafficSample{Sent: rate.Sent * []float64{.55, .35, .10}[j%3], Received: rate.Received * []float64{.38, .19, .43}[j%3]}
+		}
+		end := now.Add(time.Duration(i-89) * time.Second)
+		a.history = append(a.history, trafficFrame{Start: end.Add(-time.Second), End: end, Total: rate, Peers: peers})
 	}
+	a.sampleTime = now
 	a.peerLatencies = map[string][]int64{}
 	a.peerRates = map[string]trafficSample{}
 	rate := a.latestRate()
@@ -219,7 +242,6 @@ func (a *desktopApp) seedPreview() {
 		a.peerLatencies[key] = []int64{p.RTTMS + 4, p.RTTMS + 1, p.RTTMS + 2, p.RTTMS, p.RTTMS - 1, p.RTTMS + 1, p.RTTMS, p.RTTMS - 1, p.RTTMS + 1, p.RTTMS}
 		a.peerRates[key] = trafficSample{Sent: rate.Sent * []float64{.55, .35, .10}[i%3], Received: rate.Received * []float64{.38, .19, .43}[i%3]}
 	}
-	now := time.Now()
 	nasPath := "home-nas · TURN / UDP 路径已建立"
 	for _, peer := range a.snapshot.PeerTransports {
 		if peer.PeerID == "home-nas" && peer.PathType == "peer_relay" {

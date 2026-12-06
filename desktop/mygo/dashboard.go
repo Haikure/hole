@@ -16,7 +16,7 @@ type boardCell struct {
 }
 
 var boardCells = []boardCell{
-	{"hero", "当前房间", 0, 0, 1}, {"map", "设备路径", 0, 1, 2},
+	{"hero", "当前设备", 0, 0, 1}, {"map", "设备路径", 0, 1, 2},
 	{"diagnostics", "传输与网络", 1, 0, 1}, {"voice", "房间语音", 1, 1, 1}, {"devices", "设备连接", 1, 2, 1},
 	{"traffic", "实时流量", 2, 0, 1}, {"services", "服务通道", 2, 1, 1}, {"events", "最近事件", 2, 2, 1},
 }
@@ -106,6 +106,8 @@ func smallBoardBoxes(w float32) (map[string]ui.Rect, float32) {
 
 func (a *desktopApp) boardDetail(c *ui.Context, id string) {
 	switch id {
+	case "hero":
+		a.deviceOverview(c)
 	case "map":
 		a.networkDiagram(c, true)
 	case "diagnostics":
@@ -152,10 +154,6 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 				box.Background(paper(a.appearance()).Mix(ink(a.appearance()), .018))
 			}
 			box.OnClick(func() {
-				if cell.id == "hero" {
-					a.page = pageSettings
-					return
-				}
 				if a.boardFocus == cell.id {
 					return
 				}
@@ -201,6 +199,20 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 	})
 }
 func (a *desktopApp) compactCell(c *ui.Context, cell boardCell, r ui.Rect) {
+	if cell.id == "hero" {
+		identity := a.configIdentity()
+		ui.Column(c).Fill().Padding(10, 16).Gap(4).Children(func() {
+			if r.H >= 105 {
+				kicker(c, "当前设备", a.appearance())
+			}
+			ui.Text(c, valueOr(identity.Name, "本机")).FillWidth().FontSize(16).FontWeight(700).TextColor(ink(a.appearance())).SingleLine().Tooltip(identity.Name)
+			ui.Text(c, "房间 · "+valueOr(identity.Room, "尚未配置")).FillWidth().FontSize(11).TextColor(muted(a.appearance())).SingleLine().Tooltip(identity.Room)
+			if r.H > 150 {
+				label(c, statusLabel(a.snapshot), 11, muted(a.appearance()))
+			}
+		})
+		return
+	}
 	if cell.id == "map" {
 		ui.Column(c).Fill().Children(func() { a.networkDiagram(c, false) })
 		return
@@ -209,8 +221,6 @@ func (a *desktopApp) compactCell(c *ui.Context, cell boardCell, r ui.Rect) {
 		kicker(c, cell.title, a.appearance())
 		value := ""
 		switch cell.id {
-		case "hero":
-			value = a.configIdentity().Room
 		case "map":
 			value = fmt.Sprintf("%d 条路径", len(a.snapshot.PeerTransports))
 		case "diagnostics":
@@ -231,9 +241,6 @@ func (a *desktopApp) compactCell(c *ui.Context, cell boardCell, r ui.Rect) {
 		}
 		if r.H > 150 {
 			switch cell.id {
-			case "hero":
-				label(c, a.configIdentity().Name, 11, muted(a.appearance()))
-				label(c, statusLabel(a.snapshot), 11, muted(a.appearance()))
 			case "diagnostics":
 				infoLine(c, "接口", a.snapshot.Network.Interface, a.appearance())
 				infoLine(c, "网络", a.snapshot.Network.Transport, a.appearance())
@@ -293,17 +300,14 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 		badge, heading, metric = 34, min(float32(38), w*.10), 36
 	}
 	ui.Column(c).Fill().Padding(paddingY, paddingX).Gap(gap).Children(func() {
-		kicker(c, "当前房间 · 私人网络", a.appearance())
+		kicker(c, "当前设备 · 私人网络", a.appearance())
 		ui.Row(c).FillWidth().Gap(13).AlignItems(ui.Center).Margin(0, 0, 2, 0).Children(func() {
 			ui.Box(c).Size(badge, badge).Shrink(0).Center().Radius(badge / 2).Background(accent(a.appearance()).Mix(paper(a.appearance()), .85)).Children(func() { ui.Icon(c, iconMonitor).Size(badge*.57, badge*.57).TextColor(accent(a.appearance())) })
-			name := identity.Room
-			if !a.snapshot.Configured {
-				name = "连接你的设备"
-			}
-			ui.Text(c, name).Grow(1).FontSize(heading).FontWeight(750).LetterSpacing(-1.5).TextColor(ink(a.appearance())).SingleLine()
+			name := valueOr(identity.Name, "本机")
+			ui.Text(c, name).Grow(1).MinWidth(0).FontSize(heading).FontWeight(750).LetterSpacing(-1.5).TextColor(ink(a.appearance())).SingleLine().Tooltip(name)
 		})
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, valueOr(identity.Name, "本机")).FontSize(13).MaxWidthPercent(65).TextColor(ink(a.appearance())).SingleLine()
+			ui.Text(c, "房间 · "+valueOr(identity.Room, "尚未配置")).Grow(1).MinWidth(0).FontSize(13).TextColor(ink(a.appearance())).SingleLine().Tooltip(identity.Room)
 			statusIndicator(c, connectionColor(a.snapshot, a.appearance()), connectionPending(a.snapshot), a.reduceMotion)
 			label(c, signalLabel(a.snapshot.SignalState), 12, muted(a.appearance()))
 		})
@@ -345,20 +349,24 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 					key := fmt.Sprintf("%s/%s/%d", peer.PeerID, peer.TransportID, peer.Generation)
 					latencyBars(c, a.peerLatencies[key], a.appearance(), connecting, a.reduceMotion)
 				} else {
-					miniTrafficBars(c, a.history, a.appearance())
+					a.miniTrafficBars(c)
 				}
 			})
 		})
 		ui.Row(c).Gap(9).Children(func() {
-			actionButton(c, iconEdit, "连接配置", false, a.appearance(), func() { a.page = pageSettings })
+			actionButton(c, iconEdit, "连接配置", false, a.appearance(), a.openConnectionSettings)
 		})
 	})
 }
 
 func (a *desktopApp) networkSummary(c *ui.Context) {
+	d := a.snapshot.NATDiagnostic
 	ui.Column(c).Fill().Padding(19, 28).Gap(9).Children(func() {
 		kicker(c, "传输与网络", a.appearance())
-		ui.Text(c, "ICE 自动路径").FontSize(25).FontWeight(700).TextColor(ink(a.appearance()))
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			natStatusIcon(c, natColor(d.Tone, a.appearance()), natBusy(d.State), a.reduceMotion, 28)
+			ui.Text(c, valueOr(d.Badge, "NAT 待检测")).FontSize(22).FontWeight(700).TextColor(natColor(d.Tone, a.appearance())).SingleLine()
+		})
 		label(c, fmt.Sprintf("%d 条直连 · %d 条中继 · %s", pathCount(a.snapshot, "direct"), relayCount(a.snapshot), natType(a.snapshot.Network.NAT.Type)), 12, muted(a.appearance()))
 		ui.Spacer(c)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -417,11 +425,13 @@ func (a *desktopApp) deviceSummary(c *ui.Context) {
 }
 
 func (a *desktopApp) trafficPanel(c *ui.Context, expanded bool) {
+	if expanded {
+		a.trafficDetail(c)
+		return
+	}
 	rate := a.latestRate()
 	ui.Column(c).Grow(1).FillWidth().Padding(19, 28).Gap(11).Children(func() {
-		if !expanded {
-			kicker(c, "实时流量", a.appearance())
-		}
+		kicker(c, "实时流量", a.appearance())
 		ui.Row(c).Gap(13).AlignItems(ui.Baseline).Children(func() {
 			trafficRate(c, iconDown, rate.Received, 27, a.appearance())
 			trafficRate(c, iconUp, rate.Sent, 14, a.appearance())
@@ -432,16 +442,7 @@ func (a *desktopApp) trafficPanel(c *ui.Context, expanded bool) {
 			ui.Spacer(c)
 			label(c, "最近 90 秒", 10, muted(a.appearance()))
 		})
-		if expanded {
-			separator(c, a.appearance())
-			ui.Row(c).Gap(24).Children(func() {
-				label(c, fmt.Sprintf("TCP %d 条会话", tcpSessions(a.snapshot)), 12, ink(a.appearance()))
-				label(c, fmt.Sprintf("UDP %d 条会话", udpSessions(a.snapshot)), 12, ink(a.appearance()))
-				label(c, "速率由核心传输计数采样", 11, muted(a.appearance()))
-			})
-		} else {
-			ui.Spacer(c)
-		}
+		ui.Spacer(c)
 	})
 }
 
@@ -458,57 +459,7 @@ func trafficRate(c *ui.Context, icon *ui.SVG, rate float64, size float32, look a
 }
 
 func (a *desktopApp) trafficChart(c *ui.Context, expanded bool) {
-	chart := ui.Box(c).FillWidth().Height(82)
-	if expanded {
-		chart.Grow(1).MinHeight(120)
-	}
-	hist := append([]trafficSample(nil), a.history...)
-	sampleAt := a.sampleTime
-	look, reduceMotion := a.appearance(), a.reduceMotion
-	chart.Draw(func(p *ui.Painter, r ui.Rect) {
-		buckets := trafficBuckets(hist, min(45, max(1, int(r.W/12))))
-		peak := float64(1)
-		for _, s := range buckets {
-			peak = max(peak, s.Sent+s.Received)
-		}
-		gap := float32(4)
-		bw := r.W / float32(len(buckets))
-		for i, s := range buckets {
-			x := r.X + float32(i)*bw
-			p.Fill(ui.Rect{X: x, Y: r.Y + r.H - 1, W: max(1, bw-gap), H: 1}, hair(look), 0)
-			progress := float32(1)
-			if i == len(buckets)-1 && !sampleAt.IsZero() && !reduceMotion {
-				progress = min(1, max(0, float32(p.Now().Sub(sampleAt).Seconds()/.3)))
-				if progress < 1 {
-					p.AnimationFrameRate(30)
-				}
-			}
-			up, down := float32(s.Sent/peak)*(r.H-4)*progress, float32(s.Received/peak)*(r.H-4)*progress
-			p.Fill(ui.Rect{X: x, Y: r.Y + r.H - up, W: max(1, bw-gap), H: up}, pathColor(1, look), 0)
-			p.Fill(ui.Rect{X: x, Y: r.Y + r.H - up - down, W: max(1, bw-gap), H: down}, pathColor(0, look), 0)
-		}
-	})
-}
-
-// Keep the full 90-second window when columns are wider. Each column is the
-// mean of its available samples; missing startup samples are not treated as zero.
-func trafficBuckets(history []trafficSample, count int) []trafficSample {
-	count = min(90, max(1, count))
-	history = history[max(0, len(history)-90):]
-	buckets := make([]trafficSample, count)
-	offset := 90 - len(history)
-	for i := range buckets {
-		start, end := max(0, i*90/count-offset), max(0, (i+1)*90/count-offset)
-		for _, sample := range history[start:end] {
-			buckets[i].Sent += sample.Sent
-			buckets[i].Received += sample.Received
-		}
-		if end > start {
-			buckets[i].Sent /= float64(end - start)
-			buckets[i].Received /= float64(end - start)
-		}
-	}
-	return buckets
+	a.drawTrafficChart(c, expanded, "")
 }
 
 func latencyBars(c *ui.Context, history []int64, look appearance, connecting, reduced bool) {
@@ -554,15 +505,20 @@ func latencyBars(c *ui.Context, history []int64, look appearance, connecting, re
 	})
 }
 
-func miniTrafficBars(c *ui.Context, history []trafficSample, look appearance) {
+func (a *desktopApp) miniTrafficBars(c *ui.Context) {
+	look := a.appearance()
+	buckets := trafficBuckets(a.history, 10, "")
+	peak := float64(1024)
+	for _, frame := range a.history {
+		peak = max(peak, frame.Total.Sent+frame.Total.Received)
+	}
+	peak = a.trafficScale("mini", peak)
 	ui.Box(c).Size(96, 22).Draw(func(p *ui.Painter, r ui.Rect) {
-		buckets := trafficBuckets(history, 10)
-		peak := float64(1)
-		for _, s := range buckets {
-			peak = max(peak, s.Sent+s.Received)
-		}
 		for i, s := range buckets {
-			h := max(1, float32((s.Sent+s.Received)/peak)*22)
+			if s.Seconds == 0 {
+				continue
+			}
+			h := max(1, float32((s.Rate.Sent+s.Rate.Received)/peak)*22)
 			p.Fill(ui.Rect{X: r.X + float32(i)*9.6, Y: r.Y + r.H - h, W: 6, H: h}, muted(look), 0)
 		}
 	})

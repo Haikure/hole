@@ -1573,15 +1573,13 @@ func (p *icePeer) snapshot() PeerTransportSnapshot {
 				// Reapply the observation from this active transport, not a pending one.
 				applyICEPeerObservation(&s, active.mux.observedLocalAddress)
 			}
-			if pair, ok := active.agent.GetSelectedCandidatePairStats(); ok {
-				s.RTTMS = int64(pair.CurrentRoundTripTime * 1000)
-			}
 			s.CandidatePairs = candidatePairSnapshots(active.agent)
 		}
 		if active.session != nil {
+			// All paths report the end-to-end QUIC RTT, including ICE and TURN.
+			stats := active.session.ConnectionStats()
+			s.RTTMS = quicRTTMilliseconds(stats.SmoothedRTT)
 			if active.agent == nil {
-				stats := active.session.ConnectionStats()
-				s.RTTMS = quicRTTMilliseconds(stats.SmoothedRTT)
 				s.BytesSent, s.BytesReceived = stats.BytesSent, stats.BytesReceived
 			}
 			s.DatagramLimit = datagramLimit(active.session)

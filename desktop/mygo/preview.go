@@ -13,6 +13,27 @@ import (
 	"hole/core"
 )
 
+func previewNATDiagnostic() core.NATDiagnostic {
+	return core.NATDiagnostic{
+		State: "complete", Tone: "blue", Badge: "入站受限", Title: "地址受限锥型",
+		Summary: "不同目标共用映射，但只接收曾主动联系过的 IP 发来的数据。",
+		Highlights: []core.DiagnosticTile{
+			{Icon: "mapping", Label: "映射行为", Value: "与目标无关"},
+			{Icon: "shield", Label: "过滤行为", Value: "依赖来源地址"},
+			{Icon: "trend", Label: "端口规律", Value: "共用映射"},
+			{Icon: "steps", Label: "端口步长", Value: "未知 / 尚未确认"},
+			{Icon: "samples", Label: "有效样本", Value: "18"},
+			{Icon: "network", Label: "不同公网映射", Value: "1"},
+		},
+		Sections: []core.DiagnosticSection{{Title: "映射与过滤", Fields: []core.DiagnosticField{
+			{Label: "NAT 类型", Value: "地址受限锥型", Detail: "本页使用示例数据。实际结果由共享核心提供。"},
+			{Label: "公网地址", Value: "203.0.113.20"},
+			{Label: "映射行为", Value: "与目标无关"},
+			{Label: "过滤行为", Value: "依赖来源地址"},
+		}}},
+	}
+}
+
 // Render actual UI frames, including control clicks and MyGo's transitions.
 // This is the same view as the native window, with explicitly labelled sample data.
 func renderAnimation(a *desktopApp, path string) error {

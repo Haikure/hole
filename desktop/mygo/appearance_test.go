@@ -33,20 +33,22 @@ func TestAppearancePickerSwitchesWholePalette(t *testing.T) {
 }
 
 func TestTrafficBucketsPreserveWindowAndAverage(t *testing.T) {
-	history := make([]trafficSample, 90)
+	end := time.Unix(1_800_000_000, 0)
+	history := make([]trafficFrame, 90)
 	for i := range history {
-		history[i] = trafficSample{Sent: float64(i + 1), Received: float64(2 * (i + 1))}
+		at := end.Add(time.Duration(i-89) * time.Second)
+		history[i] = trafficFrame{Start: at.Add(-time.Second), End: at, Total: trafficSample{Sent: float64(i + 1), Received: float64(2 * (i + 1))}}
 	}
-	buckets := trafficBuckets(history, 30)
-	if len(buckets) != 30 || buckets[0].Sent != 2 || buckets[29].Sent != 89 || buckets[29].Received != 178 {
+	buckets := trafficBuckets(history, 30, "")
+	if len(buckets) != 30 || buckets[0].Rate.Sent != 2 || buckets[29].Rate.Sent != 89 || buckets[29].Rate.Received != 178 {
 		t.Fatal("chart shortened the window or changed rate units", buckets)
 	}
-	short := trafficBuckets([]trafficSample{{Sent: 120, Received: 240}}, 30)
-	if short[0] != (trafficSample{}) || short[29].Sent != 120 || short[29].Received != 240 {
+	short := trafficBuckets([]trafficFrame{{Start: end.Add(-time.Second), End: end, Total: trafficSample{Sent: 120, Received: 240}}}, 30, "")
+	if short[0].Seconds != 0 || short[29].Rate.Sent != 120 || short[29].Rate.Received != 240 {
 		t.Fatal("startup samples must align right without averaging missing time as zero", short)
 	}
-	history = append([]trafficSample{{Sent: 9000}}, history...)
-	if trafficBuckets(history, 30)[0].Sent != 2 {
+	history = append([]trafficFrame{{Start: end.Add(-100 * time.Second), End: end.Add(-90 * time.Second), Total: trafficSample{Sent: 9000}}}, history...)
+	if trafficBuckets(history, 30, "")[0].Rate.Sent != 2 {
 		t.Fatal("samples older than 90 seconds leaked into the chart")
 	}
 }

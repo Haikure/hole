@@ -8,6 +8,51 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *desktopApp) openConnectionSettings() {
+	a.switchSettingsTab(0)
+	a.page = pageSettings
+}
+
+func (a *desktopApp) deviceOverview(c *ui.Context) {
+	identity, look := a.configIdentity(), a.appearance()
+	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(8, 26, 26, 26).Gap(18).Children(func() {
+			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconMonitor).Size(34, 34).TextColor(accent(look))
+				ui.Text(c, valueOr(identity.Name, "本机")).Grow(1).MinWidth(0).FontSize(32).FontWeight(750).TextColor(ink(look)).SingleLine().Tooltip(identity.Name)
+				actionButton(c, iconEdit, "连接配置", false, look, a.openConnectionSettings)
+			})
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "房间 · "+valueOr(identity.Room, "尚未配置")).Grow(1).MinWidth(0).FontSize(16).TextColor(muted(look)).SingleLine().Tooltip(identity.Room)
+				statusIndicator(c, connectionColor(a.snapshot, look), connectionPending(a.snapshot), a.reduceMotion)
+				label(c, statusLabel(a.snapshot), 12, ink(look))
+			})
+			a.problemNotice(c, connectionProblem(a.snapshot))
+			ui.Row(c).FillWidth().Gap(12).Children(func() {
+				for _, stat := range []struct {
+					title string
+					value uint64
+				}{
+					{"设备路径", uint64(len(a.snapshot.PeerTransports))}, {"服务", uint64(len(a.visibleMappings()))}, {"活动会话", tcpSessions(a.snapshot) + udpSessions(a.snapshot)},
+				} {
+					ui.Column(c).Grow(1).Basis(0).Padding(16).Gap(6).Background(sheet(look)).Radius(10).Children(func() {
+						ui.Text(c, fmt.Sprint(stat.value)).FontSize(25).FontWeight(700).TextColor(ink(look))
+						label(c, stat.title, 12, muted(look))
+					})
+				}
+			})
+			kicker(c, "连接与网络", look)
+			infoLine(c, "信令服务器", identity.URL, look)
+			infoLine(c, "信令状态", signalLabel(a.snapshot.SignalState), look)
+			infoLine(c, "网络接口", a.snapshot.Network.Interface, look)
+			infoLine(c, "网络类型", a.snapshot.Network.Transport, look)
+			infoLine(c, "本机地址", strings.Join(a.snapshot.Network.Addresses, " · "), look)
+			infoLine(c, "设备路径", fmt.Sprintf("直连 %d · 中继 %d", pathCount(a.snapshot, "direct"), relayCount(a.snapshot)), look)
+			infoLine(c, "共享核心", a.snapshot.CoreVersion, look)
+		})
+	})
+}
+
 func (a *desktopApp) detailPage(c *ui.Context, id string) {
 	ui.Row(c).FillWidth().Padding(12, 26).Children(func() {
 		actionButton(c, iconBack, "返回连接", false, a.appearance(), func() { a.page = pageHome })
@@ -72,48 +117,7 @@ func (a *desktopApp) devices(c *ui.Context) {
 }
 
 func (a *desktopApp) diagnostics(c *ui.Context) {
-	d := a.snapshot.NATDiagnostic
-	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(4, 26, 24, 26).Gap(13).Children(func() {
-			a.problemNotice(c, connectionProblem(a.snapshot))
-			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, diagnosticTitle(d)).Grow(1).FontSize(29).FontWeight(700).TextColor(ink(a.appearance()))
-				if d.State == "queued" || d.State == "running" || d.State == "probing" {
-					actionButton(c, iconClose, "取消检测", true, a.appearance(), func() { go a.cancelNAT() })
-				} else {
-					actionButton(c, iconNetwork, "开始 NAT 检测", true, a.appearance(), func() { go a.startNAT() })
-				}
-			})
-			label(c, diagnosticSummary(d), 12, muted(a.appearance()))
-			separator(c, a.appearance())
-			ui.Row(c).FillWidth().Gap(32).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					kicker(c, "探测结果", a.appearance())
-					infoLine(c, "NAT 类型", natType(d.Result.Type), a.appearance())
-					infoLine(c, "映射行为", d.Result.MappingBehavior, a.appearance())
-					infoLine(c, "过滤行为", d.Result.FilteringBehavior, a.appearance())
-					infoLine(c, "公网地址", d.Result.PublicIP, a.appearance())
-					infoLine(c, "端口预测", d.Result.Predictability, a.appearance())
-					infoLine(c, "采样数", fmt.Sprint(d.Result.Samples), a.appearance())
-					infoLine(c, "完成时间", d.FinishedAt, a.appearance())
-				})
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					kicker(c, "本机网络", a.appearance())
-					infoLine(c, "网络接口", a.snapshot.Network.Interface, a.appearance())
-					infoLine(c, "连接类型", a.snapshot.Network.Transport, a.appearance())
-					infoLine(c, "本机地址", strings.Join(a.snapshot.Network.Addresses, " · "), a.appearance())
-					infoLine(c, "当前 NAT", natType(a.snapshot.Network.NAT.Type), a.appearance())
-					infoLine(c, "网络变化", fmt.Sprint(a.snapshot.NetworkChanges), a.appearance())
-					infoLine(c, "重新连接", fmt.Sprint(a.snapshot.Reconnects), a.appearance())
-					infoLine(c, "丢弃事件", fmt.Sprint(a.snapshot.EventsDropped), a.appearance())
-				})
-			})
-			if d.Result.Reason != "" {
-				label(c, d.Result.Reason, 12, muted(a.appearance()))
-			}
-			actionButton(c, iconRefresh, "重新协商设备路径", false, a.appearance(), func() { go a.renominate() })
-		})
-	})
+	a.natDetails(c)
 }
 
 func (a *desktopApp) voice(c *ui.Context) {
