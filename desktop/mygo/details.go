@@ -27,6 +27,11 @@ func (a *desktopApp) deviceOverview(c *ui.Context) {
 				statusIndicator(c, connectionColor(a.snapshot, look), connectionPending(a.snapshot), a.reduceMotion)
 				label(c, statusLabel(a.snapshot), 12, ink(look))
 			})
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				for _, line := range deviceIPLines(a.snapshot) {
+					ui.Text(c, line).FontSize(13).TextColor(ink(look))
+				}
+			})
 			a.problemNotice(c, connectionProblem(a.snapshot))
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
 				for _, stat := range []struct {
@@ -46,7 +51,7 @@ func (a *desktopApp) deviceOverview(c *ui.Context) {
 			infoLine(c, "信令状态", signalLabel(a.snapshot.SignalState), look)
 			infoLine(c, "网络接口", a.snapshot.Network.Interface, look)
 			infoLine(c, "网络类型", a.snapshot.Network.Transport, look)
-			infoLine(c, "本机地址", strings.Join(a.snapshot.Network.Addresses, " · "), look)
+			infoLine(c, "网络接口地址", strings.Join(a.snapshot.Network.Addresses, " · "), look)
 			infoLine(c, "设备路径", fmt.Sprintf("直连 %d · 中继 %d", pathCount(a.snapshot, "direct"), relayCount(a.snapshot)), look)
 			infoLine(c, "共享核心", a.snapshot.CoreVersion, look)
 		})

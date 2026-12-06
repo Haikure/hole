@@ -30,6 +30,8 @@ type holeRoute struct {
 	replay     [2]holeReplay
 	queue      [holePairQueue]*holeFrame
 	head, size int
+
+	observeAddress [2]bool
 }
 
 type holeGrantMark struct {
@@ -301,6 +303,7 @@ func (f *holeForwarder) route(frame *holeFrame) bool {
 	addr := canonicalHoleAddress(frame.address)
 	switch b[4] {
 	case holeRegister:
+		r.observeAddress[side] = len(b) == holeHeader+1 && b[holeHeader] == holeObserveAddress
 		r.activity[side] = now
 		r.pending[side] = addr
 		_, _ = rand.Read(r.challenge[side][:])
@@ -317,6 +320,9 @@ func (f *holeForwarder) route(frame *holeFrame) bool {
 		r.oob[side], r.oobn[side] = frame.oob, frame.oobn
 		r.pending[side] = netip.AddrPort{}
 		frame.n = holeHeader
+		if r.observeAddress[side] {
+			frame.n += copy(frame.data[holeHeader:], addr.String())
+		}
 		r.auth.sign(frame.data[:frame.n], holeAck, side, binary.BigEndian.Uint64(b[22:30]))
 		return f.sendControl(frame)
 	case holeData:

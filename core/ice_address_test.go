@@ -32,12 +32,68 @@ func TestICEPeerObservation(t *testing.T) {
 			}
 		})
 	}
-	for _, observed := range []string{"0.0.0.0:1234", "224.0.0.1:1234", "255.255.255.255:1234", "example.com:1234", "203.0.113.7:0", "203.0.113.7:65536", "[::]:1234", "[ff02::1]:1234", "[fe80::1%eth0]:1234"} {
+	for _, observed := range []string{"0.0.0.0:1234", "127.0.0.1:1234", "[::1]:1234", "[::ffff:127.0.0.1]:1234", "169.254.1.2:1234", "[fe80::1]:1234", "224.0.0.1:1234", "255.255.255.255:1234", "example.com:1234", "203.0.113.7:0", "203.0.113.7:65536", "[::]:1234", "[ff02::1]:1234", "[fe80::1%eth0]:1234"} {
 		for _, family := range []string{"IPv4", "IPv6"} {
 			if got := observedPathAddress(observed, family); got != "" {
 				t.Fatalf("invalid observation %q accepted for %s: %q", observed, family, got)
 			}
 		}
+	}
+}
+
+func TestPeerObservedAddressTracksActiveTransport(t *testing.T) {
+	for _, path := range []string{"direct", "fixed", "relay", "hole", "peer_relay"} {
+		t.Run(path, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			localType := "host"
+			if path != "direct" {
+				localType = path
+			}
+			peer := &icePeer{coordinator: &iceCoordinator{}, online: true,
+				stats:  PeerTransportSnapshot{State: "active", PathType: path, LocalType: localType, AddressFamily: "IPv4", LocalAddress: "0.0.0.0:1234"},
+				active: &liveICETransport{pathType: path, mux: &muxPeer{ctx: ctx, observedLocalAddress: "203.0.113.7:54321"}}}
+			want := "203.0.113.7:54321"
+			if path == "hole" || path == "peer_relay" {
+				want = ""
+			}
+			for _, switching := range []bool{false, true} {
+				if switching {
+					peer.pending = &iceAttempt{}
+				}
+				s := peer.snapshot()
+				if s.ObservedLocalAddress != want {
+					t.Fatalf("path=%s switching=%v observed=%q, want %q", path, switching, s.ObservedLocalAddress, want)
+				}
+				if path == "fixed" && (s.LocalAddress != want || s.LocalType != "fixed") {
+					t.Fatalf("fixed endpoint still displays its listener: %+v", s)
+				}
+				if path == "relay" && (s.LocalAddress != peer.stats.LocalAddress || s.LocalType != "relay") {
+					t.Fatal("TURN allocation was overwritten")
+				}
+			}
+			if path == "hole" {
+				peer.active.hole = &holeClientPath{observedAddress: "203.0.113.8:54321"}
+				if s := peer.snapshot(); s.ObservedLocalAddress != "203.0.113.8:54321" || s.LocalAddress != s.ObservedLocalAddress {
+					t.Fatal("Hole did not use the relay's authenticated observation", s)
+				}
+				peer.active.hole = nil
+			}
+			peer.active.mux.observedLocalAddress = ""
+			if s := peer.snapshot(); s.ObservedLocalAddress != "" {
+				t.Fatal("legacy peer fell back to a socket address")
+			}
+			peer.active.mux.observedLocalAddress = "203.0.113.8:54321"
+			peer.online = false
+			if s := peer.snapshot(); s.ObservedLocalAddress != "" {
+				t.Fatal("paused path retained its observed address")
+			}
+			peer.online = true
+			cancel()
+			if s := peer.snapshot(); s.ObservedLocalAddress != "" {
+				t.Fatal("closed path retained its observed address")
+			}
+		})
 	}
 }
 

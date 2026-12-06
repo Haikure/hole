@@ -439,6 +439,7 @@ func (p *icePeer) attemptFixed(a *iceAttempt) {
 	if host, _, err := net.SplitHostPort(conn.RemoteAddr().String()); err == nil && net.ParseIP(host).To4() == nil {
 		p.stats.AddressFamily = "IPv6"
 	}
+	applyPeerObservation(&p.stats, mux.observedLocalAddress)
 	p.stats.ConnectMS = time.Since(started).Milliseconds()
 	p.stats.RelayState, p.stats.TURNExpiresAt = "", 0
 	p.mu.Unlock()

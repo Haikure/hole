@@ -76,11 +76,22 @@ func theme(look appearance) *ui.Theme {
 }
 
 func (a *desktopApp) motion() ui.Animation {
-	duration := 420 * time.Millisecond
+	duration := 520 * time.Millisecond
 	if a.reduceMotion {
 		duration = time.Nanosecond
 	}
-	return ui.Animation{Duration: duration, Ease: ui.EaseOut}
+	return ui.Animation{Duration: duration, Ease: ui.CubicBezier(.32, .86, .22, 1)}
+}
+
+// Keep the previous view until its exit finishes. Separate identities are
+// essential: reusing a content node replaces its children before it can move.
+func (a *desktopApp) slide() ui.ElementTransition {
+	if a.reduceMotion {
+		return ui.ElementTransition{Duration: -1}
+	}
+	motion := a.motion()
+	return ui.ElementTransition{Animation: &motion, Colors: true,
+		Enter: &ui.Motion{X: 36}, Exit: &ui.Motion{X: -24}, ExitDuration: 180 * time.Millisecond}
 }
 
 func connectionPending(s core.Snapshot) bool {
@@ -153,8 +164,8 @@ func (a *desktopApp) view(c *ui.Context) {
 		content := ui.Box(c).Grow(1).FillWidth().Clip()
 		content.Children(func() {
 			motion := a.motion()
-			page := ui.Column(c.Key(fmt.Sprintf("page-%d", a.page))).Fill().Gap(0)
-			page.Transition(ui.ElementTransition{Animation: &motion, Enter: &ui.Motion{Y: 12}, Exit: &ui.Motion{Y: -8}, ExitDuration: 130 * time.Millisecond})
+			page := ui.Column(c.Key(fmt.Sprintf("page-%d", a.page))).Absolute().Fill().Gap(0)
+			page.Transition(a.slide())
 			page.Children(func() {
 				switch a.page {
 				case pageHome:

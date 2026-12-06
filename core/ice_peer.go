@@ -42,6 +42,7 @@ type liveICETransport struct {
 	packet       *icePacketConn
 	quic         *quic.Transport
 	session      *quic.Conn
+	hole         *holeClientPath
 	cancel       context.CancelFunc
 	expires      int64
 	once         sync.Once
@@ -1508,6 +1509,7 @@ func (p *icePeer) maintain() {
 func (p *icePeer) snapshot() PeerTransportSnapshot {
 	p.mu.Lock()
 	s := p.stats
+	s.ObservedLocalAddress = ""
 	s.PunchDiagnostics = append([]NATPunchDiagnostic(nil), s.PunchDiagnostics...)
 	active := p.active
 	pending := p.pending
@@ -1532,6 +1534,7 @@ func (p *icePeer) snapshot() PeerTransportSnapshot {
 		}
 		if !online {
 			base.State = "paused"
+			base.ObservedLocalAddress = ""
 		}
 		return base
 	}
@@ -1569,11 +1572,19 @@ func (p *icePeer) snapshot() PeerTransportSnapshot {
 				remoteRelayProtocol := s.RemoteRelayProtocol
 				selectedICEPair(&s, pair.Local, pair.Remote)
 				s.RemoteRelayProtocol = remoteRelayProtocol
-				// Pair refresh may report the private host/base candidate again.
-				// Reapply the observation from this active transport, not a pending one.
-				applyICEPeerObservation(&s, active.mux.observedLocalAddress)
 			}
 			s.CandidatePairs = candidatePairSnapshots(active.agent)
+		}
+		// Refresh from this active transport, never from a pending generation.
+		// This also covers fixed endpoints and predictive punching without ICE.
+		if online {
+			applyPeerObservation(&s, active.mux.observedLocalAddress)
+			if active.hole != nil {
+				s.ObservedLocalAddress = active.hole.localObservation()
+				if s.ObservedLocalAddress != "" {
+					s.LocalAddress = s.ObservedLocalAddress
+				}
+			}
 		}
 		if active.session != nil {
 			// All paths report the end-to-end QUIC RTT, including ICE and TURN.

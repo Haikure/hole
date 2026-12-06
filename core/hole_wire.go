@@ -20,6 +20,10 @@ const (
 	holeChallenge  = byte(2)
 	holeConfirm    = byte(3)
 	holeAck        = byte(4)
+	// Optional register payload: ask the relay to include the observed endpoint
+	// in its authenticated ACK. Legacy register/ACK packets stay unchanged.
+	holeObserveAddress = byte(1)
+	holeObservedMaxLen = 64
 )
 
 var holeMagic = [4]byte{'H', 'O', 'L', 1}

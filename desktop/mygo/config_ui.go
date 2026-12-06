@@ -152,6 +152,12 @@ func (a *desktopApp) settings(c *ui.Context) {
 	if a.configError != "" {
 		ui.Text(c, a.configError).Padding(10, 26).FontSize(13).TextColor(noticeColor(a.configNoticeKind, a.appearance()))
 	}
+	ui.Box(c.Key("settings-content")).Grow(1).FillWidth().Clip().Children(func() {
+		ui.Column(c.Key(a.settingsTab)).Absolute().Fill().Transition(a.slide()).Children(func() { a.settingsContent(c) })
+	})
+}
+
+func (a *desktopApp) settingsContent(c *ui.Context) {
 	if a.settingsTab == 4 {
 		ui.Column(c).Grow(1).FillWidth().Padding(0, 26, 24, 26).Children(func() {
 			ui.Column(c).Grow(1).FillWidth().Padding(22, 24).Background(contentSurface(a.appearance())).Radius(12).Gap(12).Disabled(a.configSaving).Children(func() {

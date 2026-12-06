@@ -34,6 +34,7 @@ type holeClientPath struct {
 	writeMu             sync.Mutex
 	activityMu          sync.Mutex
 	lastResponse        time.Time
+	observedAddress     string // protected by activityMu; telemetry only
 	seq                 uint64
 	writeBuffer         [holePacketSize]byte
 	readBuffer          [holePacketSize]byte
@@ -50,6 +51,29 @@ func (p *holeClientPath) responseAge(now time.Time) time.Duration {
 	last := p.lastResponse
 	p.activityMu.Unlock()
 	return now.Sub(last)
+}
+
+func (p *holeClientPath) localObservation() string {
+	p.activityMu.Lock()
+	defer p.activityMu.Unlock()
+	return p.observedAddress
+}
+
+// The caller has verified the sender and MAC. Accept legacy empty ACKs too;
+// invalid optional telemetry must not prevent a working path from connecting.
+func (p *holeClientPath) acceptAck(b []byte) bool {
+	if len(b) < holeHeader || len(b) > holeHeader+holeObservedMaxLen || b[4] != holeAck || int(b[5]) != p.side || !p.responseReplay.accept(binarySequence(b)) {
+		return false
+	}
+	family := "IPv4"
+	if p.remote.IP.To4() == nil {
+		family = "IPv6"
+	}
+	observed := observedPathAddress(string(b[holeHeader:]), family)
+	p.activityMu.Lock()
+	p.lastResponse, p.observedAddress = time.Now(), observed
+	p.activityMu.Unlock()
+	return true
 }
 
 func (p *holeClientPath) valid(b []byte) bool {
@@ -95,9 +119,7 @@ func (p *holeClientPath) ReadFrom(b []byte) (int, net.Addr, error) {
 				_, _ = p.send(holeConfirm, packet[holeHeader:])
 			}
 		case holeAck:
-			if int(packet[5]) == p.side && n == holeHeader && p.responseReplay.accept(binarySequence(packet)) {
-				p.observedResponse()
-			}
+			p.acceptAck(packet)
 		case holeData:
 			if int(packet[5]) != p.side && p.replay.accept(binarySequence(packet)) {
 				p.observedResponse()
@@ -149,7 +171,7 @@ func openHolePath(ctx context.Context, platform Platform, g *holeGrant, side int
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 	defer stop()
 	for ctx.Err() == nil {
-		if _, err = p.send(holeRegister, nil); err != nil {
+		if _, err = p.send(holeRegister, []byte{holeObserveAddress}); err != nil {
 			break
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
@@ -171,8 +193,7 @@ func openHolePath(ctx context.Context, platform Platform, g *holeGrant, side int
 				break
 			}
 		}
-		if b[4] == holeAck && n == holeHeader && p.responseReplay.accept(binarySequence(b)) {
-			p.observedResponse()
+		if p.acceptAck(b) {
 			_ = conn.SetReadDeadline(time.Time{})
 			return p, nil
 		}
@@ -272,7 +293,7 @@ func (p *icePeer) attemptHole(a *iceAttempt) {
 					return
 				}
 				if !now.Before(registerAt) || (g.LocalManagement && age >= holeRegisterInterval) {
-					if _, err := packet.send(holeRegister, nil); err != nil {
+					if _, err := packet.send(holeRegister, []byte{holeObserveAddress}); err != nil {
 						_ = packet.Close()
 						return
 					}
@@ -328,7 +349,7 @@ func (p *icePeer) attemptHole(a *iceAttempt) {
 		return
 	}
 	cleanup := sync.OnceFunc(func() { _ = transport.Close(); _ = packet.Close() })
-	live := &liveICETransport{ready: a.ready, pathType: "hole", mux: mux, session: conn, cancel: a.cancel, fixedCleanup: cleanup}
+	live := &liveICETransport{ready: a.ready, pathType: "hole", mux: mux, session: conn, hole: packet, cancel: a.cancel, fixedCleanup: cleanup}
 	activation := p.activationMutex()
 	activation.Lock()
 	p.mu.Lock()

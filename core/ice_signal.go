@@ -176,6 +176,10 @@ type PeerTransportSnapshot struct {
 	PathType           string              `json:"path_type,omitempty"`
 	LocalType          string              `json:"local_type,omitempty"`
 	RemoteType         string              `json:"remote_type,omitempty"`
+	// ObservedLocalAddress is confirmed by the authenticated peer on the active
+	// path. Unlike LocalAddress, it never falls back to a socket or candidate.
+	ObservedLocalAddress string `json:"observed_local_address,omitempty"`
+
 	// LocalRelayProtocol is the TURN access protocol used by this process.
 	// RelayProtocol is kept as a compatibility alias for older hosts.
 	LocalRelayProtocol  string   `json:"local_relay_protocol,omitempty"`

@@ -69,8 +69,12 @@ func boardBoxes(w, h float32, focus string) map[string]ui.Rect {
 func (a *desktopApp) home(c *ui.Context) {
 	w, h := c.Size()
 	if w < 1100 || h < 760 {
-		if a.boardFocus != "" {
-			ui.Column(c).Fill().Children(func() {
+		ui.Box(c.Key("small-board")).Grow(1).FillWidth().Clip().Children(func() {
+			ui.Column(c.Key("small-view-" + a.boardFocus)).Absolute().Fill().Transition(a.slide()).Children(func() {
+				if a.boardFocus == "" {
+					ui.Scroll(c).Grow(1).FillWidth().Children(func() { a.drawBoard(c, true) })
+					return
+				}
 				ui.Row(c).FillWidth().Padding(14, 24).AlignItems(ui.Center).Children(func() {
 					for _, cell := range boardCells {
 						if cell.id == a.boardFocus {
@@ -82,9 +86,7 @@ func (a *desktopApp) home(c *ui.Context) {
 				})
 				a.boardDetail(c, a.boardFocus)
 			})
-			return
-		}
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() { a.drawBoard(c, true) })
+		})
 		return
 	}
 	a.drawBoard(c, false)
@@ -148,7 +150,7 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 			cell := cell
 			r := boxes[cell.id]
 			motion := a.motion()
-			box := ui.ButtonBase(c.Key("cell-"+cell.id)).Label(cell.title).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Clip().Background(paper(a.appearance())).
+			box := ui.ButtonBase(c.Key("cell-"+cell.id)).Column().Label(cell.title).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Clip().Background(paper(a.appearance())).
 				Transition(ui.ElementTransition{Animation: &motion, Position: true, Size: true, Colors: true})
 			if box.Hovered() && a.boardFocus != cell.id {
 				box.Background(paper(a.appearance()).Mix(ink(a.appearance()), .018))
@@ -160,13 +162,32 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 				a.boardFocus = cell.id
 			})
 			box.Children(func() {
-				if a.boardFocus != "" && a.boardFocus != cell.id {
-					a.compactCell(c, cell, r)
-					return
+				variant := "summary"
+				if a.boardFocus == cell.id {
+					variant = "detail"
+				} else if a.boardFocus != "" {
+					variant = "compact"
 				}
-				content := ui.Column(c.Key("content-"+cell.id)).Absolute().Left(0).Top(0).Size(r.W, r.H)
+				// Each view keeps its final layout while the cell's clip moves.
+				// The old view leaves at its old size instead of being rebuilt as
+				// the detail/summary on the first frame of the resize.
+				content := ui.Column(c.Key("content-"+variant)).Absolute().Left(0).Top(0).Size(r.W, r.H)
+				transition := a.slide()
+				if !a.reduceMotion {
+					open := a.motion()
+					open.Duration = 360 * time.Millisecond
+					transition.Animation, transition.AfterExits = &open, true
+					transition.Enter = &ui.Motion{Y: 12, Opacity: 1, Collapse: true}
+					transition.Exit = &ui.Motion{Y: -8, Opacity: 1, Collapse: true}
+					transition.ExitDuration, transition.ExitEase = 160*time.Millisecond, ui.EaseIn
+				}
+				content.Transition(transition)
 				content.Children(func() {
-					if a.boardFocus == cell.id {
+					if variant == "compact" {
+						a.compactCell(c, cell, r)
+						return
+					}
+					if variant == "detail" {
 						ui.Row(c).FillWidth().Padding(16, 24, 8, 24).Gap(12).AlignItems(ui.Center).Children(func() {
 							kicker(c, cell.title, a.appearance())
 							ui.Spacer(c)
@@ -201,12 +222,13 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 func (a *desktopApp) compactCell(c *ui.Context, cell boardCell, r ui.Rect) {
 	if cell.id == "hero" {
 		identity := a.configIdentity()
-		ui.Column(c).Fill().Padding(10, 16).Gap(4).Children(func() {
+		ui.Column(c).Fill().Padding(8, 16).Gap(2).Children(func() {
 			if r.H >= 105 {
 				kicker(c, "当前设备", a.appearance())
 			}
 			ui.Text(c, valueOr(identity.Name, "本机")).FillWidth().FontSize(16).FontWeight(700).TextColor(ink(a.appearance())).SingleLine().Tooltip(identity.Name)
 			ui.Text(c, "房间 · "+valueOr(identity.Room, "尚未配置")).FillWidth().FontSize(11).TextColor(muted(a.appearance())).SingleLine().Tooltip(identity.Room)
+			a.deviceAddresses(c, true)
 			if r.H > 150 {
 				label(c, statusLabel(a.snapshot), 11, muted(a.appearance()))
 			}
@@ -295,7 +317,7 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 	identity := a.configIdentity()
 	paddingY, paddingX, gap := float32(26), float32(28), float32(12)
 	badge, heading, metric := float32(44), min(float32(52), w*.105), float32(44)
-	if h < 340 {
+	if h < 380 {
 		paddingY, paddingX, gap = 16, 20, 6
 		badge, heading, metric = 34, min(float32(38), w*.10), 36
 	}
@@ -311,6 +333,7 @@ func (a *desktopApp) hero(c *ui.Context, w, h float32) {
 			statusIndicator(c, connectionColor(a.snapshot, a.appearance()), connectionPending(a.snapshot), a.reduceMotion)
 			label(c, signalLabel(a.snapshot.SignalState), 12, muted(a.appearance()))
 		})
+		a.deviceAddresses(c, false)
 		if problem := connectionProblem(a.snapshot); problem.Title != "" {
 			ui.ButtonBase(c).FillWidth().OnClick(func() { a.boardFocus = "diagnostics" }).Children(func() {
 				ui.Text(c, problem.Title+" · 查看原因与建议").FillWidth().FontSize(13).TextColor(noticeColor(problem.Kind, a.appearance())).SingleLine()

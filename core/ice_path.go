@@ -57,7 +57,7 @@ func observedPathAddress(observed, family string) string {
 		return ""
 	}
 	ip := endpoint.Addr().Unmap()
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.Zone() != "" || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+	if !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Zone() != "" {
 		return ""
 	}
 	if family != "IPv4" && family != "IPv6" || (family == "IPv4") != ip.Is4() {
@@ -74,6 +74,23 @@ func applyICEPeerObservation(s *PeerTransportSnapshot, observed string) {
 	}
 	if address := observedPathAddress(observed, s.AddressFamily); address != "" && address != s.LocalAddress {
 		s.LocalAddress, s.LocalType = address, "prflx"
+	}
+}
+
+func applyPeerObservation(s *PeerTransportSnapshot, observed string) {
+	s.ObservedLocalAddress = ""
+	switch s.PathType {
+	case "direct", "fixed", "relay":
+		// Hole encapsulation exposes the forwarder's endpoint to QUIC; peer
+		// relay uses synthetic loopback endpoints. Neither reflects this host.
+	default:
+		return
+	}
+	s.ObservedLocalAddress = observedPathAddress(observed, s.AddressFamily)
+	if s.PathType == "fixed" && s.ObservedLocalAddress != "" {
+		s.LocalAddress = s.ObservedLocalAddress
+	} else {
+		applyICEPeerObservation(s, s.ObservedLocalAddress)
 	}
 }
 
