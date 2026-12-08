@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="desktop/gui/ui/assets/app-icon.png" width="88" height="88" alt="Hole 图标">
+  <img src="desktop/assets/app-icon.png" width="88" height="88" alt="Hole 图标">
 </p>
 
 <h1 align="center">Hole</h1>
@@ -38,7 +38,6 @@
 | [Android](android/README.md) | Android 8.0+，ARM64 | `./build.sh android` |
 | [Wear OS](android/wear/README.md) | 独立手表应用，双 ARM ABI | `./build.sh wear` |
 | [桌面](desktop/mygo/README.md) | MyGo 原生 GUI；Windows 免安装 exe / Linux AppImage | `./build.sh desktop` |
-| [旧 Rust 桌面](desktop/README.md) | 保留的 Rust 前端 | `./build.sh desktop-rust` |
 | [PenMods](penmods/README.md) | 词典笔插件 | [插件构建](penmods/README.md#构建) |
 | [Minecraft Forge](minecraft/README.md) | 实验版 1.20.1 联机模组 | `./build.sh minecraft` |
 

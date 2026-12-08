@@ -15,7 +15,7 @@ TOOL = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
-keys = ("GOCACHE", "GOPATH", "GOMODCACHE", "GRADLE_USER_HOME", "CARGO_HOME", "TMPDIR", "GOPROXY", "GOOS", "GOARCH", "CGO_ENABLED", "MYGO_LDFLAGS", "HOLE_EMBED_CORE", "HOLE_SIGNING_KEY_ALIAS", "HOLE_SIGNING_STORE_FILE")
+keys = ("GOCACHE", "GOPATH", "GOMODCACHE", "GRADLE_USER_HOME", "TMPDIR", "GOPROXY", "GOOS", "GOARCH", "CGO_ENABLED", "MYGO_LDFLAGS", "HOLE_SIGNING_KEY_ALIAS", "HOLE_SIGNING_STORE_FILE")
 with open(os.environ["BUILD_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": name, "args": args, "env": {key: os.environ.get(key) for key in keys}}) + "\n")
 if name == "go":
@@ -27,6 +27,9 @@ if name == "go":
     elif args[:3] == ["tool", "mygo", "build"]:
         if os.environ.get("FAIL_GO"): sys.exit(9)
         assert "-skip-installer" in args
+        project = pathlib.Path(args[-1])
+        metadata = json.loads((project / "mygo.json").read_text())
+        assert (project / metadata["icon"]).is_file(), "application icon must exist"
         target = args[args.index("-platform") + 1]
         output = pathlib.Path(args[args.index("-o") + 1]) / target.replace("/", "-")
         output.mkdir(parents=True)
@@ -38,19 +41,6 @@ if name == "go":
         path.chmod(0o755)
 elif name == "javac":
     print("javac 17.0.0")
-elif name == "cargo":
-    if os.environ.get("FAIL_CARGO"): sys.exit(10)
-    if args[:1] == ["build"]:
-        assert "embedded-core" in args, "release GUI must embed its core"
-        core = pathlib.Path(os.environ["HOLE_EMBED_CORE"])
-        assert core.is_absolute() and core.read_text() == "stripped-cli-fixture"
-        target = args[args.index("--target") + 1] if "--target" in args else None
-        output = pathlib.Path.cwd().parents[1] / ".cache/cargo-target"
-        if target: output /= target
-        binary = output / "release" / ("hole-desktop.exe" if target and "windows" in target else "hole-desktop")
-        binary.parent.mkdir(parents=True, exist_ok=True)
-        binary.write_text("release-gui-fixture")
-        binary.chmod(0o755)
 elif name == "xmake":
     if os.environ.get("FAIL_XMAKE"): sys.exit(7)
     if args == ["build", "hole_plugin"]:
@@ -95,8 +85,8 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         self.root.mkdir()
         for relative in (
             "build.sh", "scripts/build-env.sh", "scripts/build_meta.py", "scripts/sync_versions.py", "versions.json",
-            "desktop/gui/Cargo.toml", "desktop/gui/Cargo.lock", "penmods/xmake.lua", "penmods/metadata.json",
-            "desktop/mygo/mygo.json",
+            "penmods/xmake.lua", "penmods/metadata.json",
+            "desktop/mygo/mygo.json", "desktop/assets/app-icon.png",
         ):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -107,12 +97,10 @@ printf 'forge-fixture' >> "$1/minecraft/result"
             target.write_text("fixture\n")
         binary_dir = self.root / "tools"
         binary_dir.mkdir()
-        for name in ("go", "java", "javac", "keytool", "gomobile", "gobind", "cargo", "rustc"):
+        for name in ("go", "java", "javac", "keytool", "gomobile", "gobind"):
             target = binary_dir / name
             target.write_text(TOOL)
             target.chmod(0o755)
-        gui = self.root / "desktop/gui"
-        gui.mkdir(parents=True, exist_ok=True)
         wrapper = self.root / "android/gradlew"
         wrapper.write_text(TOOL)
         wrapper.chmod(0o755)
@@ -287,30 +275,6 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         self.assertEqual("0", build["env"]["CGO_ENABLED"])
         self.assertEqual("off", build["env"]["GOPROXY"])
 
-    def test_desktop_build_embeds_matching_core_and_packages_one_executable(self):
-        self.toolchain.write_text("exit 93\n")
-        (self.root / "signing.env").write_text("exit 94\n")
-        self.invoke("desktop-rust", "--offline")
-        package = self.root / "dist/desktop-rust/linux-amd64"
-        gui = package / "hole-desktop"
-        core_binary = self.root / "dist/core/hole-core-linux-amd64"
-        self.assertEqual("release-gui-fixture", gui.read_text())
-        self.assertTrue(os.access(gui, os.X_OK))
-        self.assertTrue(os.access(core_binary, os.X_OK))
-        self.assertEqual({"hole-desktop", "hole-desktop.sha256"}, {p.name for p in package.iterdir()})
-        for binary in (gui, core_binary):
-            checksum = binary.with_name(binary.name + ".sha256").read_text().split()
-            self.assertEqual([hashlib.sha256(binary.read_bytes()).hexdigest(), binary.name], checksum)
-        builds = [call for call in self.calls("go") if call["args"][0] == "build"]
-        self.assertEqual(["./cmd/hole-core"], [build["args"][-1] for build in builds])
-        cargo = self.calls("cargo")[0]
-        self.assertEqual(["build", "--release", "--locked", "--features", "embedded-core", "--offline"], cargo["args"])
-        self.assertEqual(str(core_binary), cargo["env"]["HOLE_EMBED_CORE"])
-        self.assertEqual(str(self.root / ".cache/cargo-home"), cargo["env"]["CARGO_HOME"])
-        self.assertIsNone(cargo["env"]["GOOS"])
-        self.assertIsNone(cargo["env"]["GOARCH"])
-        self.assertFalse(self.calls("gradlew"))
-
     def test_mygo_windows_delivers_portable_exe_with_frontend_version_and_preserves_on_failure(self):
         self.toolchain.write_text("exit 93\n")
         package = self.root / "dist/desktop/windows-amd64"
@@ -329,51 +293,14 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         self.invoke("desktop", BUILD_TEST_HOST_OS="windows", FAIL_GO="1", success=False)
         self.assertEqual(before, {p.name: p.read_bytes() for p in package.iterdir()})
         self.assertFalse(self.calls("gradlew"))
-        self.assertFalse(self.calls("cargo"))
 
     def test_mygo_rejects_cross_build_before_compilation(self):
         self.invoke("desktop", "--os", "windows", success=False)
         self.assertFalse([c for c in self.calls("go") if c["args"][:3] == ["tool", "mygo", "build"]])
 
-    def test_desktop_cross_target_and_combined_target_are_deduplicated(self):
-        self.invoke("desktop-rust", "core", "--os", "windows", "--arch", "amd64")
-        package = self.root / "dist/desktop-rust/windows-amd64"
-        self.assertTrue((package / "hole-desktop.exe").is_file())
-        self.assertFalse((package / "hole-core-windows-amd64.exe").exists())
-        builds = [call for call in self.calls("go") if call["args"][0] == "build"]
-        self.assertEqual(1, len(builds))
-        self.assertEqual("windows", builds[0]["env"]["GOOS"])
-        cargo = self.calls("cargo")[0]
-        self.assertEqual("x86_64-pc-windows-gnu", cargo["args"][cargo["args"].index("--target") + 1])
-        self.assertEqual(str(self.root / "dist/core/hole-core-windows-amd64.exe"), cargo["env"]["HOLE_EMBED_CORE"])
-
-    def test_desktop_replaces_old_sidecar_package_and_scopes_embedded_input(self):
-        package = self.root / "dist/desktop-rust/linux-amd64"
-        package.mkdir(parents=True)
-        (package / "hole-core-linux-amd64").write_text("old sidecar")
-        self.invoke("desktop-rust", "android", HOLE_EMBED_CORE="/wrong/old-core")
-        self.assertEqual({"hole-desktop", "hole-desktop.sha256"}, {p.name for p in package.iterdir()})
-        self.assertEqual(str(self.root / "dist/core/hole-core-linux-amd64"), self.calls("cargo")[0]["env"]["HOLE_EMBED_CORE"])
-        # The build's chosen input is local to Cargo and doesn't overwrite the caller's environment.
-        self.assertEqual("/wrong/old-core", self.calls("gradlew")[0]["env"]["HOLE_EMBED_CORE"])
-
-    def test_desktop_custom_output_embeds_absolute_path_with_spaces(self):
-        output = self.root / "single file output"
-        self.invoke("desktop-rust", "--output", str(output))
-        self.assertEqual(str(output / "core/hole-core-linux-amd64"), self.calls("cargo")[0]["env"]["HOLE_EMBED_CORE"])
-        self.assertTrue((output / "desktop-rust/linux-amd64/hole-desktop").is_file())
-
     def test_desktop_rejects_unsupported_target_before_building(self):
-        self.invoke("desktop-rust", "--os", "darwin", "--arch", "amd64", success=False)
-        self.assertFalse([call for call in self.calls("go") if call["args"][0] == "build"])
-        self.assertFalse(self.calls("cargo"))
-
-    def test_failed_desktop_gui_build_preserves_existing_package(self):
-        self.invoke("desktop-rust")
-        package = self.root / "dist/desktop-rust/linux-amd64"
-        previous = {path.name: path.read_bytes() for path in package.iterdir()}
-        self.invoke("desktop-rust", success=False, FAIL_CARGO="1")
-        self.assertEqual(previous, {path.name: path.read_bytes() for path in package.iterdir()})
+        self.invoke("desktop", "--os", "darwin", "--arch", "amd64", success=False)
+        self.assertFalse([call for call in self.calls("go") if call["args"][:3] == ["tool", "mygo", "build"]])
 
     def test_cli_and_all_keep_the_existing_target_set(self):
         for target in ("cli", "all"):
@@ -384,7 +311,6 @@ printf 'forge-fixture' >> "$1/minecraft/result"
                 self.assertEqual(["."], [build["args"][-1] for build in builds])
                 self.assertFalse((self.root / "dist/core").exists())
                 self.assertFalse((self.root / "dist/desktop").exists())
-                self.assertFalse(self.calls("cargo"))
 
     def test_core_can_combine_with_all_without_leaking_cross_settings(self):
         self.invoke("core", "all", "core", "--os", "windows", "--arch", "amd64")
@@ -483,7 +409,7 @@ printf 'forge-fixture' >> "$1/minecraft/result"
         previous = module.core_build_id()
         (self.root / "core/core_test.go").write_text("excluded test\n")
         self.assertEqual(previous, module.core_build_id())
-        for relative in ("desktop/bridge.go", "cmd/hole-core/main.go", "desktop/gui/Main.qml"):
+        for relative in ("desktop/bridge.go", "cmd/hole-core/main.go", "desktop/mygo/main.go"):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("desktop-only fixture\n")

@@ -240,7 +240,7 @@ func (a *desktopApp) settingsContent(c *ui.Context) {
 					infoLine(c, "共享核心", a.snapshot.CoreVersion, a.appearance())
 				case 3:
 					kicker(c, "配置迁移", a.appearance())
-					label(c, "可载入 CLI 配置、Android 备份和旧桌面备份。CLI 导出仅含启用服务；Android 备份保留停用服务。", 13, muted(a.appearance()))
+					label(c, "可载入 CLI 配置和 Android 备份。CLI 导出仅含启用服务；Android 备份保留停用服务。", 13, muted(a.appearance()))
 					ui.Row(c).Gap(12).Children(func() {
 						actionButton(c, iconFolder, "载入备份", true, a.appearance(), a.requestOpenConfig)
 						actionButton(c, iconFile, "导出 CLI YAML", false, a.appearance(), func() {

@@ -33,29 +33,6 @@ def desired_files():
     mygo_metadata["version"] = desktop_version
     mygo_text = json.dumps(mygo_metadata, ensure_ascii=False, indent=2) + "\n"
 
-    cargo_manifest = ROOT / "desktop/gui/Cargo.toml"
-    cargo_text = cargo_manifest.read_text(encoding="utf-8")
-    package = re.search(r"(?ms)^\[package\]\n(.*?)(?=^\[|\Z)", cargo_text)
-    if not package:
-        raise ValueError("Could not find [package] in desktop/gui/Cargo.toml")
-    package_text, count = re.subn(
-        r'(?m)^version\s*=\s*"[^"]+"$',
-        f'version = "{desktop_version}"',
-        package.group(1),
-        count=1,
-    )
-    if count != 1:
-        raise ValueError("Could not find package version in desktop/gui/Cargo.toml")
-    cargo_text = cargo_text[:package.start(1)] + package_text + cargo_text[package.end(1):]
-
-    lockfile = ROOT / "desktop/gui/Cargo.lock"
-    lock_text = replace_once(
-        lockfile,
-        r'(^\[\[package\]\]\nname = "hole-desktop"\nversion = ")[^"]+(")',
-        rf'\g<1>{desktop_version}\g<2>',
-        "hole-desktop package version",
-    )
-
     xmake = ROOT / "penmods/xmake.lua"
     xmake_text = replace_once(
         xmake,
@@ -71,8 +48,6 @@ def desired_files():
 
     return {
         mygo_config: mygo_text,
-        cargo_manifest: cargo_text,
-        lockfile: lock_text,
         xmake: xmake_text,
         metadata: metadata_text,
     }

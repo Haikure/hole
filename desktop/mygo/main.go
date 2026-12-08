@@ -787,17 +787,7 @@ func (a *desktopApp) openConfig() {
 		return
 	}
 	if strings.EqualFold(filepath.Ext(paths[0]), ".json") {
-		var metadata struct {
-			Format string `json:"format"`
-		}
-		_ = json.Unmarshal(b, &metadata)
-		var converted string
-		var convertErr error
-		if metadata.Format == "hole-desktop-backup" {
-			converted, convertErr = legacyDesktopBackupToConfig(text)
-		} else {
-			converted, convertErr = androidBackupToConfig(text)
-		}
+		converted, convertErr := androidBackupToConfig(text)
 		if convertErr == nil {
 			text = converted
 		}
@@ -956,73 +946,6 @@ func androidBackupToConfig(text string) (string, error) {
 	}
 	b, err := yaml.Marshal(doc)
 	return string(b), err
-}
-
-func legacyDesktopBackupToConfig(text string) (string, error) {
-	if len(text) > 128*1024 {
-		return "", errors.New("桌面备份超过 128 KiB")
-	}
-	var backup struct {
-		Format  string `json:"format"`
-		Version int    `json:"version"`
-		Config  struct {
-			SchemaVersion int `json:"schema_version"`
-			Voice         struct {
-				Enabled bool   `json:"enabled"`
-				Group   string `json:"group"`
-			} `json:"voice"`
-			Connection struct {
-				ServerURL           string               `json:"serverUrl"`
-				Room                string               `json:"room"`
-				DeviceName          string               `json:"deviceName"`
-				SessionTimeout      string               `json:"sessionTimeout"`
-				CandidateInterfaces []string             `json:"candidateInterfaces"`
-				CandidateAddresses  []string             `json:"candidateAddresses"`
-				AllowInsecureSignal bool                 `json:"allowInsecureSignal"`
-				ICE                 core.ICEConfig       `json:"ice"`
-				TURN                portableAndroidTURN  `json:"turn"`
-				Relay               portableAndroidRelay `json:"relay"`
-			} `json:"connection"`
-			Provide []portableAndroidProvide `json:"provide"`
-			Consume []portableAndroidConsume `json:"consume"`
-		} `json:"config"`
-		Secrets struct {
-			Password       string `json:"password"`
-			Token          string `json:"token"`
-			TURNCredential string `json:"turn_credential"`
-		} `json:"secrets"`
-	}
-	if err := json.Unmarshal([]byte(text), &backup); err != nil {
-		return "", err
-	}
-	if backup.Format != "hole-desktop-backup" || backup.Version != 1 || backup.Config.SchemaVersion != 1 {
-		return "", errors.New("旧桌面备份格式或版本不受支持")
-	}
-	c := backup.Config
-	config := portableAndroidConfig{SchemaVersion: 2, Voice: c.Voice, Provide: c.Provide, Consume: c.Consume}
-	config.Connection.ServerURL = c.Connection.ServerURL
-	config.Connection.Room = c.Connection.Room
-	config.Connection.DeviceName = c.Connection.DeviceName
-	config.Connection.SessionTimeout = c.Connection.SessionTimeout
-	config.Connection.CandidateInterfaces = c.Connection.CandidateInterfaces
-	config.Connection.CandidateAddresses = c.Connection.CandidateAddresses
-	config.Connection.AllowInsecureSignal = c.Connection.AllowInsecureSignal
-	config.Connection.ICE = c.Connection.ICE
-	config.Connection.TURN = c.Connection.TURN
-	config.Connection.Relay = c.Connection.Relay
-	converted := struct {
-		Format         string                `json:"format"`
-		Version        int                   `json:"version"`
-		Config         portableAndroidConfig `json:"config"`
-		Password       string                `json:"password"`
-		Token          string                `json:"token"`
-		TurnCredential string                `json:"turnCredential"`
-	}{"hole-android-backup", 2, config, backup.Secrets.Password, backup.Secrets.Token, backup.Secrets.TURNCredential}
-	b, err := json.Marshal(converted)
-	if err != nil {
-		return "", err
-	}
-	return androidBackupToConfig(string(b))
 }
 
 func (a *desktopApp) exportConfigBackup() {

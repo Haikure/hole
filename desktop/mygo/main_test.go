@@ -255,21 +255,6 @@ func TestAndroidBackupConversionPreservesCoreSettingsAndCredentials(t *testing.T
 	}
 }
 
-func TestLegacyDesktopBackupConversionKeepsSecretsAndService(t *testing.T) {
-	text := `{"format":"hole-desktop-backup","version":1,"config":{"schema_version":1,"connection":{"serverUrl":"wss://example.invalid/ws","room":"legacy-room","deviceName":"legacy-desktop","sessionTimeout":"10m","candidateInterfaces":[],"candidateAddresses":[],"allowInsecureSignal":false,"ice":{"port_mapping":"auto","stun_urls":["stun:example.invalid:3478"]},"turn":{"mode":"worker","ttl":"6h","urls":[],"username":"","order":[]},"relay":{"device":"","order":[],"serve":{"enabled":false,"maxPairs":0,"bandwidthMbps":0}}},"voice":{"enabled":false},"provide":[{"id":"ssh","protocol":"tcp","host":"127.0.0.1","port":22,"enabled":true}],"consume":[]},"secrets":{"password":"legacy-signal","token":"legacy-room-secret","turn_credential":""}}`
-	configText, err := legacyDesktopBackupToConfig(text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := core.ParseConfig([]byte(configText))
-	if err != nil {
-		t.Fatalf("converted desktop backup is invalid: %v\n%s", err, configText)
-	}
-	if cfg.ServerURL != "wss://example.invalid/ws" || cfg.Password != "legacy-signal" || cfg.Token != "legacy-room-secret" || len(cfg.Provide) != 1 || cfg.Provide[0].ID != "ssh" {
-		t.Fatalf("legacy backup values were not preserved: %#v", cfg)
-	}
-}
-
 func TestPreferencesPersistMotionThemeAndResumeChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
 	app := &desktopApp{prefsPath: path, themeID: "nord", dark: true, reduceMotion: true, resumeOnOpen: true, resumeRequest: true,

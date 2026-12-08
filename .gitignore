@@ -17,7 +17,6 @@ minecraft/logs/
 /dist/
 /penmods/build/
 /penmods/.xmake/
-/desktop/gui/target/
 /minecraft/.gradle/
 /minecraft/build/
 /minecraft/run/

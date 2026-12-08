@@ -3,7 +3,7 @@
   "slug": "hole",
   "identifier": "dev.hole.desktop",
   "version": "0.1.7",
-  "icon": "../gui/ui/assets/app-icon.png",
+  "icon": "../assets/app-icon.png",
   "main": ".",
   "webview": false,
   "linux": {

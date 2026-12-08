@@ -1,10 +1,10 @@
-# Rust 桌面客户端与 stdio 桥接
+# Go stdio 核心宿主
 
-当前桌面入口为 [MyGo 原生 GUI](mygo/README.md)。本文描述的 Rust 前端作为旧版保留；Rust / PenMods 继续使用下方 Go stdio 宿主。
+Go stdio 宿主供 PenMods 和 Minecraft 调用共享核心。桌面客户端使用 [MyGo 原生 GUI](mygo/README.md)，直接调用共享核心。
 
 ```mermaid
 flowchart LR
-    gui["Rust / PenMods 界面"] <-->|"stdin / stdout"| bridge["Go stdio 宿主"]
+    gui["PenMods / Minecraft"] <-->|"stdin / stdout"| bridge["Go stdio 宿主"]
     bridge <--> engine["core.Engine"]
 ```
 
@@ -14,17 +14,14 @@ flowchart LR
 ## 构建与启动
 
 ```bash
-./build.sh desktop-rust
-./build.sh desktop-rust --os linux --arch arm64
 ./build.sh core --os windows --arch amd64
 ```
 
 | 目标 | 产物 |
 | --- | --- |
-| desktop-rust | `dist/desktop-rust/<goos>-<goarch>/hole-desktop[.exe]`，内嵌同平台核心 |
 | core | `dist/core/hole-core-<goos>-<goarch>[.exe]`，独立 stdio 宿主 |
 
-GUI 需 Rust / Cargo，交叉构建需对应 target、linker / sysroot；缓存统一位于根 `.cache/`。
+宿主使用 Go 构建，可通过 `--os` / `--arch` 交叉编译；缓存统一位于根 `.cache/`。
 工具版本与平台依赖见 [构建指南](../docs/BUILDING.md)。
 
 宿主默认上报 `desktop`，嵌入应用可通过 `--platform` 指定 [平台标识](../docs/PROTOCOL.md#设备平台标识)；Minecraft 使用 `--platform Minecraft`。版本通过 hello 查询。仅查询状态的示例：
@@ -37,51 +34,8 @@ printf '%s\n' \
   | ./dist/core/hole-core-linux-amd64
 ```
 
-GUI 通过绝对路径启动宿主，配置经 stdin 传入。stdout / stderr 分别持续读取。
-
-### 内嵌核心的加载与回收
-
-构建先校验核心架构、大小与 SHA-256，再压缩嵌入 GUI：
-
-| 平台 | 加载与清理 |
-| --- | --- |
-| Linux | 解压到可执行 memfd，校验并封印，通过 /proc/self/fd 启动；需要系统允许该方式 |
-| Windows | 解压到私有 runtime 目录，校验并持有占用锁；退出后删除，下次启动回收符合命名和文件规则的无锁残留 |
-
-Linux 禁止可执行 memfd 时显示错误。Windows 清理不跟随链接或递归删除其他内容。
-GUI 退出等待核心清理；强制结束后核心沿 stdin EOF 退出。
-
-开发时用绝对路径 HOLE_CORE 覆盖宿主；直接启用 embedded-core feature 时用 HOLE_EMBED_CORE 提供核心文件。
-
-## 桌面界面与操作
-
-侧栏提供首页、服务、连接、语音和设置，窄窗口收起为图标导航。
-服务支持搜索、启用、编辑、排序、删除和撤销；外观支持亮暗主题、强调色与减少动画。
-
-| 操作 | 行为 |
-| --- | --- |
-| Ctrl+1～5 | 切换页面 |
-| Tab / Shift+Tab | 遍历控件 |
-| Enter / Space | 激活焦点操作 |
-| Esc | 关闭详情或弹窗、确认放弃编辑，或返回首页 |
-| 关闭窗口 | 确认后停止核心并退出 |
-
-“打开应用时恢复连接”需手动启用，手动停止清除恢复意图。无系统托盘或登录自启。
-
-### NAT 检测与连接记录
-
-连接页显示路径、地址、NAT、中继和流量，并提供重选路径。
-NAT 检测无需房间；打洞过程支持切换尝试、筛选、分页、暂停、回放和复制记录。
-暂停只冻结展示。统计含义见 [连接统计](../docs/PROTOCOL.md#连接统计)。
-
-### 房间语音
-
-同房间设备开启语音并启动连接后自动通话，无需映射。
-静音只停止发送，停止连接、关闭语音或退出会释放音频设备。
-
-Rust 用 CPAL 接入系统默认设备，Linux 为 ALSA，Windows 为 WASAPI；必要时转换为 48 kHz 单声道 PCM16。
-设备错误可重试，默认设备变化后可重新打开。静音选择在当前进程中保留，不导出到配置。
-应用内无回声消除或降噪。
+调用方通过绝对路径启动宿主，配置经 stdin 传入，并持续读取 stdout 和 stderr。
+退出时关闭 stdin，宿主在 EOF 后清理核心并退出。
 
 ## 协议 v1
 
