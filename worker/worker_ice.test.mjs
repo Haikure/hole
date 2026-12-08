@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { TurnBroker, ICE_PROFILE, FIXED_PROFILE, RELAY_POLICY, negotiateProfile, iceJoinFields, validateTurnResponse, relayPairs, validFixedEndpoint } from './worker_ice.mjs';
 import {HOLE_VERSION,deviceRelayPlan,validNATPlan,validPunch} from './worker_ice.mjs';
 import { roomSigningBytes } from './worker_room.mjs';
+import { WORKER_VERSION } from './software_version.mjs';
 
 test('device platforms reach signed room state, transport notices and panel icons across hibernation', async()=>{
  const f=await modernFixture(),page=panelGraphFixture();
@@ -1265,7 +1266,7 @@ test('concurrent room initialization preserves one key and the latest mirror',as
  const mirror=f.values.get('room_mirror');
  assert.deepEqual(mirror.members.map(m=>m.device_name),['alpha','beta']);
  assert.equal(mirror.state_revision,String(r.control.revision));
- assert.equal(mirror.worker_version,'1.1.0');
+ assert.equal(mirror.worker_version,WORKER_VERSION);
 });
 
 test('concurrent initial joins recheck the room token after asynchronous authentication',async t=>{

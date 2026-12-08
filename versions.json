@@ -1,23 +1,23 @@
 {
   "core": {
-    "version": "1.1.0"
+    "version": "1.1.1"
   },
   "worker": {
-    "version": "1.1.0"
+    "version": "1.1.1"
   },
   "frontends": {
     "minecraft": {
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     "android": {
-      "version": "1.1.0",
-      "version_code": 21
+      "version": "1.1.1",
+      "version_code": 22
     },
     "desktop_gui": {
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     "penmods": {
-      "version": "0.1.8"
+      "version": "0.1.9"
     }
   }
 }

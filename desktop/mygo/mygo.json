@@ -2,7 +2,7 @@
   "name": "Hole",
   "slug": "hole",
   "identifier": "dev.hole.desktop",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "icon": "../assets/app-icon.png",
   "main": ".",
   "webview": false,

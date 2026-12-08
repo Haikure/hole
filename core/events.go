@@ -117,7 +117,7 @@ type Snapshot struct {
 }
 
 // CoreVersion and CoreBuildID are injected by release builds.
-var CoreVersion = "1.1.0-dev"
+var CoreVersion = "1.1.1-dev"
 var CoreBuildID = "development"
 
 func redact(text string, cfg Config) string {
