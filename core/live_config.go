@@ -26,6 +26,9 @@ func sameSignalingConfig(a, b Request) bool {
 
 func pathConfigChanged(a, b Config) bool {
 	x, y := signalingConfig(Request{Config: a}).Config, signalingConfig(Request{Config: b}).Config
+	// Relay selection is reconciled per peer by the Worker. It does not change
+	// the local network or invalidate an already authenticated direct path.
+	x.Relay.Device, y.Relay.Device = "", ""
 	return !reflect.DeepEqual(x.ICE, y.ICE) || !reflect.DeepEqual(x.TURN, y.TURN) ||
 		!reflect.DeepEqual(x.Transport, y.Transport) || !reflect.DeepEqual(x.Relay, y.Relay) ||
 		!reflect.DeepEqual(x.CandidateInterfaces, y.CandidateInterfaces) || !reflect.DeepEqual(x.CandidateAddresses, y.CandidateAddresses)

@@ -1217,6 +1217,62 @@ test('Hole direct-first, offline fallback, lease renewal, hibernation and revoca
  assert.ok(f.relay.messages.some(m=>m.type==='hole_revoke'));assert.equal(live.hole,null);
  const missing=await holeFixture({offline:true});assert.match(missing.record.hole.error,/暂未在线/);
 });
+for(const round of [0,2]) test(`Hole device updates preserve established direct paths from round ${round} and persist fallback plans`,async()=>{
+ const f=await holeFixture({only:false}),other=f.socket();
+ await f.r.webSocketMessage(other,JSON.stringify({...f.jr,device_name:'other-node',fixed_endpoint:'other.example:40001'}));
+ let room=f.r,record=f.record;
+ for(let next=1;next<=round;next++)await room.webSocketMessage(f.a,JSON.stringify({type:'transport_restart',transport_id:record.id,expected_generation:record.generation,relay_round:next}));
+ assert.equal(record.round,round);
+ for(const ws of [f.a,f.b])await room.webSocketMessage(ws,JSON.stringify({type:'transport_established',transport_id:record.id,transport_generation:record.generation,path_type:'direct'}));
+ const generation=record.generation,established=structuredClone(record.established);
+ const grants=ws=>ws.messages.filter(m=>m.type==='hole_grant').length;
+ const originalGrants=[grants(f.relay),grants(other)];
+ let revision=0;
+ for(const device of ['other-node',undefined,'relay-node','other-node']) {
+  const declaration={...f.ja,hole_device:device,relay_order:device?['hole','udp']:['udp']};
+  await room.webSocketMessage(f.a,JSON.stringify(memberUpdate(declaration,++revision)));
+  assert.equal(f.a.messages.findLast(m=>m.type==='member_updated')?.member_revision,String(revision));
+  assert.equal(record.generation,generation);
+  assert.equal(record.round,0);
+  assert.deepEqual(record.established,established);
+  assert.ok(!record.hole && !record.upgrade);
+  const plan=device?deviceRelayPlan(declaration.relay_order,[],device,''):null;
+  assert.deepEqual(record.relay_plan,plan);
+  for(const ws of [f.a,f.b]) {
+   const ready=ws.messages.findLast(m=>m.type==='transport_ready');
+   assert.equal(ready.transport_generation,generation);
+   assert.equal(ready.phase,'direct');
+   assert.equal(ready[ws===f.a?'hole_device':'peer_hole_device'],device);
+  }
+  room=new Room(f.state,{});
+  await room.webSocketMessage(f.a,JSON.stringify({type:'transport_sync'}));
+  record=[...room.ice.records.values()][0];
+  assert.equal(record.generation,generation);
+  assert.deepEqual(record.relay_plan,plan);
+ }
+ assert.deepEqual([grants(f.relay),grants(other)],originalGrants);
+ await room.webSocketMessage(f.a,JSON.stringify({type:'transport_restart',transport_id:record.id,expected_generation:generation,relay_round:1,reason:'path_lost'}));
+ assert.notEqual(record.generation,generation);
+ assert.equal(record.hole.device,'other-node');
+ assert.equal(other.messages.findLast(m=>m.type==='hole_grant').hole.route,record.hole.route);
+});
+test('Hole device updates restart pending paths and active relays',async()=>{
+ for(const state of ['pending','one-sided direct','hole']) {
+  const f=await holeFixture({only:state==='hole'}),other=f.socket();
+  await f.r.webSocketMessage(other,JSON.stringify({...f.jr,device_name:'other-node',fixed_endpoint:'other.example:40001'}));
+  const generation=f.record.generation,route=f.record.hole?.route;
+  const reporters=state==='hole'?[f.a,f.b]:state==='one-sided direct'?[f.a]:[];
+  for(const ws of reporters)await f.r.webSocketMessage(ws,JSON.stringify({type:'transport_established',transport_id:f.record.id,transport_generation:generation,path_type:state==='hole'?'hole':'direct'}));
+  await f.r.webSocketMessage(f.a,JSON.stringify(memberUpdate({...f.ja,hole_device:'other-node'},1)));
+  assert.notEqual(f.record.generation,generation,state);
+  assert.equal(f.record.relay_plan[0].device,'other-node');
+  if(state==='hole') {
+   assert.equal(f.record.hole.device,'other-node');
+   assert.notEqual(f.record.hole.route,route);
+   assert.ok(f.relay.messages.some(m=>m.type==='hole_revoke' && m.transport_generation===generation));
+  }
+ }
+});
 test('Hole service capacity is per pair and relay restart invalidates grants',async()=>{
  const f=await holeFixture();const old=f.record.hole.route;
  const c=f.socket();await f.r.webSocketMessage(c,JSON.stringify({...join('charlie',[],['one']),...holeCaps,relay_only:true}));

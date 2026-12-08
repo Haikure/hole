@@ -694,6 +694,7 @@ map_key, mapping_id, provider_id, consumer_id, service, expose
 | 映射 | 原 QUIC 控制流增删通道 |
 | session_timeout | 本地更新回收策略 |
 | STUN、探测预算、ice.punch | 后续尝试读取 |
+| relay.device | 不推进网络代次；Worker 保留双方已确认的直连及传输代次，更新后备中继计划；未完成建连或使用中继的关系重新选路 |
 | 网卡限制、固定入口、中继策略 | 按需更新传输代次 |
 | 仅中继 | 立即撤销不合规直连 |
 | 身份 | 重建运行范围 |

@@ -234,6 +234,32 @@ func TestLiveConfigurationKeepsQUICAndResidentSignal(t *testing.T) {
 	rb.Config.ICE.GatherTimeout = ConfigDuration(4 * time.Second)
 	rb.Config.ICE.STUNURLs = []string{"stun:127.0.0.1:9"}
 	apply(b, rb, 1)
+	// Adding, replacing and removing a fallback relay must not renominate the
+	// established direct path, even when the selected relay is offline.
+	if pathA.pathType != "direct" || pathB.pathType != "direct" {
+		t.Fatal("expected established direct paths")
+	}
+	for _, device := range []string{"relay-one", "relay-two", ""} {
+		rb.Config.Relay.Device = device
+		apply(b, rb, 1)
+		for _, item := range []struct {
+			e    *Engine
+			path *liveICETransport
+		}{{a, pathA}, {b, pathB}} {
+			waitSnapshot(t, item.e, func(s Snapshot) bool {
+				p := item.path.mux.owner
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if (item.e == b && p.ready.HoleDevice != device) || (item.e == a && p.ready.PeerHoleDevice != device) {
+					return false
+				}
+				if p.active != item.path || p.pending != nil || p.ready.TransportGeneration != item.path.ready.TransportGeneration {
+					t.Fatal("fallback relay edit renominated the direct path")
+				}
+				return true
+			})
+		}
+	}
 	rb.Config.Consume = append(rb.Config.Consume, Consume{ID: "edit", Expose: HostPort{"127.0.0.1", unusedTCPPort(t)}})
 	apply(b, rb, 2)
 	checkEdited := func() net.Conn {
@@ -358,6 +384,9 @@ func TestLiveConfigScopeAndPathClassification(t *testing.T) {
 		{"relay-only", func(c *Config) { c.ICE.RelayOnly = !c.ICE.RelayOnly }, true},
 		{"interface", func(c *Config) { c.ICE.InterfaceAllowlist = []string{"other"} }, true},
 		{"TURN", func(c *Config) { c.TURN.Credential = "changed" }, true},
+		{"Hole device", func(c *Config) { c.Relay.Device = "relay-node" }, false},
+		{"Hole order", func(c *Config) { c.Relay.Order = []string{"hole"} }, true},
+		{"Hole serve", func(c *Config) { c.Relay.Serve.Enabled = true }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			next := base

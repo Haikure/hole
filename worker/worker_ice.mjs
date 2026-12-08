@@ -377,6 +377,11 @@ export class RoomICE {
       for (const entry of [a,b]) fault(entry.ws,'invalid_relay_device','中继不能是设备对的任一端');return;
     }
     const relayPlan=wantsHole?deviceRelayPlan(...relayOrders,...holeDevices):null;
+    const relaySelectionChanged = record && (!same(record.hole_devices??null,holeDevices) || (roundMode && !same(record.relay_orders,relayOrders)));
+    // Once both endpoints confirm direct, relay selection only changes the
+    // fallback plan. Pending attempts and active relays still need a new round.
+    const keepDirect = record && !record.blocked && !record.upgrade && this.established(record) &&
+      [record.a,record.b].every(name=>record.established[name].path_type==='direct');
     const identities=relayPlan?.filter(p=>p.device).map(p=> {
       const m=this.member(p.device)?.member;
       return [p.device,m?.runtime_id??'',m?.transport_epoch??'',m?.fixed_endpoint??'',m?.hole_serve??null];
@@ -411,7 +416,7 @@ export class RoomICE {
       record = { id: crypto.randomUUID(), pair_key: key, a: a.member.device_name, b: b.member.device_name, generation: "1", phase: "direct", round: 0, round_mode: roundMode, relay_orders: relayOrders, runtime, fingerprints, epochs, mappings, voice, ice: {}, retry: 0 };
       changed = true;
       resetPath = true;
-    } else if ((record.punch_start??"")!==punchStart || (record.parallel_start??false)!==parallelStart || (record.path_upgrade??false)!==pathUpgrade || (record.punch_cone_pool??"")!==punchConePool || (record.live_config ?? false) !== liveConfig || (record.punch_calibration??"")!==punchCalibration || (record.direct_order??"")!==directOrder || (record.punch_schedule??"")!==punchSchedule || (record.punch_version??"")!==punchVersion || (record.hole && !localManagement && record.lease_until<=Date.now()) || !same(record.hole_devices??null,holeDevices) || selectedHoleChanged || (record.profile ?? ICE_PROFILE) !== profile || !same(record.fixed_endpoints ?? ["", ""], fixedEndpoints) || (voiceChanged && !liveConfig) || !same(record.runtime, runtime) || !same(record.fingerprints, fingerprints) || !same(record.epochs, epochs) || !same(record.relay_only ?? [false,false], relayOnly) || (record.relay_policy ?? "") !== relayPolicy || (record.round_mode ?? false) !== roundMode || (record.relay_pairing ?? "") !== pairing || (roundMode && !same(record.relay_orders, relayOrders))) {
+    } else if ((record.punch_start??"")!==punchStart || (record.parallel_start??false)!==parallelStart || (record.path_upgrade??false)!==pathUpgrade || (record.punch_cone_pool??"")!==punchConePool || (record.live_config ?? false) !== liveConfig || (record.punch_calibration??"")!==punchCalibration || (record.direct_order??"")!==directOrder || (record.punch_schedule??"")!==punchSchedule || (record.punch_version??"")!==punchVersion || (record.hole && !localManagement && record.lease_until<=Date.now()) || (relaySelectionChanged && !keepDirect) || selectedHoleChanged || (record.profile ?? ICE_PROFILE) !== profile || !same(record.fixed_endpoints ?? ["", ""], fixedEndpoints) || (voiceChanged && !liveConfig) || !same(record.runtime, runtime) || !same(record.fingerprints, fingerprints) || !same(record.epochs, epochs) || !same(record.relay_only ?? [false,false], relayOnly) || (record.relay_policy ?? "") !== relayPolicy || (record.round_mode ?? false) !== roundMode || (record.relay_pairing ?? "") !== pairing) {
       record.generation = this.nextGeneration(record); record.phase = "direct"; record.round = 0; record.ice = {}; record.retry = 0;
       record.runtime = runtime; record.fingerprints = fingerprints; record.epochs = epochs; record.blocked = null; record.voice = voice; changed = true;
       resetPath = true;
@@ -433,6 +438,12 @@ export class RoomICE {
       }
     }
     if (!same(record.mappings, mappings)) changed = true;
+    if (relaySelectionChanged) {
+      changed = true;
+      // TURN rounds can also nominate direct candidates. Their old round
+      // index must not select a relay from the replacement fallback plan.
+      if (keepDirect && !resetPath) {record.phase='direct';record.round=0;record.direct_stage='ice';}
+    }
     if (!same(record.hole_identities??null,identities)) changed = true;
     if (record.peer_relay && !peerRelay) {
       this.revokePeerRelay(record);
