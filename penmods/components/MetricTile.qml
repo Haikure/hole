@@ -8,7 +8,7 @@ Rectangle {
     property string value: "—"
     property string iconName: "activity"
     implicitHeight: 48
-    radius: 7; color: Theme.field
+    radius: Theme.radiusSmall; color: Theme.field
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 7; spacing: 3
         RowLayout {

@@ -14,8 +14,8 @@ Rectangle {
     ColumnLayout {
         id: body
         x: 8; y: 8; width: parent.width - 16; spacing: 5
-        Text { Layout.fillWidth: true; text: replay.frame.frozen ? (replay.frame.time || "0 ms") + " / " + (replay.frame.durationText || "0 ms") : "正在读取暂停位置…"; color: Theme.accent; font.family: "monospace"; font.pixelSize: 10 }
-        Text { objectName: "replaySteps"; Layout.fillWidth: true; visible: !!replay.frame.frozen; text: "步骤 " + (replay.frame.eventIndex || 0) + " / " + (replay.frame.eventCount || 0); color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10 }
+        Text { Layout.fillWidth: true; text: replay.frame.frozen ? (replay.frame.time || "0 ms") + " / " + (replay.frame.durationText || "0 ms") : "正在读取暂停位置…"; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: Theme.fontCaption }
+        Text { objectName: "replaySteps"; Layout.fillWidth: true; visible: !!replay.frame.frozen; text: "步骤 " + (replay.frame.eventIndex || 0) + " / " + (replay.frame.eventCount || 0); color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
         Item {
             id: track
             Layout.fillWidth: true; Layout.preferredHeight: 26

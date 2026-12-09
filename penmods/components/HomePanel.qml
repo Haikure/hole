@@ -21,32 +21,33 @@ ColumnLayout {
     spacing: 6
 
     RowLayout {
-        Layout.fillWidth: true; Layout.preferredHeight: 28
-        Text { text: "HOLE"; color: Theme.textPrimary; font.pixelSize: 16; font.bold: true; font.letterSpacing: 2 }
+        Layout.fillWidth: true; Layout.preferredHeight: 26; Layout.bottomMargin: 2
+        Text { text: "HOLE"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontHeader; font.bold: true; font.letterSpacing: 2 }
         Item { Layout.fillWidth: true }
         ActionButton {
             objectName: "homeReload"
-            Layout.preferredWidth: 88; Layout.preferredHeight: 28
-            text: "重载核心"; iconName: "core"; variant: "link"
+            Layout.preferredWidth: 88; Layout.preferredHeight: 26
+            text: "重载核心"; iconName: "core"; variant: "quiet"
             enabled: !panel.busy
             onClicked: panel.reloadRequested()
         }
     }
     Rectangle {
-        Layout.fillWidth: true; Layout.preferredHeight: 70
-        radius: 10; color: panel.connected ? Theme.accentSoft : Theme.surface
+        Layout.fillWidth: true; Layout.preferredHeight: 74
+        radius: Theme.radiusCard; color: panel.connected ? Theme.accentSoft : Theme.surface
+        border.width: Theme.borderWidth; border.color: panel.connected ? Theme.borderActive : Theme.border
         Behavior on color { ColorAnimation { duration: 180 } }
         RowLayout {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 9 }
             spacing: 8
             ColumnLayout {
-                Layout.fillWidth: true; spacing: 2
+                Layout.fillWidth: true; spacing: 3
                 Text { Layout.fillWidth: true; text: panel.stateTitle; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight }
-                Text { Layout.fillWidth: true; text: panel.identity; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10; elide: Text.ElideRight }
+                Text { Layout.fillWidth: true; text: panel.identity; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; elide: Text.ElideRight }
             }
             ActionButton {
                 objectName: "homePower"
-                Layout.preferredWidth: 34; Layout.preferredHeight: 34
+                Layout.preferredWidth: 40; Layout.preferredHeight: 40
                 iconName: "power"; variant: panel.requested ? "primary" : "secondary"
                 enabled: !panel.busy
                 Accessible.name: panel.requested ? "停止连接" : "启动连接"
@@ -54,13 +55,13 @@ ColumnLayout {
             }
         }
         RowLayout {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 10; rightMargin: 10; bottomMargin: 7 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 10; rightMargin: 10; bottomMargin: 8 }
             spacing: 5
             NATIcon { name: "device"; tint: Theme.textSecondary; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
-            Text { text: panel.onlinePeers + " 台在线"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10 }
+            Text { text: panel.onlinePeers + " 台在线"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
             Item { Layout.fillWidth: true }
             NATIcon { name: "mapping"; tint: Theme.textSecondary; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
-            Text { text: panel.activeMappings + " 项服务可用"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10 }
+            Text { text: panel.activeMappings + " 项服务可用"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
         }
     }
     RowLayout {
@@ -72,12 +73,13 @@ ColumnLayout {
             delegate: Rectangle {
                 objectName: "nav-" + modelData.key
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 40
-                radius: 8; color: tap.pressed ? Theme.fieldActive : Theme.surface
+                radius: Theme.radiusCard; color: tap.pressed ? Theme.fieldActive : Theme.surface
+                border.width: Theme.borderWidth; border.color: Theme.border
                 scale: tap.pressed ? 0.96 : 1
                 Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: 100 } }
-                NATIcon { name: modelData.icon; width: 17; height: 17; anchors.horizontalCenter: parent.horizontalCenter; y: 4 }
-                Text { text: modelData.title; anchors.horizontalCenter: parent.horizontalCenter; y: 23; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                NATIcon { name: modelData.icon; tint: tap.pressed ? Theme.accent : Theme.textSecondary; width: 17; height: 17; anchors.horizontalCenter: parent.horizontalCenter; y: 4 }
+                Text { text: modelData.title; anchors.horizontalCenter: parent.horizontalCenter; y: 23; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.title
                 Accessible.onPressAction: panel.navigate(modelData.key)

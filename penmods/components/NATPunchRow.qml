@@ -45,32 +45,32 @@ Rectangle {
                     Layout.fillWidth: true; spacing: 6
                     Rectangle {
                         Layout.preferredWidth: 26; Layout.preferredHeight: 26; radius: 8; color: Theme.natSurface(card.record.tone || "neutral")
-                        Text { anchors.centerIn: parent; visible: card.record.kind === "stage" && !card.record.complete; text: card.record.step || ""; color: card.ink; font.family: "monospace"; font.pixelSize: 11; font.bold: true }
+                        Text { anchors.centerIn: parent; visible: card.record.kind === "stage" && !card.record.complete; text: card.record.step || ""; color: card.ink; font.family: Theme.fontMono; font.pixelSize: 11; font.bold: true }
                         NATIcon { anchors.centerIn: parent; width: 16; height: 16; visible: card.record.kind !== "stage" || !!card.record.complete; name: card.record.kind === "stage" ? "check" : card.record.kind === "socket" ? "core" : card.record.direction === "in" ? "download" : "upload"; tint: card.ink }
                     }
                     Text { Layout.fillWidth: true; text: card.record.title || "记录"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap }
                     NATIcon { name: "chevron"; rotation: card.record.expanded ? 90 : 0; tint: Theme.textMuted; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
                 }
-                Text { Layout.fillWidth: true; text: card.record.subtitle || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; text: card.record.subtitle || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 7
                     visible: card.record.endpointFlow || card.record.kind === "socket"
                     ColumnLayout {
                         Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 2
-                        Text { text: "本机端点"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9 }
-                        Text { Layout.fillWidth: true; text: card.record.local ? card.record.local.host || "本机" : "本机"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }
-                        Text { text: card.record.local ? card.record.local.port || "—" : "—"; color: Theme.textPrimary; font.family: "monospace"; font.pixelSize: 21 }
+                        Text { text: "本机端点"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
+                        Text { Layout.fillWidth: true; text: card.record.local ? card.record.local.host || "本机" : "本机"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }
+                        Text { text: card.record.local ? card.record.local.port || "—" : "—"; color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 21 }
                     }
                     NATIcon { name: card.record.kind === "socket" ? "mapping" : "upload"; rotation: card.record.kind === "socket" ? 0 : card.record.direction === "in" ? -90 : 90; tint: card.ink; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
                     ColumnLayout {
                         Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 2
-                        Text { Layout.fillWidth: true; text: card.record.kind === "socket" ? "观测公网映射" : card.record.direction === "in" ? "实际来源" : "发送目标"; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9 }
-                        Text { Layout.fillWidth: true; text: card.record.remote ? card.record.remote.host || (card.record.kind === "socket" ? "公网待观测" : "对端") : "对端"; horizontalAlignment: Text.AlignRight; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }
-                        Text { Layout.fillWidth: true; text: card.record.remote ? card.record.remote.port || "—" : "—"; horizontalAlignment: Text.AlignRight; color: card.ink; font.family: "monospace"; font.pixelSize: 21 }
+                        Text { Layout.fillWidth: true; text: card.record.kind === "socket" ? "观测公网映射" : card.record.direction === "in" ? "实际来源" : "发送目标"; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
+                        Text { Layout.fillWidth: true; text: card.record.remote ? card.record.remote.host || (card.record.kind === "socket" ? "公网待观测" : "对端") : "对端"; horizontalAlignment: Text.AlignRight; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }
+                        Text { Layout.fillWidth: true; text: card.record.remote ? card.record.remote.port || "—" : "—"; horizontalAlignment: Text.AlignRight; color: card.ink; font.family: Theme.fontMono; font.pixelSize: 21 }
                     }
                 }
-                Text { Layout.fillWidth: true; text: [card.record.packet || "", card.record.socket || "", card.record.bytes || "", card.record.validation || ""].filter(function(v) { return v.length > 0 }).join(" · "); visible: text.length > 0; color: card.ink; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.Wrap }
-                Text { visible: card.record.kind === "stage" && card.record.packetCount > 0; text: "发送 ↑" + (card.record.sent || 0) + "    接收 ↓" + (card.record.received || 0); color: card.ink; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Text { Layout.fillWidth: true; text: [card.record.packet || "", card.record.socket || "", card.record.bytes || "", card.record.validation || ""].filter(function(v) { return v.length > 0 }).join(" · "); visible: text.length > 0; color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
+                Text { visible: card.record.kind === "stage" && card.record.packetCount > 0; text: "发送 ↑" + (card.record.sent || 0) + "    接收 ↓" + (card.record.received || 0); color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
             }
             MouseArea { id: tap; anchors.fill: parent; preventStealing: false; onClicked: card.toggleRequested(card.record) }
         }

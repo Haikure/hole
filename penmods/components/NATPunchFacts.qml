@@ -24,8 +24,8 @@ Rectangle {
             RowLayout {
                 readonly property var fact: card.lines[index] || ({})
                 width: parent.width; height: implicitHeight; spacing: 5
-                Text { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.alignment: Qt.AlignTop; text: parent.fact.label || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.Wrap }
-                Text { Layout.fillWidth: true; Layout.preferredWidth: 3; Layout.alignment: Qt.AlignTop; text: parent.fact.text === undefined ? "待观测" : String(parent.fact.text); color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.WrapAnywhere }
+                Text { Layout.fillWidth: true; Layout.preferredWidth: 2; Layout.alignment: Qt.AlignTop; text: parent.fact.label || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; Layout.preferredWidth: 3; Layout.alignment: Qt.AlignTop; text: parent.fact.text === undefined ? "待观测" : String(parent.fact.text); color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.WrapAnywhere }
             }
         }
     }

@@ -42,12 +42,13 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth: true; Layout.preferredHeight: 76; visible: panel.peers.length === 0
-        color: Theme.surface; radius: 10
+        color: Theme.surface; radius: Theme.radiusCard
+        border.width: Theme.borderWidth; border.color: Theme.border
         NATIcon { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 28; height: 28; name: "device"; tint: Theme.textMuted }
         Column {
             x: 52; width: parent.width - 62; anchors.verticalCenter: parent.verticalCenter; spacing: 5
             Text { text: "暂无连接设备"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 13 }
-            Text { width: parent.width; text: "加入同一房间，启用匹配的服务。"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap }
+            Text { width: parent.width; text: "加入同一房间，启用匹配的服务。"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
         }
     }
     Repeater {

@@ -96,6 +96,7 @@ ColumnLayout {
         Behavior on expansion { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         radius: Theme.radiusCard
         color: Theme.surface
+        border.width: Theme.borderWidth; border.color: Theme.border
 
         ColumnLayout {
             id: body

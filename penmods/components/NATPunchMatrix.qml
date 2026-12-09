@@ -9,7 +9,7 @@ Item {
     readonly property bool empty: sockets.length === 0 || targets.length === 0
     signal cellChosen(string socketId, string target)
     implicitHeight: empty ? 40 : board.implicitHeight + 8
-    Text { anchors.fill: parent; visible: matrixView.empty; text: "本轮尚无业务 socket 与目标端口"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap; verticalAlignment: Text.AlignVCenter }
+    Text { anchors.fill: parent; visible: matrixView.empty; text: "本轮尚无业务 socket 与目标端口"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap; verticalAlignment: Text.AlignVCenter }
     Flickable {
         anchors.fill: parent; visible: !matrixView.empty
         clip: true; contentWidth: board.width; contentHeight: board.implicitHeight
@@ -19,15 +19,15 @@ Item {
             width: 90 + matrixView.sockets.length * 58; spacing: 4
             Row {
                 spacing: 4
-                Text { width: 86; height: 38; text: "目标端口 ↓\nsocket →"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9; verticalAlignment: Text.AlignVCenter }
+                Text { width: 86; height: 38; text: "目标端口 ↓\nsocket →"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; verticalAlignment: Text.AlignVCenter }
                 Repeater {
                     model: matrixView.sockets
                     Rectangle {
-                        width: 54; height: 38; radius: 6; color: Theme.surfaceRaised
+                        width: 54; height: 38; radius: Theme.radiusSmall; color: Theme.surfaceRaised
                         Column {
                             anchors.centerIn: parent; spacing: 2
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; color: Theme.accent; font.family: "monospace"; font.pixelSize: 11 }
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.port || "—"; color: Theme.textSecondary; font.family: "monospace"; font.pixelSize: 10 }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 11 }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.port || "—"; color: Theme.textSecondary; font.family: Theme.fontMono; font.pixelSize: Theme.fontCaption }
                         }
                     }
                 }
@@ -41,7 +41,7 @@ Item {
                     spacing: 4
                     Column {
                         width: 86; height: 44; spacing: 2
-                        Text { text: targetRow.endpoint.label || "—"; color: Theme.textPrimary; font.family: "monospace"; font.pixelSize: 17 }
+                        Text { text: targetRow.endpoint.label || "—"; color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 17 }
                         Text { width: parent.width; text: targetRow.endpoint.host || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 8; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }
                     }
                     Repeater {
@@ -49,12 +49,12 @@ Item {
                         Rectangle {
                             id: cell
                             readonly property var entry: (matrixView.matrix.cells[targetRow.targetIndex] || [])[index] || ({})
-                            width: 54; height: 44; radius: 6; color: Theme.natSurface(entry.tone || "neutral")
+                            width: 54; height: 44; radius: Theme.radiusSmall; color: Theme.natSurface(entry.tone || "neutral")
                             border.width: touch.pressed ? 1 : 0; border.color: Theme.natInk(entry.tone || "neutral")
                             Column {
                                 anchors.centerIn: parent; spacing: 4
-                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.label || "未发送"; color: Theme.natInk(cell.entry.tone || "neutral"); font.family: Theme.fontFamily; font.pixelSize: 9 }
-                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.count || "↑0 ↓0"; color: Theme.textMuted; font.family: "monospace"; font.pixelSize: 8 }
+                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.label || "未发送"; color: Theme.natInk(cell.entry.tone || "neutral"); font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
+                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.count || "↑0 ↓0"; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8 }
                             }
                             MouseArea { id: touch; anchors.fill: parent; preventStealing: false; onClicked: matrixView.cellChosen(cell.entry.socket || "", cell.entry.target || "") }
                             Accessible.role: Accessible.Button

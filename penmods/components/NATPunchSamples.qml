@@ -41,7 +41,7 @@ ColumnLayout {
     }
     NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部用途"}, {value: "nat_base", label: "基础映射"}, {value: "nat_validation", label: "跨 socket"}, {value: "nat_filtering", label: "过滤探测"}]; selectedValue: samples.sampleRole; onChosen: samples.roleChosen(value) }
     NATPunchChips { Layout.fillWidth: true; visible: options.length > 0; options: samples.view.sampleIps || []; selectedValue: samples.sampleIp || (options.length ? options[0].value : ""); onChosen: samples.ipChosen(value) }
-    Text { Layout.fillWidth: true; text: samples.view.sampleRange || "暂无对应采样"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap }
+    Text { Layout.fillWidth: true; text: samples.view.sampleRange || "暂无对应采样"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
     Canvas {
         id: plot
         property var points: samples.points
@@ -68,7 +68,7 @@ ColumnLayout {
             }
         }
     }
-    Text { Layout.fillWidth: true; visible: !samples.selectedPoint; text: "点按样本查看端口与相邻差值"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9 }
+    Text { Layout.fillWidth: true; visible: !samples.selectedPoint; text: "点按样本查看端口与相邻差值"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
     NATPunchFacts {
         Layout.fillWidth: true; visible: !!samples.selectedPoint; title: "样本 #" + (samples.selectedPoint ? samples.selectedPoint.sequence : ""); iconName: "trend"; tone: "blue"
         lines: samples.selectedPoint ? [{label: "socket / 时间", text: samples.selectedPoint.socket + " · " + samples.selectedPoint.time}, {label: "观测映射", text: samples.selectedPoint.mapped}, {label: "相邻端口差", text: samples.selectedPoint.delta}, {label: "STUN 目标", text: samples.selectedPoint.server || "待观测"}] : []

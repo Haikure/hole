@@ -25,6 +25,10 @@ YBackButtonPage {
     property bool workerBusy: false
     property bool projectionDirty: true
     property bool jumpToRows: false
+    property bool seenRounds: false
+    property bool seenTrials: false
+    property bool seenHero: false
+    property bool seenMetrics: false
     property var scrollAnchor: null
     property bool restoringScroll: false
     property bool publishingView: false
@@ -98,6 +102,7 @@ YBackButtonPage {
     }
     function resetRecords() {
         scrollAnchor = null
+        seenRounds = false; seenTrials = false; seenHero = false; seenMetrics = false
         epoch += 1; cursors = {}; pendingJson = ""; pendingRead = null; pendingCommand = null
         selectedGeneration = ""; paused = false; playing = false; follow = false; freezeReady = false
         readError = ""; retryAt = 0; nextStream = "connection"; jumpToRows = false
@@ -198,6 +203,9 @@ YBackButtonPage {
         // Headers and earlier rows can resize without changing the visible record.
         if (list.moving) return null
         var header = list.headerItem, y = list.contentY
+        var rowIndex = list.indexAt(1, y + 1)
+        if (rowIndex < 0) rowIndex = list.indexAt(1, y + list.spacing + 1)
+        if (rowIndex >= 0) return rowScrollAnchor(rowIndex)
         if (header && y < header.y + header.height) {
             for (var i = 0; i < header.children.length; ++i) {
                 var child = header.children[i], top = header.y + child.y
@@ -368,6 +376,12 @@ YBackButtonPage {
         }
     }
     onTransportIdChanged: if (initialized) resetRecords()
+    onFrameChanged: {
+        if ((frame.rounds || []).length > 1) seenRounds = true
+        if ((frame.trials || []).length > 1) seenTrials = true
+        if (!!frame.hero) seenHero = true
+        if ((frame.metrics || []).length > 0) seenMetrics = true
+    }
     onFollowChanged: if (!follow && scrollAnchor && scrollAnchor.target === "bottom") scrollAnchor = captureScroll()
     onKeyboardBusyChanged: if (initialized) { if (keyboardBusy) playing = false; else invalidate() }
     onVisibleChanged: if (initialized) { if (!visible) playing = false; else { invalidate(); Qt.callLater(page.requestRead) } }
@@ -405,13 +419,13 @@ YBackButtonPage {
             }
             RowLayout {
                 Layout.fillWidth: true; visible: (page.frame.attempts || []).length > 0; spacing: 5
-                Text { text: "尝试"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Text { text: "尝试"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: [{value: "", label: "最新连接"}].concat(page.frame.attempts || []); selectedValue: page.selectedGeneration; onChosen: page.chooseGeneration(value) }
             }
             NATPunchChips { Layout.fillWidth: true; options: [{value: "steps", label: "阶段"}, {value: "ports", label: "端口"}, {value: "packets", label: "报文"}]; selectedValue: page.filters.tab; onChosen: page.chooseTab(value) }
-            NATPunchHero { Layout.fillWidth: true; visible: !!page.frame.hero; hero: page.frame.hero || ({}); paused: page.paused }
+            NATPunchHero { Layout.fillWidth: true; visible: page.seenHero; hero: page.frame.hero || ({}); paused: page.paused }
             GridLayout {
-                Layout.fillWidth: true; columns: 4; columnSpacing: 5; visible: (page.frame.metrics || []).length > 0
+                Layout.fillWidth: true; columns: 4; columnSpacing: 5; visible: page.seenMetrics
                 Repeater {
                     model: (page.frame.metrics || []).length
                     Rectangle {
@@ -419,8 +433,8 @@ YBackButtonPage {
                         Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 45; radius: 7; color: Theme.surfaceRaised
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 5; spacing: 2
-                            Text { Layout.fillWidth: true; text: metric.label || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9; elide: Text.ElideRight }
-                            Text { Layout.fillWidth: true; text: metric.text === undefined ? "" : metric.text; color: Theme.accent; font.family: "monospace"; font.pixelSize: 17; elide: Text.ElideRight }
+                            Text { Layout.fillWidth: true; text: metric.label || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; elide: Text.ElideRight }
+                            Text { Layout.fillWidth: true; text: metric.text === undefined ? "" : metric.text; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 17; elide: Text.ElideRight }
                         }
                     }
                 }
@@ -433,13 +447,13 @@ YBackButtonPage {
             NATPunchExport { Layout.fillWidth: true; plugin: holePlugin; transportId: page.transportId }
             NATPunchReplay { Layout.fillWidth: true; visible: page.paused; frame: page.frame; playing: page.playing; onPlayRequested: page.playReplay(); onStepRequested: page.command("step", direction); onSeekRequested: page.command("seek", fraction) }
             RowLayout {
-                Layout.fillWidth: true; visible: (page.frame.rounds || []).length > 1; spacing: 5
-                Text { text: "轮次"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Layout.fillWidth: true; visible: page.seenRounds; spacing: 5
+                Text { text: "轮次"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: page.frame.rounds || []; selectedValue: String(page.filters.round); onChosen: page.applyFilters({round: Number(value), trial: -1, detail: "", socket: "", target: "", stageSequence: "", matrixPortPage: 0, matrixSocketPage: 0, packetPage: 0}) }
             }
             RowLayout {
-                Layout.fillWidth: true; visible: (page.frame.trials || []).length > 1; spacing: 5
-                Text { text: "校准"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Layout.fillWidth: true; visible: page.seenTrials; spacing: 5
+                Text { text: "校准"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: page.frame.trials || []; selectedValue: String(page.filters.trial); onChosen: page.applyFilters({trial: Number(value), detail: "", packetPage: 0}) }
             }
             Section {
@@ -465,7 +479,7 @@ YBackButtonPage {
                     sourceComponent: ColumnLayout {
                         width: planSection.contentWidth
                         spacing: 7
-                        Text { Layout.fillWidth: true; text: page.frame.formula || ""; visible: text.length > 0; color: Theme.accent; font.family: "monospace"; font.pixelSize: 17; wrapMode: Text.WrapAnywhere }
+                        Text { Layout.fillWidth: true; text: page.frame.formula || ""; visible: text.length > 0; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 17; wrapMode: Text.WrapAnywhere }
                         NATPunchFacts { Layout.fillWidth: true; lines: page.frame.plans || []; tone: "blue" }
                     }
                 }
@@ -504,18 +518,18 @@ YBackButtonPage {
                         RowLayout {
                             Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 3
                             ActionButton { Layout.preferredWidth: 26; iconName: "previous"; Accessible.name: "上一组目标端口"; enabled: page.frame.matrix.portPage > 0; onClicked: page.applyFilters({matrixPortPage: page.frame.matrix.portPage - 1}) }
-                            Text { Layout.fillWidth: true; text: "端口 " + ((page.frame.matrix.portPage || 0) + 1) + "/" + (page.frame.matrix.portPages || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                            Text { Layout.fillWidth: true; text: "端口 " + ((page.frame.matrix.portPage || 0) + 1) + "/" + (page.frame.matrix.portPages || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
                             ActionButton { Layout.preferredWidth: 26; iconName: "next"; Accessible.name: "下一组目标端口"; enabled: page.frame.matrix.portPage + 1 < page.frame.matrix.portPages; onClicked: page.applyFilters({matrixPortPage: page.frame.matrix.portPage + 1}) }
                         }
                         RowLayout {
                             Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 3
                             ActionButton { Layout.preferredWidth: 26; iconName: "previous"; Accessible.name: "上一组业务 socket"; enabled: page.frame.matrix.socketPage > 0; onClicked: page.applyFilters({matrixSocketPage: page.frame.matrix.socketPage - 1}) }
-                            Text { Layout.fillWidth: true; text: "socket " + ((page.frame.matrix.socketPage || 0) + 1) + "/" + (page.frame.matrix.socketPages || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9 }
+                            Text { Layout.fillWidth: true; text: "socket " + ((page.frame.matrix.socketPage || 0) + 1) + "/" + (page.frame.matrix.socketPages || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
                             ActionButton { Layout.preferredWidth: 26; iconName: "next"; Accessible.name: "下一组业务 socket"; enabled: page.frame.matrix.socketPage + 1 < page.frame.matrix.socketPages; onClicked: page.applyFilters({matrixSocketPage: page.frame.matrix.socketPage + 1}) }
                         }
                     }
                     NATPunchMatrix { Layout.fillWidth: true; matrix: page.frame.matrix; onCellChosen: page.showPackets({socket: socketId, target: target, packetStream: "connection"}) }
-                    Text { Layout.fillWidth: true; text: "点按格子查看对应报文 · 横滑查看 socket"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.Wrap }
+                    Text { Layout.fillWidth: true; text: "点按格子查看对应报文 · 横滑查看 socket"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
                     PageHeading { Layout.fillWidth: true; title: "socket 明细"; iconName: "core" }
                 }
             }
@@ -528,18 +542,18 @@ YBackButtonPage {
                     NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部方向"}, {value: "out", label: "发送 ↑"}, {value: "in", label: "接收 ↓"}]; selectedValue: page.filters.direction; onChosen: page.packetFilter("direction", value) }
                     NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部报文"}, {value: "STUN", label: "STUN"}, {value: "PROBE", label: "PROBE"}, {value: "ACK", label: "ACK"}, {value: "signal", label: "信令"}, {value: "rejected", label: "未通过"}]; selectedValue: page.filters.packetKind; onChosen: page.packetFilter("packetKind", value) }
                     Field { Layout.fillWidth: true; label: "搜索 IP、端口、记录或 STUN 事务"; placeholder: "输入筛选内容"; value: page.filters.query; hostKeyboard: page.hostKeyboard; onEdited: page.packetFilter("query", nextValue) }
-                    Text { Layout.fillWidth: true; text: [page.filters.socket ? "socket " + page.filters.socket : "", page.filters.target ? "目标 " + page.filters.target : "", page.filters.stageSequence ? "阶段 #" + page.filters.stageSequence : ""].filter(function(value) { return !!value }).join(" · "); visible: text.length > 0; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.WrapAnywhere }
+                    Text { Layout.fillWidth: true; text: [page.filters.socket ? "socket " + page.filters.socket : "", page.filters.target ? "目标 " + page.filters.target : "", page.filters.stageSequence ? "阶段 #" + page.filters.stageSequence : ""].filter(function(value) { return !!value }).join(" · "); visible: text.length > 0; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.WrapAnywhere }
                     ActionButton { Layout.fillWidth: true; visible: !!page.filters.socket || !!page.filters.target || !!page.filters.stageSequence || !!page.filters.query; text: "清除定位筛选"; iconName: "close"; variant: "link"; onClicked: page.applyFilters({socket: "", target: "", stageSequence: "", query: "", detail: "", packetPage: 0}) }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 5
                         ActionButton { Layout.preferredWidth: 32; iconName: "previous"; Accessible.name: "上一页报文"; enabled: page.frame.pageIndex > 0; onClicked: { page.follow = false; page.applyFilters({packetPage: page.frame.pageIndex - 1, detail: ""}) } }
-                        Text { Layout.fillWidth: true; text: (page.frame.packetCount || 0) + " 条 · " + ((page.frame.pageIndex || 0) + 1) + "/" + (page.frame.pageCount || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                        Text { Layout.fillWidth: true; text: (page.frame.packetCount || 0) + " 条 · " + ((page.frame.pageIndex || 0) + 1) + "/" + (page.frame.pageCount || 1); horizontalAlignment: Text.AlignHCenter; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                         ActionButton { Layout.preferredWidth: 32; iconName: "next"; Accessible.name: "下一页报文"; enabled: page.frame.pageIndex + 1 < page.frame.pageCount; onClicked: { page.follow = false; page.applyFilters({packetPage: page.frame.pageIndex + 1, detail: ""}) } }
                     }
                 }
             }
             NATPunchFacts { Layout.fillWidth: true; visible: (page.frame.summary || []).length > 0; title: "本轮收发汇总"; iconName: "activity"; lines: page.frame.summary || [] }
-            Text { Layout.fillWidth: true; visible: !!page.frame.loss; text: page.frame.loss || ""; color: Theme.natYellow; font.family: Theme.fontFamily; font.pixelSize: 9; wrapMode: Text.Wrap }
+            Text { Layout.fillWidth: true; visible: !!page.frame.loss; text: page.frame.loss || ""; color: Theme.natYellow; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
             Item { Layout.fillWidth: true; implicitHeight: 2 }
         }
         delegate: NATPunchRow {
@@ -556,7 +570,7 @@ YBackButtonPage {
         }
         footer: Item {
             width: list.width; height: message.visible ? message.implicitHeight + 40 : 36
-            Text { id: message; width: parent.width; visible: rows.count === 0 && !page.frame.waiting; text: page.filters.tab === "packets" ? "暂无符合筛选的收发记录" : "暂无对应过程记录"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap }
+            Text { id: message; width: parent.width; visible: rows.count === 0 && !page.frame.waiting; text: page.filters.tab === "packets" ? "暂无符合筛选的收发记录" : "暂无对应过程记录"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
         }
     }
     ActionButton { anchors.right: parent.right; anchors.rightMargin: 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 8; z: 5; width: 32; visible: list.contentY > list.originY + list.height; iconName: "upload"; Accessible.name: "回到过程概览与控制"; onClicked: page.showOverview() }

@@ -11,7 +11,8 @@ Rectangle {
     signal punchProcessRequested(string peerId, string transportId)
     readonly property bool active: peer.state === "active" || peer.state === "switching"
     implicitHeight: body.height + 16
-    radius: 10; color: Theme.surface
+    radius: Theme.radiusCard; color: Theme.surface
+    border.width: Theme.borderWidth; border.color: Theme.border
 
     function loss(value, missing) { return value ? form.sendLossText(value) : missing }
     function rate(direction, peak) {
@@ -35,7 +36,7 @@ Rectangle {
             NATIcon { name: "device"; Layout.preferredWidth: 19; Layout.preferredHeight: 19 }
             Text { Layout.fillWidth: true; text: card.peer.peer_id || "未命名设备"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight }
             Rectangle { width: 5; height: 5; radius: 3; color: card.active ? Theme.natGreen : Theme.warning }
-            Text { text: card.form ? card.form.stateText(card.peer.state) : "—"; color: card.active ? Theme.natGreen : Theme.warning; font.family: Theme.fontFamily; font.pixelSize: 10 }
+            Text { text: card.form ? card.form.stateText(card.peer.state) : "—"; color: card.active ? Theme.natGreen : Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
         }
         Text { Layout.fillWidth: true; text: card.form ? card.form.peerPathText(card.peer) : "—"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 11; wrapMode: Text.Wrap }
         RowLayout {
@@ -66,8 +67,8 @@ Rectangle {
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "QUIC"; color: Theme.accent; font.pixelSize: 12; font.bold: true }
-                    Text { Layout.fillWidth: true; text: "速率 Mbps"; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                    Text { text: "QUIC"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: Theme.fontValue; font.bold: true }
+                    Text { Layout.fillWidth: true; text: "速率 Mbps"; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 }
                 // Three direction columns keep values comparable without repeating
                 // direction labels or units in every metric.
@@ -80,13 +81,13 @@ Rectangle {
                             objectName: "quicCell-" + index
                             Layout.fillWidth: true; Layout.preferredWidth: 1
                             text: card.metricCell(index); color: index < 4 || index % 4 === 0 ? Theme.textMuted : Theme.textPrimary
-                            font.family: Theme.fontFamily; font.pixelSize: 10
+                            font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption
                             horizontalAlignment: index % 4 === 0 ? Text.AlignLeft : Text.AlignRight
                             wrapMode: Text.Wrap
                         }
                     }
                 }
-                Text { Layout.fillWidth: true; text: "丢包率本次连接 · 平均按有效使用时长"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap }
+                Text { Layout.fillWidth: true; text: "丢包率本次连接 · 平均按有效使用时长"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
                 DetailList { Layout.fillWidth: true; lines: card.form ? card.form.peerDetailLines(card.peer) : [] }
             }

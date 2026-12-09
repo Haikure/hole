@@ -40,7 +40,7 @@ ColumnLayout {
         text: panel.notice
         color: panel.failed ? Theme.natRed : Theme.textMuted
         font.family: Theme.fontFamily
-        font.pixelSize: 10
+        font.pixelSize: Theme.fontCaption
         wrapMode: Text.WrapAnywhere
     }
     Connections {

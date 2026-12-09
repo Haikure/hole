@@ -36,13 +36,13 @@ Rectangle {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 3
                     Text { Layout.fillWidth: true; text: card.entryId || "新服务"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
-                    Text { Layout.fillWidth: true; text: (card.withProtocol ? card.entryProtocol.toUpperCase() + " · " : "") + card.entryAddr + ":" + (card.entryPort || "—"); color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 10; elide: Text.ElideMiddle }
+                    Text { Layout.fillWidth: true; text: (card.withProtocol ? card.entryProtocol.toUpperCase() + " · " : "") + card.entryAddr + ":" + (card.entryPort || "—"); color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; elide: Text.ElideMiddle }
                 }
                 NATIcon { name: "chevron"; rotation: card.expanded ? 90 : 0; Layout.preferredWidth: 16; Layout.preferredHeight: 16; Behavior on rotation { NumberAnimation { duration: 160 } } }
             }
             MouseArea { objectName: "mappingExpand"; anchors.fill: parent; preventStealing: false; onClicked: card.expanded = !card.expanded }
         }
-        Text { Layout.fillWidth: true; visible: text.length > 0; text: card.entryIssue; color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: 10; wrapMode: Text.Wrap }
+        Text { Layout.fillWidth: true; visible: text.length > 0; text: card.entryIssue; color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
         SwitchRow { Layout.fillWidth: true; title: card.entryActive ? "已启用" : "已停用"; checked: card.entryActive; onToggled: card.activeToggled(nextValue) }
         Reveal {
             Layout.fillWidth: true; expanded: card.expanded

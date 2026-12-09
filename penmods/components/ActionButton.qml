@@ -7,9 +7,9 @@ Rectangle {
     id: button
 
     property string text: ""
-    property string variant: "secondary" // primary | secondary | danger | link
+    property string variant: "secondary" // primary | secondary | danger | link | quiet
     property string iconName: ""
-    readonly property color ink: variant === "primary" ? Theme.accentInk : variant === "danger" ? Theme.error : variant === "link" ? Theme.accent : Theme.textPrimary
+    readonly property color ink: variant === "primary" ? Theme.accentInk : variant === "danger" ? Theme.error : variant === "link" ? Theme.accent : variant === "quiet" ? Theme.textSecondary : Theme.textPrimary
 
     signal clicked()
 
@@ -20,7 +20,8 @@ Rectangle {
         if (!button.enabled) return Theme.surfaceRaised
         if (button.variant === "primary") return Theme.accent
         if (button.variant === "danger") return Theme.surfaceError
-        if (button.variant === "link") return "transparent"
+        if (button.variant === "link") return tap.pressed ? Theme.fieldActive : Theme.accentSoft
+        if (button.variant === "quiet") return tap.pressed ? Theme.surfaceRaised : "transparent"
         return Theme.surfaceRaised
     }
     border.width: button.variant === "danger" ? 1 : 0
@@ -47,7 +48,7 @@ Rectangle {
             color: button.ink
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontLabel
-            font.bold: button.variant !== "link"
+            font.bold: button.variant !== "link" && button.variant !== "quiet"
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
         }

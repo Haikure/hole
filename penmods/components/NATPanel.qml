@@ -29,7 +29,7 @@ ColumnLayout {
                 NATIcon { Layout.preferredWidth: 26; Layout.preferredHeight: 26; tint: panel.ink }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 3
-                    Text { Layout.fillWidth: true; text: panel.report.badge || "NAT 检测"; color: panel.ink; font.pixelSize: 10; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
+                    Text { Layout.fillWidth: true; text: panel.report.badge || "NAT 检测"; color: panel.ink; font.pixelSize: Theme.fontCaption; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
                     Text { Layout.fillWidth: true; text: panel.report.title || "检测当前网络"; color: Theme.textPrimary; font.pixelSize: 15; font.bold: true; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
                 }
                 ActionButton {
@@ -76,7 +76,7 @@ ColumnLayout {
                     RowLayout {
                         width: parent.width; spacing: 5
                         NATIcon { name: modelData.icon; tint: panel.ink; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
-                        Text { Layout.fillWidth: true; text: modelData.label; color: Theme.textMuted; font.pixelSize: 10; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
+                        Text { Layout.fillWidth: true; text: modelData.label; color: Theme.textMuted; font.pixelSize: Theme.fontCaption; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
                     }
                     Text { width: parent.width; text: modelData.value; color: Theme.textPrimary; font.pixelSize: 12; font.bold: true; font.family: Theme.fontFamily; wrapMode: Text.Wrap }
                 }

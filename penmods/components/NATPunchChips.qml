@@ -22,7 +22,7 @@ Flickable {
                 width: Math.max(38, label.implicitWidth + 16); height: 28; radius: 8
                 color: selected ? Theme.accentSoft : Theme.surfaceRaised
                 border.width: selected ? 1 : 0; border.color: Theme.borderActive
-                Text { id: label; anchors.centerIn: parent; text: parent.entry.label; color: parent.selected ? Theme.accent : Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 10 }
+                Text { id: label; anchors.centerIn: parent; text: parent.entry.label; color: parent.selected ? Theme.accent : Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 MouseArea { anchors.fill: parent; preventStealing: false; onClicked: chips.chosen(String(parent.entry.value)) }
                 Accessible.role: Accessible.Button
                 Accessible.name: entry.label
