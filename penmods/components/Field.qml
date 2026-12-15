@@ -22,11 +22,11 @@ Rectangle {
     property bool lit: false
 
     implicitWidth: Theme.contentWidth
-    implicitHeight: 44
+    implicitHeight: 42
     radius: Theme.radius
     color: field.highlighted ? Theme.fieldActive : Theme.field
     border.width: field.invalid || field.highlighted ? 1 : 0
-    border.color: field.invalid ? Theme.warning : Theme.accent
+    border.color: field.invalid ? Theme.warning : Theme.borderActive
     readonly property bool highlighted: tap.pressed || field.lit
 
     Behavior on color { ColorAnimation { duration: 90 } }
@@ -58,7 +58,7 @@ Rectangle {
         }
         text: field.label
         visible: text.length > 0
-        color: field.invalid ? Theme.warning : Theme.textSecondary
+        color: field.invalid ? Theme.warning : Theme.textMuted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontCaption
         elide: Text.ElideRight
@@ -83,7 +83,7 @@ Rectangle {
 
     NATIcon {
         anchors.right: parent.right; anchors.rightMargin: 5; anchors.verticalCenter: parent.verticalCenter
-        width: 11; height: 11; name: "chevron"; tint: Theme.textMuted
+        width: 13; height: 13; name: "edit"; tint: Theme.textMuted
     }
 
     // MouseArea leaves preventStealing disabled so the parent Flickable can

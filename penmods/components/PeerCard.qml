@@ -67,7 +67,7 @@ Rectangle {
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "QUIC"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: Theme.fontValue; font.bold: true }
+                    Text { text: "QUIC"; color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.fontValue; font.bold: true }
                     Text { Layout.fillWidth: true; text: "速率 Mbps"; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 }
                 // Three direction columns keep values comparable without repeating

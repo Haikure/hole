@@ -23,27 +23,33 @@ Rectangle {
     signal removed()
     implicitWidth: Theme.contentWidth
     implicitHeight: body.implicitHeight + 14
-    radius: Theme.radiusCard; color: Theme.field
-    border.width: card.entryIssue.length > 0 ? 1 : 0; border.color: Theme.warning
+    radius: Theme.radiusCard; color: Theme.surface
+    border.width: 1; border.color: card.entryIssue.length > 0 ? Theme.warning : Theme.border
     ColumnLayout {
         id: body
         x: 7; y: 7; width: parent.width - 14; spacing: 6
         Item {
-            Layout.fillWidth: true; Layout.preferredHeight: 44
+            Layout.fillWidth: true; Layout.preferredHeight: 38
+            MouseArea { objectName: "mappingExpand"; anchors.fill: parent; preventStealing: false; onClicked: card.expanded = !card.expanded }
             RowLayout {
                 anchors.fill: parent; spacing: 7
-                NATIcon { name: card.withProtocol ? "upload" : "download"; tint: card.entryActive ? Theme.accent : Theme.textMuted; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
+                NATIcon { name: card.withProtocol ? "upload" : "download"; tint: card.entryActive ? Theme.accentText : Theme.textMuted; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 3
                     Text { Layout.fillWidth: true; text: card.entryId || "新服务"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
                     Text { Layout.fillWidth: true; text: (card.withProtocol ? card.entryProtocol.toUpperCase() + " · " : "") + card.entryAddr + ":" + (card.entryPort || "—"); color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; elide: Text.ElideMiddle }
                 }
+                Toggle {
+                    objectName: "mappingToggle"
+                    Layout.preferredWidth: 38; Layout.preferredHeight: 30
+                    checked: card.entryActive
+                    Accessible.name: "启用服务 " + (card.entryId || "新服务")
+                    onToggled: card.activeToggled(nextValue)
+                }
                 NATIcon { name: "chevron"; rotation: card.expanded ? 90 : 0; Layout.preferredWidth: 16; Layout.preferredHeight: 16; Behavior on rotation { NumberAnimation { duration: 160 } } }
             }
-            MouseArea { objectName: "mappingExpand"; anchors.fill: parent; preventStealing: false; onClicked: card.expanded = !card.expanded }
         }
         Text { Layout.fillWidth: true; visible: text.length > 0; text: card.entryIssue; color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.Wrap }
-        SwitchRow { Layout.fillWidth: true; title: card.entryActive ? "已启用" : "已停用"; checked: card.entryActive; onToggled: card.activeToggled(nextValue) }
         Reveal {
             Layout.fillWidth: true; expanded: card.expanded
             ColumnLayout {

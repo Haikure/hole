@@ -1,11 +1,10 @@
 import QtQuick 2.12
 import QtQuick.Layouts 1.12
-import "qrc:/qml/commons"
 import "components"
 
 // A real child page opened from Main.qml. The connection status stays on the
 // home page; this page only contains editable connection settings.
-YBackButtonPage {
+PluginPage {
     id: settingsPage
 
     property var form: null
@@ -14,23 +13,18 @@ YBackButtonPage {
     objectName: "HoleSettingsPage"
     PageEntrance { target: scroll }
 
-    Rectangle {
-        anchors.fill: parent
-        z: -1
-        color: Theme.background
-    }
-
     Flickable {
         id: scroll
+        objectName: "settingsScroll"
 
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 54
-        anchors.rightMargin: 8
-        anchors.topMargin: 8
-        anchors.bottomMargin: 8
+        anchors.leftMargin: Theme.contentLeft
+        anchors.rightMargin: Theme.pageMargin
+        anchors.topMargin: Theme.pageMargin
+        anchors.bottomMargin: Theme.pageMargin
         clip: true
         contentWidth: width
         contentHeight: settingsColumn.height + Theme.spacing

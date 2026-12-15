@@ -12,8 +12,13 @@ Item {
     height: parent ? parent.height : 170
     implicitWidth: 320
     implicitHeight: 170
+    clip: true
+    focus: true
 
+    property string pluginName: "Hole"
     signal backButtonClicked()
+    Keys.onEscapePressed: page.returnToParent()
+    Keys.onBackPressed: page.returnToParent()
 
     // Connection settings
     property string serverUrl: ""
@@ -61,6 +66,7 @@ Item {
     property bool snapshotDecoding: false
     property string natReportKey: ""
     property string currentView: "home"
+    property bool messageOpen: false
     property var runtimeSnapshot: ({})
     property var natReport: ({state: "idle", title: "检测当前网络", summary: "检查映射、过滤与端口特征，无需加入房间。", sections: []})
 
@@ -126,9 +132,9 @@ Item {
     }
 
     function snapshotRelayOrder(order) {
-        if (!Array.isArray(order) || order.length === 0) return "默认：UDP → TCP → TLS"
+        if (!Array.isArray(order) || order.length === 0) return "默认：UDP、TCP、TLS"
         var labels = {hole: "Hole", udp: "UDP", tcp_80: "TCP 80", tcp: "TCP 3478", tls_443: "TLS 443", tls: "TLS 5349"}
-        return order.map(function (token) { return labels[token] || token }).join(" → ")
+        return order.map(function (token) { return labels[token] || token }).join("、")
     }
 
     // The core configuration deliberately uses compact endpoint strings:
@@ -593,6 +599,27 @@ Item {
     }
 
     // ---------------------------------------------------------- child pages
+
+    function returnToParent() {
+        if (keyboard.pageOpen || keyboard.opening) keyboard.cancelRequest()
+        else if (page.messageOpen) page.messageOpen = false
+        else if (page.openedPage) page.openedPage.returnToParent()
+        else if (page.currentView !== "home") page.currentView = "home"
+        else page.backButtonClicked()
+    }
+
+    function navigate(destination) {
+        if (destination === "devices") {
+            page.currentView = "devices"
+            page.refreshSnapshot()
+        } else if (destination === "settings") {
+            page.openSeparatePage("SettingsPage.qml", {form: page, hostKeyboard: keyboard})
+        } else if (destination === "services") {
+            page.openSeparatePage("ConfigPage.qml", {form: page, hostKeyboard: keyboard, provideModel: provides, consumeModel: consumes})
+        } else if (destination === "network") {
+            page.openSeparatePage("NATPage.qml", {form: page})
+        }
+    }
 
     function closeSeparatePage() {
         page.pageRequestToken += 1
@@ -1106,20 +1133,39 @@ Item {
     Rectangle { anchors.fill: parent; color: Theme.background }
     VirtualKeyboard { id: keyboard }
     PageEntrance { id: pageEntrance; target: scroll }
-    onCurrentViewChanged: pageEntrance.restart()
-
-    YVerticalTitleBar {
-        z: 100
-        onCallBack: {
-            if (page.currentView !== "home") { page.currentView = "home"; scroll.contentY = 0 }
-            else page.backButtonClicked()
-        }
+    PageEntrance { id: homeEntrance; target: homePanel }
+    onCurrentViewChanged: {
+        scroll.contentY = 0
+        if (page.currentView === "home") homeEntrance.restart()
+        else pageEntrance.restart()
     }
+
+    HomePanel {
+        id: homePanel
+        anchors.fill: parent
+        visible: page.currentView === "home"
+        stateTitle: page.stateTitle()
+        identity: page.room.length > 0 ? page.deviceName + " · " + page.room : "先设置房间与设备"
+        connected: page.connectionEstablished
+        requested: page.runRequested
+        busy: holePlugin.reloading || holePlugin.state === "stopping"
+        snapshot: page.runtimeSnapshot
+        errorText: page.errorText
+        onBackRequested: page.backButtonClicked()
+        onToggleRequested: { if (page.runRequested) page.stopConnection(); else page.beginConnection() }
+        onReloadRequested: page.reloadCore()
+        onMessageRequested: page.messageOpen = true
+        onNavigate: page.navigate(destination)
+    }
+    BackButton { x: 4; y: 3; z: 20; visible: page.currentView !== "home"; onClicked: page.returnToParent() }
 
     Flickable {
         id: scroll
+        objectName: "runtimeScroll"
         anchors.fill: parent
-        anchors.leftMargin: 54; anchors.rightMargin: 8; anchors.topMargin: 8; anchors.bottomMargin: 8
+        anchors.leftMargin: Theme.contentLeft; anchors.rightMargin: Theme.pageMargin
+        anchors.topMargin: Theme.pageMargin; anchors.bottomMargin: Theme.pageMargin
+        visible: page.currentView === "devices"
         clip: true
         contentWidth: width
         contentHeight: content.height
@@ -1128,33 +1174,7 @@ Item {
         ColumnLayout {
             id: content
             width: scroll.width
-            spacing: 8
-            HomePanel {
-                Layout.fillWidth: true
-                visible: page.currentView === "home"
-                stateTitle: page.stateTitle()
-                identity: page.room.length > 0 ? page.deviceName + " · " + page.room : "先设置房间与设备"
-                connected: page.connectionEstablished
-                requested: page.runRequested
-                busy: holePlugin.reloading || holePlugin.state === "stopping"
-                snapshot: page.runtimeSnapshot
-                errorText: page.errorText
-                onToggleRequested: { if (page.runRequested) page.stopConnection(); else page.beginConnection() }
-                onReloadRequested: page.reloadCore()
-                onNavigate: {
-                    if (destination === "devices") {
-                        page.currentView = "devices"
-                        scroll.contentY = 0
-                        page.refreshSnapshot()
-                    } else if (destination === "settings") {
-                        page.openSeparatePage("SettingsPage.qml", {form: page, hostKeyboard: keyboard})
-                    } else if (destination === "services") {
-                        page.openSeparatePage("ConfigPage.qml", {form: page, hostKeyboard: keyboard, provideModel: provides, consumeModel: consumes})
-                    } else if (destination === "network") {
-                        page.openSeparatePage("NATPage.qml", {form: page})
-                    }
-                }
-            }
+            spacing: Theme.spacing
             Loader {
                 Layout.fillWidth: true
                 Layout.preferredHeight: item ? item.implicitHeight : 0
@@ -1174,10 +1194,17 @@ Item {
             ActionButton {
                 Layout.fillWidth: true
                 visible: page.errorText.length > 0
-                text: "清除提示"; iconName: "close"; variant: "link"
-                onClicked: page.clearMessages()
+                text: "查看连接提示"; iconName: "warning"; variant: "link"
+                onClicked: page.messageOpen = true
             }
         }
+    }
+
+    MessageOverlay {
+        anchors.fill: parent; z: 500; visible: page.messageOpen
+        text: page.errorText
+        onCloseRequested: page.messageOpen = false
+        onClearRequested: { page.clearMessages(); page.messageOpen = false }
     }
 
     Timer {

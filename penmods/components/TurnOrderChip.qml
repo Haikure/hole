@@ -13,8 +13,8 @@ Rectangle {
     implicitWidth: 112
     implicitHeight: Theme.tapMin
     radius: Theme.radius
-    color: selected ? Theme.fieldActive : Theme.surfaceRaised
-    border.color: selected ? Theme.accent : Theme.border
+    color: selected ? Theme.accentSoft : Theme.surfaceRaised
+    border.color: selected ? Theme.borderActive : Theme.border
     border.width: 1
     opacity: interactive && owner && owner.dragToken === token ? 0.3 : 1
     Accessible.role: Accessible.Button
@@ -25,10 +25,17 @@ Rectangle {
         anchors.left: parent.left
         anchors.leftMargin: 7
         anchors.verticalCenter: parent.verticalCenter
-        text: chip.selected ? String(chip.position) : "+"
-        color: Theme.accent
+        visible: chip.selected
+        text: String(chip.position)
+        color: Theme.accentText
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontLabel
+    }
+
+    NATIcon {
+        anchors.left: parent.left; anchors.leftMargin: 5
+        anchors.verticalCenter: parent.verticalCenter
+        width: 16; height: 16; visible: !chip.selected; name: "plus"
     }
 
     Text {
@@ -39,13 +46,11 @@ Rectangle {
         font.pixelSize: Theme.fontLabel
     }
 
-    Text {
+    NATIcon {
         anchors.right: parent.right
         anchors.rightMargin: 5
         anchors.verticalCenter: parent.verticalCenter
-        text: "≡"
-        color: Theme.textMuted
-        font.pixelSize: Theme.fontLabel
+        width: 16; height: 16; name: "grip"; tint: Theme.textMuted
     }
 
     MouseArea {

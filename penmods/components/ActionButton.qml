@@ -9,7 +9,7 @@ Rectangle {
     property string text: ""
     property string variant: "secondary" // primary | secondary | danger | link | quiet
     property string iconName: ""
-    readonly property color ink: variant === "primary" ? Theme.accentInk : variant === "danger" ? Theme.error : variant === "link" ? Theme.accent : variant === "quiet" ? Theme.textSecondary : Theme.textPrimary
+    readonly property color ink: variant === "primary" ? Theme.accentInk : variant === "danger" ? Theme.error : variant === "link" ? Theme.accentText : variant === "quiet" ? Theme.textSecondary : Theme.textPrimary
 
     signal clicked()
 
@@ -24,11 +24,11 @@ Rectangle {
         if (button.variant === "quiet") return tap.pressed ? Theme.surfaceRaised : "transparent"
         return Theme.surfaceRaised
     }
-    border.width: button.variant === "danger" ? 1 : 0
-    border.color: button.variant === "danger" ? Theme.error : Theme.border
-    opacity: button.enabled ? (tap.pressed ? 0.7 : 1) : 0.45
+    border.width: button.variant === "quiet" || button.variant === "primary" ? 0 : 1
+    border.color: button.variant === "danger" ? Theme.error : button.variant === "link" ? Theme.borderActive : Theme.border
+    opacity: button.enabled ? (tap.pressed ? 0.7 : 1) : 0.4
     Behavior on opacity { NumberAnimation { duration: 90 } }
-    scale: tap.pressed ? 0.96 : 1
+    scale: tap.pressed ? 0.97 : 1
     Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
     Behavior on color { ColorAnimation { duration: 120 } }
 

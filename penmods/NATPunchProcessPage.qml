@@ -1,9 +1,8 @@
 import QtQuick 2.12
 import QtQuick.Layouts 1.12
-import "qrc:/qml/commons"
 import "components"
 
-YBackButtonPage {
+PluginPage {
     id: page
     objectName: "HoleNATPunchProcessPage"
     property var form: null
@@ -58,7 +57,6 @@ YBackButtonPage {
         : frame.waiting ? "等待这台设备的连接过程记录" : ""
 
     ListModel { id: rows }
-    Rectangle { anchors.fill: parent; z: -1; color: Theme.background }
     PageEntrance { target: list }
 
     function freshFilters() {
@@ -391,11 +389,13 @@ YBackButtonPage {
 
     ListView {
         id: list
+        objectName: "punchList"
         anchors.fill: parent
-        anchors.leftMargin: 54; anchors.rightMargin: 8; anchors.topMargin: 8; anchors.bottomMargin: 8
+        anchors.leftMargin: Theme.contentLeft; anchors.rightMargin: Theme.pageMargin
+        anchors.topMargin: Theme.pageMargin; anchors.bottomMargin: Theme.pageMargin
         clip: true; spacing: 7; model: rows
         boundsBehavior: Flickable.StopAtBounds
-        cacheBuffer: height
+        cacheBuffer: Math.max(0, height)
         onContentHeightChanged: page.scheduleScroll()
         onOriginYChanged: page.scheduleScroll()
         onContentYChanged: page.scheduleScroll()
@@ -404,28 +404,28 @@ YBackButtonPage {
             if (page.follow) { page.follow = false; page.invalidate() }
         }
         onMovementEnded: page.finishScroll()
-        header: ColumnLayout {
+        header: Column {
             width: list.width; spacing: 7
             RowLayout {
-                Layout.fillWidth: true; spacing: 5
+                width: parent.width; spacing: 5
                 PageHeading { Layout.fillWidth: true; title: "打洞过程"; subtitle: page.peerId; iconName: "steps" }
                 ActionButton { Layout.preferredWidth: 32; iconName: "refresh"; Accessible.name: "刷新过程记录"; enabled: !holePlugin.reloading; onClicked: page.refreshRecords() }
             }
-            NATPunchChips { Layout.fillWidth: true; visible: page.peerChoices.length > 1; options: page.peerChoices; selectedValue: page.transportId; onChosen: page.choosePeer(value) }
+            NATPunchChips { width: parent.width; visible: page.peerChoices.length > 1; options: page.peerChoices; selectedValue: page.transportId; onChosen: page.choosePeer(value) }
             Rectangle {
-                Layout.fillWidth: true; implicitHeight: noticeText.implicitHeight + 16; visible: page.notice.length > 0
+                width: parent.width; implicitHeight: noticeText.implicitHeight + 16; visible: page.notice.length > 0
                 radius: Theme.radiusCard; color: page.readError.length ? Theme.surfaceError : Theme.surface
                 Text { id: noticeText; x: 8; y: 8; width: parent.width - 16; text: page.notice; color: page.readError.length ? Theme.natRed : Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 11; wrapMode: Text.Wrap }
             }
             RowLayout {
-                Layout.fillWidth: true; visible: (page.frame.attempts || []).length > 0; spacing: 5
+                width: parent.width; visible: (page.frame.attempts || []).length > 0; spacing: 5
                 Text { text: "尝试"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: [{value: "", label: "最新连接"}].concat(page.frame.attempts || []); selectedValue: page.selectedGeneration; onChosen: page.chooseGeneration(value) }
             }
-            NATPunchChips { Layout.fillWidth: true; options: [{value: "steps", label: "阶段"}, {value: "ports", label: "端口"}, {value: "packets", label: "报文"}]; selectedValue: page.filters.tab; onChosen: page.chooseTab(value) }
-            NATPunchHero { Layout.fillWidth: true; visible: page.seenHero; hero: page.frame.hero || ({}); paused: page.paused }
+            NATPunchChips { width: parent.width; options: [{value: "steps", label: "阶段"}, {value: "ports", label: "端口"}, {value: "packets", label: "报文"}]; selectedValue: page.filters.tab; onChosen: page.chooseTab(value) }
+            NATPunchHero { width: parent.width; visible: page.seenHero; hero: page.frame.hero || ({}); paused: page.paused }
             GridLayout {
-                Layout.fillWidth: true; columns: 4; columnSpacing: 5; visible: page.seenMetrics
+                width: parent.width; columns: 4; columnSpacing: 5; visible: page.seenMetrics
                 Repeater {
                     model: (page.frame.metrics || []).length
                     Rectangle {
@@ -434,31 +434,31 @@ YBackButtonPage {
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 5; spacing: 2
                             Text { Layout.fillWidth: true; text: metric.label || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; elide: Text.ElideRight }
-                            Text { Layout.fillWidth: true; text: metric.text === undefined ? "" : metric.text; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 17; elide: Text.ElideRight }
+                            Text { Layout.fillWidth: true; text: metric.text === undefined ? "" : metric.text; color: Theme.accentText; font.family: Theme.fontMono; font.pixelSize: 17; elide: Text.ElideRight }
                         }
                     }
                 }
             }
             RowLayout {
-                Layout.fillWidth: true; visible: !!page.frame.hero; spacing: 5
+                width: parent.width; visible: !!page.frame.hero; spacing: 5
                 ActionButton { Layout.fillWidth: true; Layout.preferredWidth: 1; text: page.paused ? "回到实时" : "暂停画面"; iconName: page.paused ? "play" : "pause"; onClicked: page.pauseView() }
                 ActionButton { Layout.fillWidth: true; Layout.preferredWidth: 1; text: page.follow ? "跟随底部" : "回到底部"; iconName: "activity"; variant: page.follow ? "primary" : "secondary"; enabled: !page.paused; onClicked: page.showBottom() }
             }
-            NATPunchExport { Layout.fillWidth: true; plugin: holePlugin; transportId: page.transportId }
-            NATPunchReplay { Layout.fillWidth: true; visible: page.paused; frame: page.frame; playing: page.playing; onPlayRequested: page.playReplay(); onStepRequested: page.command("step", direction); onSeekRequested: page.command("seek", fraction) }
+            NATPunchExport { width: parent.width; plugin: holePlugin; transportId: page.transportId }
+            NATPunchReplay { width: parent.width; visible: page.paused; frame: page.frame; playing: page.playing; onPlayRequested: page.playReplay(); onStepRequested: page.command("step", direction); onSeekRequested: page.command("seek", fraction) }
             RowLayout {
-                Layout.fillWidth: true; visible: page.seenRounds; spacing: 5
+                width: parent.width; visible: page.seenRounds; spacing: 5
                 Text { text: "轮次"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: page.frame.rounds || []; selectedValue: String(page.filters.round); onChosen: page.applyFilters({round: Number(value), trial: -1, detail: "", socket: "", target: "", stageSequence: "", matrixPortPage: 0, matrixSocketPage: 0, packetPage: 0}) }
             }
             RowLayout {
-                Layout.fillWidth: true; visible: page.seenTrials; spacing: 5
+                width: parent.width; visible: page.seenTrials; spacing: 5
                 Text { text: "校准"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
                 NATPunchChips { Layout.fillWidth: true; options: page.frame.trials || []; selectedValue: String(page.filters.trial); onChosen: page.applyFilters({trial: Number(value), detail: "", packetPage: 0}) }
             }
             Section {
                 id: modelsSection
-                Layout.fillWidth: true; visible: !!page.frame.hero; title: "双端 NAT 模型"; iconName: "shield"; collapsible: true; expanded: page.modelsOpen
+                width: parent.width; visible: !!page.frame.hero; title: "双端 NAT 模型"; iconName: "shield"; collapsible: true; expanded: page.modelsOpen
                 onHeaderTapped: page.modelsOpen = !page.modelsOpen
                 ContentLoader {
                     Layout.fillWidth: true; contentWidth: modelsSection.contentWidth; active: page.modelsOpen
@@ -472,21 +472,21 @@ YBackButtonPage {
             }
             Section {
                 id: planSection
-                Layout.fillWidth: true; visible: (page.frame.plans || []).length > 0; title: "端口预测与本轮计划"; iconName: "trend"; collapsible: true; expanded: page.planOpen
+                width: parent.width; visible: (page.frame.plans || []).length > 0; title: "端口预测与本轮计划"; iconName: "trend"; collapsible: true; expanded: page.planOpen
                 onHeaderTapped: page.planOpen = !page.planOpen
                 ContentLoader {
                     Layout.fillWidth: true; contentWidth: planSection.contentWidth; active: page.planOpen
                     sourceComponent: ColumnLayout {
                         width: planSection.contentWidth
                         spacing: 7
-                        Text { Layout.fillWidth: true; text: page.frame.formula || ""; visible: text.length > 0; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 17; wrapMode: Text.WrapAnywhere }
+                        Text { Layout.fillWidth: true; text: page.frame.formula || ""; visible: text.length > 0; color: Theme.accentText; font.family: Theme.fontMono; font.pixelSize: 17; wrapMode: Text.WrapAnywhere }
                         NATPunchFacts { Layout.fillWidth: true; lines: page.frame.plans || []; tone: "blue" }
                     }
                 }
             }
             Section {
                 id: samplesSection
-                Layout.fillWidth: true; visible: !!page.frame.hasDiscovery; title: "NAT 采样轨道"; subtitle: "STUN 映射与过滤"; iconName: "samples"; collapsible: true; expanded: page.samplesOpen
+                width: parent.width; visible: !!page.frame.hasDiscovery; title: "NAT 采样轨道"; subtitle: "STUN 映射与过滤"; iconName: "samples"; collapsible: true; expanded: page.samplesOpen
                 onHeaderTapped: page.samplesOpen = !page.samplesOpen
                 ContentLoader {
                     Layout.fillWidth: true; contentWidth: samplesSection.contentWidth; active: page.samplesOpen
@@ -503,12 +503,12 @@ YBackButtonPage {
             }
             Section {
                 id: networkSection
-                Layout.fillWidth: true; visible: !!page.frame.hero; title: "当前网络"; iconName: "network"; collapsible: true; expanded: page.networkOpen
+                width: parent.width; visible: !!page.frame.hero; title: "当前网络"; iconName: "network"; collapsible: true; expanded: page.networkOpen
                 onHeaderTapped: page.networkOpen = !page.networkOpen
                 ContentLoader { Layout.fillWidth: true; contentWidth: networkSection.contentWidth; active: page.networkOpen; sourceComponent: NATPunchFacts { width: networkSection.contentWidth; lines: page.frame.network || [] } }
             }
             ContentLoader {
-                Layout.fillWidth: true; contentWidth: list.width; active: page.filters.tab === "ports" && !!page.frame.hero; visible: active
+                width: parent.width; contentWidth: list.width; active: page.filters.tab === "ports" && !!page.frame.hero; visible: active
                 sourceComponent: ColumnLayout {
                     width: list.width
                     spacing: 7
@@ -534,15 +534,15 @@ YBackButtonPage {
                 }
             }
             ContentLoader {
-                Layout.fillWidth: true; contentWidth: list.width; active: page.filters.tab === "packets" && !!page.frame.hero; visible: active
+                width: parent.width; contentWidth: list.width; active: page.filters.tab === "packets" && !!page.frame.hero; visible: active
                 sourceComponent: ColumnLayout {
                     width: list.width
                     spacing: 6
                     NATPunchChips { Layout.fillWidth: true; options: [{value: "connection", label: "连接收发"}, {value: "discovery", label: "NAT 采样"}]; selectedValue: page.filters.packetStream; onChosen: { page.follow = false; page.applyFilters({packetStream: value, socket: "", target: "", stageSequence: "", packetPage: 0, detail: ""}) } }
-                    NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部方向"}, {value: "out", label: "发送 ↑"}, {value: "in", label: "接收 ↓"}]; selectedValue: page.filters.direction; onChosen: page.packetFilter("direction", value) }
+                    NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部方向"}, {value: "out", label: "发送", icon: "upload"}, {value: "in", label: "接收", icon: "download"}]; selectedValue: page.filters.direction; onChosen: page.packetFilter("direction", value) }
                     NATPunchChips { Layout.fillWidth: true; options: [{value: "all", label: "全部报文"}, {value: "STUN", label: "STUN"}, {value: "PROBE", label: "PROBE"}, {value: "ACK", label: "ACK"}, {value: "signal", label: "信令"}, {value: "rejected", label: "未通过"}]; selectedValue: page.filters.packetKind; onChosen: page.packetFilter("packetKind", value) }
                     Field { Layout.fillWidth: true; label: "搜索 IP、端口、记录或 STUN 事务"; placeholder: "输入筛选内容"; value: page.filters.query; hostKeyboard: page.hostKeyboard; onEdited: page.packetFilter("query", nextValue) }
-                    Text { Layout.fillWidth: true; text: [page.filters.socket ? "socket " + page.filters.socket : "", page.filters.target ? "目标 " + page.filters.target : "", page.filters.stageSequence ? "阶段 #" + page.filters.stageSequence : ""].filter(function(value) { return !!value }).join(" · "); visible: text.length > 0; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.WrapAnywhere }
+                    Text { Layout.fillWidth: true; text: [page.filters.socket ? "socket " + page.filters.socket : "", page.filters.target ? "目标 " + page.filters.target : "", page.filters.stageSequence ? "阶段 #" + page.filters.stageSequence : ""].filter(function(value) { return !!value }).join(" · "); visible: text.length > 0; color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption; wrapMode: Text.WrapAnywhere }
                     ActionButton { Layout.fillWidth: true; visible: !!page.filters.socket || !!page.filters.target || !!page.filters.stageSequence || !!page.filters.query; text: "清除定位筛选"; iconName: "close"; variant: "link"; onClicked: page.applyFilters({socket: "", target: "", stageSequence: "", query: "", detail: "", packetPage: 0}) }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 5
@@ -552,9 +552,9 @@ YBackButtonPage {
                     }
                 }
             }
-            NATPunchFacts { Layout.fillWidth: true; visible: (page.frame.summary || []).length > 0; title: "本轮收发汇总"; iconName: "activity"; lines: page.frame.summary || [] }
-            Text { Layout.fillWidth: true; visible: !!page.frame.loss; text: page.frame.loss || ""; color: Theme.natYellow; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
-            Item { Layout.fillWidth: true; implicitHeight: 2 }
+            NATPunchFacts { width: parent.width; visible: (page.frame.summary || []).length > 0; title: "本轮收发汇总"; iconName: "activity"; lines: page.frame.summary || [] }
+            Text { width: parent.width; visible: !!page.frame.loss; text: page.frame.loss || ""; color: Theme.natYellow; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
+            Item { width: parent.width; implicitHeight: 2 }
         }
         delegate: NATPunchRow {
             readonly property string rowKey: model.rowKey

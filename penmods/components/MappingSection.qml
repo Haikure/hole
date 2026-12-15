@@ -4,18 +4,16 @@ import "."
 
 // A mapping section owns the delegate plumbing. Main.qml only supplies the
 // model and controller, which keeps model writes in one place.
-Section {
+ColumnLayout {
     id: mappings
+    implicitWidth: Theme.contentWidth
+    spacing: Theme.cardSpacing
 
     property var form: null
     property var mappingModel: null
     property var hostKeyboard: null
     property string mappingKind: "provide"
     property bool withProtocol: true
-
-    title: mappingKind === "provide" ? "提供服务" : "使用服务"
-    subtitle: mappingModel ? mappingModel.count + " 项" : "0 项"
-    iconName: mappingKind === "provide" ? "upload" : "download"
 
     Repeater {
         model: mappings.mappingModel
@@ -74,7 +72,9 @@ Section {
     }
 
     ActionButton {
+        objectName: "mappingAdd"
         Layout.fillWidth: true
+        Layout.preferredHeight: 28
         text: mappings.mappingKind === "provide" ? "新增提供映射" : "新增使用映射"
         variant: "secondary"
         iconName: "plus"

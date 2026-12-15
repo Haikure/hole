@@ -1,4 +1,7 @@
 singleton Theme 1.0 Theme.qml
+BackButton 1.0 BackButton.qml
+PluginPage 1.0 PluginPage.qml
+MessageOverlay 1.0 MessageOverlay.qml
 ActionButton 1.0 ActionButton.qml
 AdvancedSettings 1.0 AdvancedSettings.qml
 AdvancedSettingsForm 1.0 AdvancedSettingsForm.qml
@@ -10,11 +13,13 @@ NATPanel 1.0 NATPanel.qml
 NATIcon 1.0 NATIcon.qml
 Section 1.0 Section.qml
 SwitchRow 1.0 SwitchRow.qml
+Toggle 1.0 Toggle.qml
 TurnOrderBoard 1.0 TurnOrderBoard.qml
 TurnOrderChip 1.0 TurnOrderChip.qml
 VirtualKeyboard 1.0 VirtualKeyboard.qml
 PageHeading 1.0 PageHeading.qml
 HomePanel 1.0 HomePanel.qml
+ConnectionIndicator 1.0 ConnectionIndicator.qml
 MetricTile 1.0 MetricTile.qml
 DetailList 1.0 DetailList.qml
 PeerCard 1.0 PeerCard.qml

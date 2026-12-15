@@ -10,10 +10,9 @@ Rectangle {
     readonly property string sequence: hero.sequence || ""
     implicitHeight: body.implicitHeight + 18
     radius: Theme.radiusCard
-    gradient: Gradient {
-        GradientStop { position: 0; color: Theme.surfaceRaised }
-        GradientStop { position: 1; color: Theme.natSurface(card.hero.tone || "blue") }
-    }
+    color: Theme.surface
+    border.width: 1
+    border.color: Theme.natSurface(card.hero.tone || "blue")
     ColumnLayout {
         id: body
         x: 9; y: 9; width: parent.width - 18; spacing: 7

@@ -37,12 +37,12 @@ Rectangle {
         id: body
         x: 8; y: 8; width: parent.width - 16; spacing: 6
         Item {
-            Layout.fillWidth: true; Layout.preferredHeight: heading.implicitHeight
-            ColumnLayout {
+            Layout.fillWidth: true; implicitHeight: heading.height
+            Column {
                 id: heading
                 width: parent.width; spacing: 5
                 RowLayout {
-                    Layout.fillWidth: true; spacing: 6
+                    width: parent.width; spacing: 6
                     Rectangle {
                         Layout.preferredWidth: 26; Layout.preferredHeight: 26; radius: 8; color: Theme.natSurface(card.record.tone || "neutral")
                         Text { anchors.centerIn: parent; visible: card.record.kind === "stage" && !card.record.complete; text: card.record.step || ""; color: card.ink; font.family: Theme.fontMono; font.pixelSize: 11; font.bold: true }
@@ -51,9 +51,9 @@ Rectangle {
                     Text { Layout.fillWidth: true; text: card.record.title || "记录"; color: Theme.textPrimary; font.family: Theme.fontFamily; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap }
                     NATIcon { name: "chevron"; rotation: card.record.expanded ? 90 : 0; tint: Theme.textMuted; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
                 }
-                Text { Layout.fillWidth: true; text: card.record.subtitle || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
+                Text { width: parent.width; text: card.record.subtitle || ""; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
                 RowLayout {
-                    Layout.fillWidth: true; spacing: 7
+                    width: parent.width; spacing: 7
                     visible: card.record.endpointFlow || card.record.kind === "socket"
                     ColumnLayout {
                         Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 2
@@ -69,8 +69,14 @@ Rectangle {
                         Text { Layout.fillWidth: true; text: card.record.remote ? card.record.remote.port || "—" : "—"; horizontalAlignment: Text.AlignRight; color: card.ink; font.family: Theme.fontMono; font.pixelSize: 21 }
                     }
                 }
-                Text { Layout.fillWidth: true; text: [card.record.packet || "", card.record.socket || "", card.record.bytes || "", card.record.validation || ""].filter(function(v) { return v.length > 0 }).join(" · "); visible: text.length > 0; color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
-                Text { visible: card.record.kind === "stage" && card.record.packetCount > 0; text: "发送 ↑" + (card.record.sent || 0) + "    接收 ↓" + (card.record.received || 0); color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
+                Text { width: parent.width; text: [card.record.packet || "", card.record.socket || "", card.record.bytes || "", card.record.validation || ""].filter(function(v) { return v.length > 0 }).join(" · "); visible: text.length > 0; color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; wrapMode: Text.Wrap }
+                RowLayout {
+                    visible: card.record.kind === "stage" && card.record.packetCount > 0; spacing: 4
+                    NATIcon { name: "upload"; tint: card.ink; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
+                    Text { text: "发送 " + (card.record.sent || 0); color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
+                    NATIcon { name: "download"; tint: card.ink; Layout.leftMargin: 5; Layout.preferredWidth: 12; Layout.preferredHeight: 12 }
+                    Text { text: "接收 " + (card.record.received || 0); color: card.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.fontCaption }
+                }
             }
             MouseArea { id: tap; anchors.fill: parent; preventStealing: false; onClicked: card.toggleRequested(card.record) }
         }

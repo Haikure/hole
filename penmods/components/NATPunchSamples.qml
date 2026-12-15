@@ -55,10 +55,10 @@ ColumnLayout {
             c.reset(); c.strokeStyle = Theme.border; c.lineWidth = 1
             for (var line = 0; line < 3; ++line) { var y = top + spanY * line / 2; c.beginPath(); c.moveTo(left, y); c.lineTo(left + spanX, y); c.stroke() }
             if (points.length === 0) return
-            c.strokeStyle = Theme.accent; c.lineWidth = 1.5; c.beginPath()
+            c.strokeStyle = Theme.accentText; c.lineWidth = 1.5; c.beginPath()
             for (var i = 0; i < points.length; ++i) { var x = left + points[i].x * spanX, py = top + (1 - points[i].y) * spanY; if (i === 0) c.moveTo(x, py); else c.lineTo(x, py) }
             c.stroke()
-            for (var j = 0; j < points.length; ++j) { c.fillStyle = points[j].sequence === samples.selectedSequence ? Theme.natYellow : Theme.accent; c.beginPath(); c.arc(left + points[j].x * spanX, top + (1 - points[j].y) * spanY, points[j].sequence === samples.selectedSequence ? 4 : 2.5, 0, Math.PI * 2); c.fill() }
+            for (var j = 0; j < points.length; ++j) { c.fillStyle = points[j].sequence === samples.selectedSequence ? Theme.natYellow : Theme.accentText; c.beginPath(); c.arc(left + points[j].x * spanX, top + (1 - points[j].y) * spanY, points[j].sequence === samples.selectedSequence ? 4 : 2.5, 0, Math.PI * 2); c.fill() }
         }
         MouseArea {
             anchors.fill: parent; enabled: samples.points.length > 0; preventStealing: false

@@ -11,11 +11,13 @@ TestCase {
     Rectangle {
         id: viewport
         anchors.fill: parent; color: Theme.background
-        // Reserve the same left rail as the host YVerticalTitleBar.
-        NATIcon { x: 15; y: 73; width: 24; height: 24; name: "chevron"; rotation: 180; tint: Theme.textSecondary }
         Flickable {
             id: scroll
-            x: 54; y: 8; width: viewport.width - 62; height: viewport.height - 16
+            readonly property bool homeVisible: loader.item && loader.item.objectName === "HoleHomePanel"
+            x: homeVisible ? 0 : Theme.contentLeft
+            y: homeVisible ? 0 : Theme.pageMargin
+            width: viewport.width - x - (homeVisible ? 0 : Theme.pageMargin)
+            height: viewport.height - 2 * y
             contentHeight: loader.height
             contentWidth: width; clip: true; boundsBehavior: Flickable.StopAtBounds
             Loader { id: loader; width: scroll.width }
@@ -40,6 +42,7 @@ TestCase {
     Component { id: homeComponent; HomePanel {} }
     Component { id: runtimeComponent; RuntimePanel { form: testForm } }
     Component { id: mappingComponent; MappingCard { entryId: "ssh"; entryPort: "22"; hostKeyboard: keyboard } }
+    Component { id: punchRowComponent; NATPunchRow {} }
     SignalSpy { id: spy }
 
     function load(component) {
@@ -59,11 +62,14 @@ TestCase {
         compare(home.onlinePeers, 1); compare(home.activeMappings, 1)
         verify(home.implicitHeight <= scroll.height, "Home actions must fit one 320×170 screen")
         spy.signalName = "navigate"; spy.target = home
-        var nav = findChild(home, "nav-devices")
-        mouseClick(nav, nav.width / 2, nav.height / 2)
-        compare(spy.count, 1); compare(spy.signalArguments[0][0], "devices")
-        var last = findChild(home, "nav-settings").mapToItem(viewport, 0, 44)
-        verify(last.y <= viewport.height)
+        var destinations = ["devices", "services", "network", "settings"]
+        for (var i = 0; i < destinations.length; ++i) {
+            var nav = findChild(home, "nav-" + destinations[i])
+            mouseClick(nav, nav.width / 2, nav.height / 2)
+            compare(spy.count, i + 1); compare(spy.signalArguments[i][0], destinations[i])
+            var corner = nav.mapToItem(viewport, nav.width, nav.height)
+            verify(corner.x <= viewport.width && corner.y <= viewport.height)
+        }
         spy.clear(); spy.signalName = "toggleRequested"
         var power = findChild(home, "homePower")
         mouseClick(power, 20, 20); compare(spy.count, 1)
@@ -79,7 +85,13 @@ TestCase {
         home.connected = false; home.requested = false; home.stateTitle = "尚未连接"; home.snapshot = ({})
         compare(home.onlinePeers, 0)
         home.errorText = "信令暂时不可用，请检查网络后重试。"
-        verify(home.implicitHeight > scroll.height)
+        compare(home.implicitHeight, 170)
+        spy.clear(); spy.signalName = "messageRequested"
+        var message = findChild(home, "homeMessage")
+        mouseClick(message, message.width / 2, message.height / 2); compare(spy.count, 1)
+        spy.clear(); spy.signalName = "backRequested"
+        var back = findChild(home, "homeBack")
+        mouseClick(back, back.width / 2, back.height / 2); compare(spy.count, 1)
     }
     function test_peersAndQuic() {
         var runtime = load(runtimeComponent)
@@ -144,6 +156,12 @@ TestCase {
         verify(!card.expanded)
         spy.signalName = "portEdited"; spy.target = card
         var collapsedHeight = card.implicitHeight
+        spy.signalName = "activeToggled"
+        var toggle = findChild(card, "mappingToggle")
+        mouseClick(toggle, toggle.width / 2, toggle.height / 2)
+        compare(spy.count, 1); compare(spy.signalArguments[0][0], false)
+        verify(!card.expanded); verify(card.entryActive)
+        spy.clear(); spy.signalName = "portEdited"
         var expand = findChild(card, "mappingExpand")
         mouseClick(expand, 60, 20)
         tryCompare(card, "expanded", true)
@@ -159,5 +177,26 @@ TestCase {
         scroll.contentY = fields[0].mapToItem(card, 0, 0).y - 50
         card.expanded = false
         tryCompare(card, "implicitHeight", collapsedHeight)
+    }
+    function test_punchRecordsWrap() {
+        var row = load(punchRowComponent)
+        row.record = {kind: "stage", step: 2, title: "端口探测", subtitle: "400 ms 至 1.200 s · 3 条",
+            packetCount: 2, sent: 1, received: 1}
+        wait(50)
+        var stageHeight = row.implicitHeight
+        verify(stageHeight > 50)
+        row.record = {kind: "event", title: "接收来自对端公网地址的确认报文", subtitle: "800 ms · #4", direction: "in",
+            endpointFlow: true, packet: "ACK", bytes: "32 B", local: {host: "192.168.1.20", port: "40000"},
+            remote: {host: "2001:db8:1234:5678::1234", port: "51000"}}
+        wait(50)
+        var wideHeight = row.implicitHeight
+        verify(wideHeight > stageHeight)
+        test.width = 252
+        wait(50)
+        compare(row.width, scroll.width)
+        verify(row.implicitHeight >= wideHeight)
+        row.record = {kind: "stage", step: 3, title: "通道协商", complete: true}
+        wait(50)
+        verify(row.implicitHeight < stageHeight)
     }
 }

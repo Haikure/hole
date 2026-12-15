@@ -1,18 +1,18 @@
 import QtQuick 2.12
 import QtQuick.Layouts 1.12
-import "qrc:/qml/commons"
 import "components"
 
-YBackButtonPage {
+PluginPage {
     id: natPage
     property var form: null
     objectName: "HoleNATPage"
     PageEntrance { target: scroll }
-    Rectangle { anchors.fill: parent; z: -1; color: Theme.background }
     Flickable {
         id: scroll
+        objectName: "natScroll"
         anchors.fill: parent
-        anchors.leftMargin: 54; anchors.rightMargin: 8; anchors.topMargin: 8; anchors.bottomMargin: 8
+        anchors.leftMargin: Theme.contentLeft; anchors.rightMargin: Theme.pageMargin
+        anchors.topMargin: Theme.pageMargin; anchors.bottomMargin: Theme.pageMargin
         clip: true; contentWidth: width; contentHeight: content.height + 12
         boundsBehavior: Flickable.StopAtBounds
         NATPanel {

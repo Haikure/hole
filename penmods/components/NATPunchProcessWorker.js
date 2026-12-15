@@ -146,7 +146,7 @@ function socketRow(socket, prefix, events) {
     return {key: key, kind: "socket", title: socketName(socket.id), subtitle: role(socket.role) + " · " + status,
         tone: socket.state === "selected" || socket.state === "verified" ? "green" : socket.state === "closed" ? "neutral" : "blue",
         local: endpoint(socket.local_address || socket.bound_address), remote: endpoint(socket.mapped_address),
-        validation: "PROBE ↑" + socket.probes_sent + " ↓" + socket.probes_received + " · ACK ↓" + socket.acks_received,
+        validation: "PROBE 发 " + socket.probes_sent + " 收 " + socket.probes_received + " · ACK 收 " + socket.acks_received,
         expanded: options.detail === key, lines: rows, socketId: socket.id}
 }
 function merge(reply) {
@@ -240,7 +240,7 @@ function projection() {
         direction: last ? text(last.direction) : "", activity: last ? eventTitle(last) + " · +" + elapsed(last.elapsed_ms) : "等待实际收发", sequence: last ? text(last.sequence) : ""}
     var sockets = (run.sockets || []).filter(function(s) { return (number(options.round) < 0 || s.round === number(options.round)) && (!options.paused || number(s.created_ms) <= cursor) })
     if (options.paused && frozen) sockets = sockets.map(function(s) { return socketAt(s, history) })
-    frame.metrics = [line("PROBE ↑", sockets.reduce(function(n, s) { return n + number(s.probes_sent) }, 0)), line("ACK ↓", sockets.reduce(function(n, s) { return n + number(s.acks_received) }, 0)), line("socket", sockets.length), line("目标端口", round && round.targets ? round.targets.length : "—")]
+    frame.metrics = [line("PROBE 发送", sockets.reduce(function(n, s) { return n + number(s.probes_sent) }, 0)), line("ACK 接收", sockets.reduce(function(n, s) { return n + number(s.acks_received) }, 0)), line("socket", sockets.length), line("目标端口", round && round.targets ? round.targets.length : "—")]
     frame.localModel = modelLines(round && round.local_model); frame.peerModel = modelLines(round && round.peer_model)
     var network = run.network || {}
     frame.network = [line("网络 / 网卡", (network.transport || "系统选择") + " / " + (network.interface || "待观测"))]
@@ -254,7 +254,7 @@ function projection() {
         frame.plans = planLines(round.local_plan, "本机").concat(planLines(round.peer_plan, "对端"))
         frame.plans.push(line("QUIC 角色", round.dialer ? "发起握手" : "接收握手"))
         if (round.selected_socket) frame.plans.push(line("选中 socket", socketName(round.selected_socket)))
-        if (round.targets && round.targets.length) frame.plans.push(line("候选端口顺序", endpoint(round.targets[0]).port + " → " + endpoint(round.targets[round.targets.length - 1]).port))
+        if (round.targets && round.targets.length) frame.plans.push(line("候选端口顺序", endpoint(round.targets[0]).port + " 至 " + endpoint(round.targets[round.targets.length - 1]).port))
     }
     if (round && round.diagnostic) {
         var stats = round.diagnostic
@@ -301,7 +301,7 @@ function projection() {
                 var related = indexed[s.id + "\n" + target] || [], kinds = {}, sent = 0, received = 0
                 related.forEach(function(e) { kinds[e.kind] = true; if (datagram(e)) { if (e.direction === "out") sent++; else if (e.direction === "in") received++ } })
                 var status = kinds.socket_selected ? "已命中" : kinds.ack_verified ? "已验证" : kinds.ack_received || kinds.probe_received ? "已回应" : kinds.packet_rejected || kinds.source_rejected ? "未通过" : kinds.probe_sent ? "已探测" : "未发送"
-                return {socket: s.id, target: target, label: status, count: "↑" + sent + " ↓" + received, tone: status === "已命中" || status === "已验证" ? "green" : status === "已回应" ? "yellow" : status === "未通过" ? "red" : status === "已探测" ? "blue" : "neutral"}
+                return {socket: s.id, target: target, label: status, sent: sent, received: received, tone: status === "已命中" || status === "已验证" ? "green" : status === "已回应" ? "yellow" : status === "未通过" ? "red" : status === "已探测" ? "blue" : "neutral"}
             })
             frame.matrix.cells.push(cells)
         })
@@ -330,7 +330,7 @@ function projection() {
             var steps = group.filter(function(e) { return !packet(e) }), limit = Math.max(24, number(options.stageLimits && options.stageLimits[key]))
             var children = open ? steps.slice(0, limit).concat(packets.slice(-3)).sort(function(a, b) { return compare(a.sequence, b.sequence) }) : []
             var failed = group.some(function(e) { return e.kind === "round_failed" }), complete = !failed && (index < groups.length - 1 || currentState === "connected")
-            return {key: key, kind: "stage", step: index + 1, title: first.title, subtitle: "+" + elapsed(first.elapsed_ms) + " → " + elapsed(group[group.length - 1].elapsed_ms) + " · " + group.length + " 条",
+            return {key: key, kind: "stage", step: index + 1, title: first.title, subtitle: "+" + elapsed(first.elapsed_ms) + " 至 " + elapsed(group[group.length - 1].elapsed_ms) + " · " + group.length + " 条",
                 tone: failed ? "red" : complete ? "green" : index === groups.length - 1 && currentState === "running" ? "blue" : "neutral", complete: complete,
                 expanded: open, remainingSteps: Math.max(0, steps.length - limit), packetCount: packets.length, stageSequence: text(first.sequence), round: first.round,
                 sent: packets.filter(function(e) { return e.direction === "out" }).length, received: packets.filter(function(e) { return e.direction === "in" }).length,

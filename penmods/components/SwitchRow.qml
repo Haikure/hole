@@ -44,43 +44,18 @@ Item {
         }
     }
 
-    Item {
+    Toggle {
         id: toggleSlot
 
-        // Reserve a fixed trailing slot. Using the switch rectangle itself as
-        // the row item lets some PenMods Qt builds place it at the row's
-        // implicit-width origin instead of the right edge.
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         width: 46
         height: 30
-
-        Rectangle {
-            id: toggle
-
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: 38
-            height: 22
-            radius: height / 2
-            color: row.checked ? Theme.accent : Theme.trackOff
-            border.width: row.checked ? 0 : 1
-            border.color: Theme.trackOffBorder
-            opacity: row.enabled && !tap.pressed ? 1 : 0.55
-
-            Behavior on color { ColorAnimation { duration: 140 } }
-
-            Rectangle {
-                x: row.checked ? parent.width - width - 3 : 3
-                y: (parent.height - height) / 2
-                width: 16
-                height: 16
-                radius: 8
-                color: row.checked ? Theme.accentInk : Theme.knobOff
-
-                Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-            }
-        }
+        checked: row.checked
+        interactive: false
+        opacity: tap.pressed ? 0.55 : 1
+        Accessible.name: row.title
+        Accessible.onPressAction: if (row.enabled) row.toggled(!row.checked)
     }
 
     MouseArea {

@@ -48,7 +48,7 @@ ColumnLayout {
                 color: Theme.textPrimary
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontTitle
-                font.bold: true
+                font.weight: Font.Medium
             }
 
             Text {

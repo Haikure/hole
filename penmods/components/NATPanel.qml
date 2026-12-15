@@ -12,13 +12,14 @@ ColumnLayout {
     signal startRequested()
     signal cancelRequested()
     implicitWidth: Theme.contentWidth
-    spacing: 10
+    spacing: Theme.spacing
 
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: hero.implicitHeight + 20
         radius: Theme.radiusCard
         color: Theme.surface
+        border.width: 1; border.color: Theme.border
         Column {
             id: hero
             x: 10; y: 10
@@ -55,7 +56,7 @@ ColumnLayout {
             }
         }
     }
-    Text { Layout.fillWidth: true; visible: text.length > 0; text: panel.errorText; color: Theme.error; font.pixelSize: Theme.fontLabel; wrapMode: Text.Wrap }
+    Text { Layout.fillWidth: true; visible: text.length > 0; text: panel.errorText; color: Theme.error; font.family: Theme.fontFamily; font.pixelSize: Theme.fontLabel; wrapMode: Text.Wrap }
     GridLayout {
         id: tiles
         objectName: "natTiles"
@@ -69,7 +70,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: tileContent.implicitHeight + 16
-                radius: Theme.radiusCard; color: Theme.surface
+                radius: Theme.radius; color: Theme.surface
                 Column {
                     id: tileContent
                     x: 8; y: 8; width: parent.width - 16; spacing: 5

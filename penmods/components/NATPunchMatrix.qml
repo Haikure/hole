@@ -19,14 +19,26 @@ Item {
             width: 90 + matrixView.sockets.length * 58; spacing: 4
             Row {
                 spacing: 4
-                Text { width: 86; height: 38; text: "目标端口 ↓\nsocket →"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro; verticalAlignment: Text.AlignVCenter }
+                Column {
+                    width: 86; height: 38; spacing: 4
+                    Row {
+                        spacing: 4
+                        Text { text: "目标端口"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
+                        NATIcon { width: 11; height: 11; name: "download"; tint: Theme.textMuted }
+                    }
+                    Row {
+                        spacing: 4
+                        Text { text: "socket"; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
+                        NATIcon { width: 11; height: 11; name: "chevron"; tint: Theme.textMuted }
+                    }
+                }
                 Repeater {
                     model: matrixView.sockets
                     Rectangle {
                         width: 54; height: 38; radius: Theme.radiusSmall; color: Theme.surfaceRaised
                         Column {
                             anchors.centerIn: parent; spacing: 2
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 11 }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; color: Theme.accentText; font.family: Theme.fontMono; font.pixelSize: 11 }
                             Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.port || "—"; color: Theme.textSecondary; font.family: Theme.fontMono; font.pixelSize: Theme.fontCaption }
                         }
                     }
@@ -54,11 +66,17 @@ Item {
                             Column {
                                 anchors.centerIn: parent; spacing: 4
                                 Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.label || "未发送"; color: Theme.natInk(cell.entry.tone || "neutral"); font.family: Theme.fontFamily; font.pixelSize: Theme.fontMicro }
-                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: cell.entry.count || "↑0 ↓0"; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8 }
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 2
+                                    NATIcon { width: 9; height: 9; name: "upload"; tint: Theme.textMuted }
+                                    Text { text: cell.entry.sent || 0; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8 }
+                                    NATIcon { width: 9; height: 9; name: "download"; tint: Theme.textMuted }
+                                    Text { text: cell.entry.received || 0; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8 }
+                                }
                             }
                             MouseArea { id: touch; anchors.fill: parent; preventStealing: false; onClicked: matrixView.cellChosen(cell.entry.socket || "", cell.entry.target || "") }
                             Accessible.role: Accessible.Button
-                            Accessible.name: (entry.socket || "") + " → " + (entry.target || "") + " · " + (entry.label || "未发送")
+                            Accessible.name: (entry.socket || "") + " 至 " + (entry.target || "") + " · " + (entry.label || "未发送")
                             Accessible.onPressAction: matrixView.cellChosen(entry.socket || "", entry.target || "")
                         }
                     }
