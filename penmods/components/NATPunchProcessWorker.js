@@ -153,7 +153,7 @@ function socketRow(socket, prefix, events) {
 function merge(reply) {
     var generation = text(reply.selected_generation), stream = reply.stream || "connection", data = reply.nat_punch_process || {}, key = generation + "/" + stream
     var old = records[key], runs = data.attempts || [], run = runs[runs.length - 1]
-    var reset = !!old && !!run && (old.run.started_at !== run.started_at || compare(data.sequence, old.sequence) < 0)
+    var reset = !!old && !!run && (old.run.generation === run.generation && old.run.started_at !== run.started_at || compare(data.sequence, old.sequence) < 0)
     if (Array.isArray(reply.attempts)) {
         attempts = reply.attempts
         var allowed = {}; attempts.forEach(function(a) { allowed[text(a.generation)] = true })

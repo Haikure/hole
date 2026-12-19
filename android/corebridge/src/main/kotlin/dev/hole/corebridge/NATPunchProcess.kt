@@ -44,7 +44,7 @@ data class NATPunchProcess(
                     network = NetworkSnapshot(handle = n.optString("handle", "0"), transport = n.optString("transport"),
                         interfaceName = n.optString("interface"), addresses = n.strings("addresses", 64), dns = n.strings("dns", 32),
                         available = n.optBoolean("available"), validated = n.optBoolean("validated"), metered = n.optBoolean("metered")),
-                    rounds = a.objects("rounds", 4).map(NATPunchRound::fromJson),
+                    rounds = a.objects("rounds", 7).map(NATPunchRound::fromJson),
                     sockets = a.objects("sockets", 512).map(NATPunchSocket::fromJson),
                     discovery = if (discovery) a.optJSONObject("discovery")?.let { parse(it, false) } else null,
                 )
