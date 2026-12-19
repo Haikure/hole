@@ -401,6 +401,8 @@ type clientTunnel struct {
 	udpByAddr       map[string]*clientUDPSession
 	udpByID         map[sessionID]*clientUDPSession
 	udpLink         *udpLink
+	udpFault        bool
+	udpDiagnosticMu sync.Mutex
 	udpReadBytes    atomic.Uint64
 	udpWrittenBytes atomic.Uint64
 	generation      uint64

@@ -30,20 +30,34 @@ const (
 var udpWireMagic = [4]byte{'H', 'U', 'D', 2}
 
 type udpLink struct {
-	conn       sessionConnection
-	control    *quic.Stream
-	generation uint64
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	packetID   uint64
-	frameSize  int
-	probeAt    time.Time
+	conn        sessionConnection
+	control     *quic.Stream
+	diagnostics bool
+	notices     chan udpSessionNotice
+	generation  uint64
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	packetID    uint64
+	frameSize   int
+	probeAt     time.Time
 }
 
 func newUDPLink(ctx context.Context, conn sessionConnection, control *quic.Stream, generation uint64) *udpLink {
 	ctx, cancel := context.WithCancel(ctx)
-	return &udpLink{conn: conn, control: control, generation: generation, ctx: ctx, cancel: cancel, frameSize: udpInitialFrameSize}
+	return &udpLink{conn: conn, control: control, generation: generation, ctx: ctx, cancel: cancel,
+		frameSize: udpInitialFrameSize, notices: make(chan udpSessionNotice, 16)}
+}
+
+// Diagnostics must never block the unreliable application datagram loop.
+func (l *udpLink) notify(notice udpSessionNotice) {
+	if !l.diagnostics || l.ctx.Err() != nil {
+		return
+	}
+	select {
+	case l.notices <- notice:
+	default:
+	}
 }
 
 func (l *udpLink) close() {

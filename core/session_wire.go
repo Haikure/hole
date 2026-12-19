@@ -51,25 +51,29 @@ func parseSessionID(value string) (sessionID, error) {
 }
 
 type sessionHello struct {
-	Version       int    `json:"version"`
-	MappingID     string `json:"mapping_id"`
-	Protocol      string `json:"protocol"`
-	SessionID     string `json:"session_id"`
-	Generation    uint64 `json:"generation"`
-	Resume        bool   `json:"resume,omitempty"`
-	ReceiveOffset uint64 `json:"receive_offset,omitempty"`
-	ReceiveFIN    bool   `json:"receive_fin,omitempty"`
+	Version        int    `json:"version"`
+	MappingID      string `json:"mapping_id"`
+	Protocol       string `json:"protocol"`
+	SessionID      string `json:"session_id"`
+	Generation     uint64 `json:"generation"`
+	Resume         bool   `json:"resume,omitempty"`
+	ReceiveOffset  uint64 `json:"receive_offset,omitempty"`
+	ReceiveFIN     bool   `json:"receive_fin,omitempty"`
+	UDPDiagnostics bool   `json:"udp_diagnostics,omitempty"`
 }
 
 type sessionReply struct {
-	Version       int    `json:"version"`
-	Status        string `json:"status"`
-	Message       string `json:"message,omitempty"`
-	ReceiveOffset uint64 `json:"receive_offset,omitempty"`
-	ReceiveFIN    bool   `json:"receive_fin,omitempty"`
+	Version        int    `json:"version"`
+	Status         string `json:"status"`
+	Message        string `json:"message,omitempty"`
+	Target         string `json:"target,omitempty"`
+	ReceiveOffset  uint64 `json:"receive_offset,omitempty"`
+	ReceiveFIN     bool   `json:"receive_fin,omitempty"`
+	UDPDiagnostics bool   `json:"udp_diagnostics,omitempty"`
 }
 
-// Length-prefixed JSON is used only for the bounded, authenticated handshake.
+// Length-prefixed JSON is used for the bounded, authenticated handshake and
+// negotiated UDP diagnostics.
 // Data uses binary frames; there is no unbounded line scanner on a public port.
 func writeSessionJSON(w io.Writer, value any) error {
 	data, err := json.Marshal(value)

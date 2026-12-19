@@ -12,6 +12,14 @@ import (
 // Preserve the distinction between a local socket failure and a session-state
 // rejection. Neither should be reported as an ICE path failure.
 func serviceSessionFault(err error, target string, resume bool) *Fault {
+	operation := "连接提供端服务失败"
+	if resume {
+		operation = "恢复应用会话失败"
+	}
+	return serviceOperationFault(err, target, operation)
+}
+
+func serviceOperationFault(err error, target, operation string) *Fault {
 	code := "service_unavailable"
 	switch err.Error() {
 	case "session_expired", "session_limit":
@@ -27,11 +35,7 @@ func serviceSessionFault(err error, target string, resume bool) *Fault {
 			code = "service_timeout"
 		}
 	}
-	stage := "连接提供端服务失败"
-	if resume {
-		stage = "恢复应用会话失败"
-	}
-	message := fmt.Sprintf("%s（目标 %s）：%v", stage, target, err)
+	message := fmt.Sprintf("%s（目标 %s）：%v", operation, target, err)
 	// Replies use the existing bounded JSON handshake. Keep diagnostic details
 	// small enough even when a platform returns an unusually long error.
 	if len(message) > 2048 {
