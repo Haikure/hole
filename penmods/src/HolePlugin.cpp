@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonParseError>
+#include <QProcessEnvironment>
 #include <QSaveFile>
 
 #include <dlfcn.h>
@@ -209,6 +210,9 @@ void HolePlugin::ensureProcess() {
         m_process->deleteLater();
     }
     m_process = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("HOLE_NAT_CACHE_DIR"), QStringLiteral("/userdisk/PenMods/plugins/hole_plugin/.state"));
+    m_process->setProcessEnvironment(env);
     m_process->setProgram(QDir(m_pluginDirectory).filePath(QStringLiteral("hole-core")));
     m_process->setWorkingDirectory(m_pluginDirectory);
     m_process->setProcessChannelMode(QProcess::SeparateChannels);

@@ -47,6 +47,7 @@ type natPunchSession struct {
 	key            []byte
 	poolPrediction bool
 	modelReuse     bool
+	refreshAtStart bool
 	conePoolPlan   *natPunchPlan // selected alternate IP, retaining round-three port
 	poolTried      map[string]bool
 }
@@ -213,10 +214,27 @@ func (p *icePeer) waitNATPunchTrial(ctx context.Context, a *iceAttempt, kind str
 
 func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) (_ *natPunchSession, err error) {
 	a.processStep("waiting_nat", "等待本机 NAT 采样结果", 0, 0)
-	a.process.sampling(p.coordinator.localNATProcess())
+	a.process.sampling(nil)
 	urls := natURLs(cfg.ICE)
+	a.cache = p.punchCache(a, platform, cfg.ICE)
+	local, hit := a.cache.restore()
+	if hit {
+		a.processStep("cache_hit", "复用本机成功直连的 NAT 模型", 0, 0)
+		c := p.coordinator
+		c.natMu.Lock()
+		if a.networkEpoch == c.networkEpoch.Load() && a.ctx.Err() == nil {
+			c.natSnapshot = local
+			c.natSnapshot.CacheUntil = 0 // Keep diagnostic expiry independent of cache policy.
+		}
+		c.natMu.Unlock()
+	} else {
+		local = p.coordinator.localNAT()
+		if a.cache != nil {
+			a.processStep("cache_miss", "本机没有匹配的有效 NAT 模型", 0, 0)
+		}
+	}
 	var release func()
-	if a.ready.PunchSchedule == natPunchSchedule && len(urls) > 0 {
+	if !hit && a.ready.PunchSchedule == natPunchSchedule && len(urls) > 0 {
 		// Do not hold one device's allocator while waiting for the peer's
 		// offer. Ordered dual-device reservation happens after both offers.
 		queueCtx, stopQueue := authorizationContext(a.ctx, a.ready)
@@ -237,15 +255,12 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 	// Queueing has its own lease bound. Start the discovery budget afterwards.
 	ctx, cancel := context.WithTimeout(a.ctx, 3*natprobe.DefaultTimeout+2*time.Second)
 	defer cancel()
-	local := p.coordinator.localNAT()
 	if release != nil {
-		// Refresh before selecting a strategy, including a recent conclusive
-		// irregular classification. Every peer in this generation does the same.
 		local = p.probeNATPunchModel(ctx, a, platform, cfg, 0)
 		release()
 		release = nil
-	} else if len(urls) > 0 {
-		p.coordinator.requestNATProbeForConnection()
+	} else if !hit && len(urls) > 0 {
+		p.coordinator.requestNATProbeForConnection(a.process)
 		local = p.coordinator.localNAT()
 		ticker := time.NewTicker(50 * time.Millisecond)
 		defer ticker.Stop()
@@ -255,7 +270,6 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 				return nil, ctx.Err()
 			case <-ticker.C:
 				local = p.coordinator.localNAT()
-				a.process.sampling(p.coordinator.localNATProcess())
 			}
 		}
 	}
@@ -280,7 +294,7 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 	if err != nil {
 		return nil, err
 	}
-	if peer.Snapshot == nil || peer.Config == nil || peer.Config.validate() != nil {
+	if peer.Snapshot == nil || peer.Config == nil || peer.Config.validate() != nil || !a.cache.accepts(*peer.Snapshot) {
 		return nil, errors.New("invalid punch offer")
 	}
 	if key, e := hex.DecodeString(peer.Nonce); e != nil || len(key) != 32 {
@@ -303,7 +317,14 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 			return nil, err
 		}
 	}
-	s := &natPunchSession{local: local, remote: *peer.Snapshot, config: config, mode: punchMode(local, *peer.Snapshot), key: key}
+	// Select from the signed offers. A TTL can elapse between their arrivals.
+	// Both ends must reserve first and report expiry at the same round barrier.
+	left, right := local, *peer.Snapshot
+	if left.CacheUntil != 0 || right.CacheUntil != 0 {
+		left.ProbedAt, right.ProbedAt = "", ""
+		left.CacheUntil, right.CacheUntil = 0, 0
+	}
+	s := &natPunchSession{local: local, remote: *peer.Snapshot, config: config, mode: punchMode(left, right), key: key}
 	s.poolPrediction = peer.PoolPrediction
 	s.modelReuse = modelReuse && peer.ModelReuse
 	if s.mode == "pool" && !s.poolPrediction {
@@ -312,6 +333,9 @@ func (p *icePeer) prepareNATPunch(a *iceAttempt, platform Platform, cfg Config) 
 	if offerMode == "disabled" || peer.Mode == "disabled" {
 		s.mode = "ordinary"
 	}
+	// A previous peer may have permitted a different prediction strategy.
+	// Both sides see the same offers and enter the ordered refresh together.
+	s.refreshAtStart = s.mode == "ice" && s.modelReuse && (local.CacheUntil != 0 || s.remote.CacheUntil != 0)
 	p.mu.Lock()
 	p.stats.PeerNAT = peer.Snapshot.Current()
 	p.mu.Unlock()
@@ -329,7 +353,7 @@ func makeNATPunchPlan(mapped netip.AddrPort, model NATSnapshot, mode string, cou
 	if mode == "pool" {
 		return makePoolPunchPlan(plan, model, width)
 	}
-	if model.PublicIP != "" && plan.IP != model.PublicIP {
+	if model.PublicIP != "" && plan.IP != model.PublicIP && natGroup(model) != "cone" {
 		return nil, fmt.Errorf("%w: public IP changed (model=%s, calibrated=%s)", errNATPunchModel, model.PublicIP, plan.IP)
 	}
 	if mode == "single" && natGroup(model) == "symmetric" {
@@ -352,7 +376,8 @@ func makeNATPunchPlan(mapped netip.AddrPort, model NATSnapshot, mode string, cou
 			return nil, errors.New("next prediction requires one socket")
 		}
 		plan.Target += model.PortStep * offset
-		if model.AllocationScope == "cross_socket" && (plan.Port <= model.LastMappingPort || (plan.Port-model.LastMappingPort)%model.PortStep != 0) {
+		// Cross-run reuse preserves the step, never the last external port.
+		if model.AllocationScope == "cross_socket" && (model.CacheUntil == 0 || model.LastMappingPort != 0) && (plan.Port <= model.LastMappingPort || (plan.Port-model.LastMappingPort)%model.PortStep != 0) {
 			return nil, errNATPunchModel
 		}
 	}
@@ -388,7 +413,7 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			}
 		}
 	}()
-	refresh := false
+	refresh := s.refreshAtStart
 	lastServer := ""
 	poolEnabled := a.ready.PunchConePool == natPunchConePool && a.ready.PunchCalibration == natPunchCalibration && scheduled
 	poolUnreachable := true
@@ -423,13 +448,18 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 			}
 		}
 		if scheduled && !extra && (!s.modelReuse || refresh) {
+			if refresh && !s.refreshAtStart && s.local.CacheUntil != 0 {
+				p.rejectCache(a)
+			}
 			a.processStep("model", "同步更新 NAT 分配模型", round, 0)
 			if e := p.refreshNATPunchModel(a, platform, cfg, s, round, refresh); e != nil {
 				return nil, e
 			}
+			s.refreshAtStart = false
 		}
 		model := s.local
-		poolPair := poolEnabled && conePoolPair(s)
+		// A second cone exit can first appear during round three.
+		poolPair := poolEnabled && (conePoolPair(s) || a.cache != nil && conePoolPossible(s))
 		a.process.models(round, s.mode, s.local, s.remote)
 		roundUnreachable := false
 		executionDeadline := time.Now().Add(s.config.Timeout.Duration())
@@ -691,6 +721,7 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 					a.process.record(NATPunchProcessEvent{Kind: "socket_closed", Title: "业务 socket 已关闭", SocketID: a.process.socketID(selected), Round: round})
 				}
 				diagnostic.Stage = "connected"
+				a.punchSuccess = a.cache.success(s.local, round, trial)
 				a.processStep("connected", "直连业务通道已就绪", round, trial)
 				return live, nil
 			}
@@ -744,6 +775,9 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 		if !poolPair {
 			poolUnreachable = false
 		}
+	}
+	if s.local.CacheUntil != 0 {
+		p.rejectCache(a)
 	}
 	return nil, errors.New("prediction rounds exhausted")
 }

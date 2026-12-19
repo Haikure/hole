@@ -5,6 +5,7 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 const entries = new Map(), sockets = new Map();
 let alarm = null;
 const storage = {
+ kv: {get:k=>structuredClone(entries.get(k)),put:(k,v)=>entries.set(k,structuredClone(v)),delete:k=>entries.delete(k)},
  async get(k) { return structuredClone(entries.get(k)); },
  async put(k,v) { entries.set(k,structuredClone(v)); },
  async delete(k) { for(const key of Array.isArray(k)?k:[k])entries.delete(key); },

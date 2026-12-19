@@ -73,7 +73,7 @@ func (p *icePeer) reserveNATPunch(a *iceAttempt) (func(), error) {
 func (p *icePeer) refreshNATPunchModel(a *iceAttempt, platform Platform, cfg Config, s *natPunchSession, round int, refresh bool) error {
 	ctx, cancel := context.WithTimeout(a.ctx, natprobe.DefaultTimeout+5*time.Second)
 	defer cancel()
-	if refresh || s.local.Current().Status != "complete" {
+	if refresh && (round > 1 || s.local.CacheUntil != 0) || s.local.Current().Status != "complete" {
 		s.local = p.probeNATPunchModel(ctx, a, platform, cfg, round)
 	}
 	a.process.models(round, "", s.local, NATSnapshot{})
@@ -84,7 +84,7 @@ func (p *icePeer) refreshNATPunchModel(a *iceAttempt, platform Platform, cfg Con
 	if err != nil {
 		return err
 	}
-	if peer.Snapshot == nil {
+	if peer.Snapshot == nil || !a.cache.accepts(*peer.Snapshot) {
 		return errors.New("missing refreshed NAT model")
 	}
 	s.remote = *peer.Snapshot
@@ -108,12 +108,21 @@ func (p *icePeer) probeNATPunchModel(ctx context.Context, a *iceAttempt, platfor
 	probeCtx, stop := context.WithTimeout(ctx, natprobe.DefaultTimeout)
 	defer stop()
 	a.processStep("model_refresh", "刷新本轮 NAT 分配模型", round, 0)
+	if a.discovery == nil {
+		a.discovery = &natProcessRecorder{}
+	}
+	a.process.sampling(a.discovery)
+	trace := a.discovery.begin(iceSignalMessage{SignalMessage: SignalMessage{PeerDevice: a.ready.PeerDevice}, TransportID: a.ready.TransportID,
+		TransportGeneration: uint64(round + 1), Phase: "nat"})
+	if source, ok := platform.(interface{ NATNetworkSnapshot() NetworkSnapshot }); ok {
+		trace.network(source.NATNetworkSnapshot())
+	}
 	var s NATSnapshot
 	if source, ok := platform.(interface{ NATIPv4Available() bool }); ok && !source.NATIPv4Available() {
 		s = natUnknown()
 		s.Status, s.ProbedAt = "not_applicable", time.Now().UTC().Format(time.RFC3339Nano)
 	} else {
-		s = probeNATWithRetriesObserved(probeCtx, platform, natURLs(cfg.ICE), a.process, round)
+		s = probeNATWithRetriesObserved(probeCtx, platform, natURLs(cfg.ICE), trace, round)
 	}
 	s.Epoch = epoch
 	if source, ok := platform.(interface{ NATNetworkIdentity() string }); ok {
@@ -124,5 +133,12 @@ func (p *icePeer) probeNATPunchModel(ctx context.Context, a *iceAttempt, platfor
 		p.coordinator.natSnapshot = s
 	}
 	p.coordinator.natMu.Unlock()
+	a.cache.mergeICE(&s)
+	trace.models(round, "discovery", s, NATSnapshot{})
+	if probeCtx.Err() != nil {
+		trace.finish("cancelled", probeCtx.Err().Error())
+	} else {
+		trace.finish(s.Status, s.Reason)
+	}
 	return s
 }

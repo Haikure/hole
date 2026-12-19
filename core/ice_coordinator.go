@@ -33,11 +33,16 @@ type iceCoordinator struct {
 	peerRelayMarks           map[string]uint64
 	peerRelayPaths           map[sessionID]*peerRelayPath
 	natAllocation            *natAllocationGate
+	cacheSeed                *natCacheSeed
+	cacheIdentity            atomic.Pointer[natCacheIdentity]
 	natMu                    sync.Mutex
 	natSnapshot              NATSnapshot
 	natConnected             bool
 	natProbeRequested        bool
 	natProbeRunning          bool
+	natPunchUsers            int
+	natDeferProbe            bool
+	rejectedCacheRevision    string
 	natProbeWake             chan struct{}
 	natProbeProcess          *natProcessRecorder
 	natProbeEpoch            uint64
@@ -627,6 +632,19 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			return err
 		}
 		join.JoinProof = &proof
+		cacheEnabled := c.cacheSeed != nil && m.NATCache.enabled() && softwareVersionAtLeast(m.WorkerVersion, natCacheMinimum) &&
+			softwareVersionAtLeast(CoreVersion, natCacheMinimum)
+		c.natMu.Lock()
+		c.natDeferProbe = cacheEnabled
+		c.natMu.Unlock()
+		if cacheEnabled {
+			id := c.cacheIdentity.Load()
+			if id == nil {
+				id = c.cacheSeed.identity(sessionRequest, c.platform, c.devicePlatform)
+				c.cacheIdentity.Store(id)
+			}
+			join.NATCacheClaim = id.claim(join, m.JoinChallenge)
+		}
 		return c.send(join)
 	case "peer_auth":
 		if c.auth != nil {

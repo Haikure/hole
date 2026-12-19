@@ -137,6 +137,8 @@ func (e *Engine) serveCycle(ctx context.Context, run *engineRun, epoch uint64, r
 		})
 	e.mu.Lock()
 	c.natAllocation = &e.natAllocation
+	c.cacheSeed = &e.cacheSeed
+	c.natDeferProbe = true
 	run.ice = c
 	if e.request != nil && sameScope(request, *e.request) {
 		c.submit(*e.request)

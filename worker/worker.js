@@ -2,6 +2,7 @@ import { RoomICE, TurnBroker, iceJoinFields, negotiateProfile, recordPhase, ICE_
 import { RoomControl, MAX_DECLARATION } from "./worker_room.mjs";
 import { validBase64, validDeviceName, validMappingID, validRoomName, validSessionID, validText, validUint64 } from './worker_validation.mjs';
 import { WORKER_VERSION, modernMember } from "./software_version.mjs";
+import { cacheCapable, cacheOwner } from './worker_nat_cache.mjs';
 import { handlePanel, PanelSessions, PANEL_SESSION_NAME } from "./worker_panel.mjs";
 export { TurnBroker };
 const ROOM_PATH = "/ws";
@@ -94,8 +95,8 @@ function panelTransportPath(record) {
 // WebSocket attachment 只保存设备名，断开 WS 不代表设备连接已失效。
 // Hibernation 唤醒时构造函数会重新执行，内存里的 members/roomToken
 // 都会丢失，每个事件入口先 loadState() 从持久层重建。
-// attachment 只存设备名而不是整个成员数据：官方建议 attachment 只放小值和 key，
-// 大对象走 Storage API。
+// attachment 仅保留设备名、验证过的缓存公钥和限速等连接状态。
+// 完整成员数据留在 Storage API。
 export class Room {
   constructor(state, env = {}) {
     this.state = state;
@@ -402,16 +403,20 @@ export class Room {
       return;
     }
 
+    let owner;
     if (member.auth_mode === 'pake-cpace-v1') {
       const attachment = ws.deserializeAttachment() ?? {};
       if (!attachment.join_challenge || !message.join_proof) {
         const nonce = attachment.join_challenge ?? [...crypto.getRandomValues(new Uint8Array(32))].map(n => n.toString(16).padStart(2,'0')).join('');
         ws.serializeAttachment({ ...attachment, join_deadline: attachment.join_deadline ?? Date.now() + JOIN_TIMEOUT_MS, join_challenge: nonce });
-        send(ws, {type:'join_challenge', join_challenge:nonce});
+        const offer = this.ice.cache.ttl && cacheCapable(member.core_version);
+        send(ws, {type:'join_challenge', join_challenge:nonce,
+          ...(offer ? {worker_version:WORKER_VERSION, nat_cache:{ttl:this.ice.cache.ttl}} : {})});
         return;
       }
       try { await this.control.verifyJoin(member, message.join_proof, attachment.join_challenge); }
       catch { sendError(ws, 'invalid_join_proof', '入房挑战签名无效'); return; }
+      if (this.ice.cache.ttl) owner = await cacheOwner(member, message.nat_cache_claim, attachment.join_challenge);
     }
 
     if (modernMember(member)) {
@@ -474,7 +479,7 @@ export class Room {
     }
 
     await this.state.storage.put(memberKey(member.device_name), member);
-    ws.serializeAttachment({ device_name: member.device_name });
+    ws.serializeAttachment({ device_name: member.device_name, ...(owner ? {nat_owner:owner} : {}) });
     this.members.set(member.device_name, { ws, member });
     this.registered.set(member.device_name, { ws, member });
     this.control.rebuild();

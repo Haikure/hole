@@ -32,6 +32,15 @@ func conePoolPair(s *natPunchSession) bool {
 		conePoolEligible(s.remote) && natGroup(s.local) == "symmetric"
 }
 
+func conePoolPossible(s *natPunchSession) bool {
+	cone, other := s.local, s.remote
+	if natGroup(cone) != "cone" {
+		cone, other = other, cone
+	}
+	return (s.mode == "single" || s.mode == "pool") && natGroup(cone) == "cone" &&
+		cone.NoPAT == "suspected" && cone.PortPreservation == "preserved" && natGroup(other) == "symmetric"
+}
+
 func conePoolCandidates(model NATSnapshot, original string) []string {
 	var ips []string
 	seen := map[string]bool{original: true}

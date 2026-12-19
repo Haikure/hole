@@ -22,6 +22,7 @@ import (
 
 func actualWorkerFixture(t testing.TB, turnServers ...ICEServer) (string, func()) {
 	t.Helper()
+	t.Setenv("HOLE_NAT_CACHE_DIR", filepath.Join(t.TempDir(), "state"))
 	path, _ := filepath.Abs("../worker/worker_fixture.test.mjs")
 	command := exec.Command("node", path)
 	if len(turnServers) > 0 {

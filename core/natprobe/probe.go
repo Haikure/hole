@@ -37,6 +37,8 @@ type Snapshot struct {
 	LastMappingPort   int          `json:"last_mapping_port,omitempty"`
 	AllocationScope   string       `json:"allocation_scope,omitempty"`
 	IPEvidence        []IPEvidence `json:"ip_evidence,omitempty"`
+	SingleExit        IPEvidence   `json:"-"`
+	CacheUntil        int64        `json:"cache_until,omitempty"`
 	PortPreservation  string       `json:"port_preservation"`
 	NoPAT             string       `json:"no_pat"`
 	Samples           int          `json:"samples"`
@@ -48,9 +50,16 @@ type Snapshot struct {
 
 const Lifetime = 5 * time.Minute
 
+const MaxCacheLifetime = 6 * time.Hour
+
 func (s Snapshot) Current() Snapshot {
 	s.IPEvidence = append([]IPEvidence(nil), s.IPEvidence...)
-	if t, err := time.Parse(time.RFC3339Nano, s.ProbedAt); err == nil && time.Since(t) >= Lifetime {
+	t, err := time.Parse(time.RFC3339Nano, s.ProbedAt)
+	if s.CacheUntil != 0 {
+		if err != nil || t.After(time.Now()) || s.CacheUntil > t.Add(MaxCacheLifetime).UnixMilli() || time.Now().UnixMilli() >= s.CacheUntil {
+			s.Status = "expired"
+		}
+	} else if err == nil && time.Since(t) >= Lifetime {
 		s.Status = "expired"
 	}
 	return s
@@ -466,6 +475,11 @@ func Classify(local netip.AddrPort, samples []Sample, extra *Sample, filteringBe
 	}
 	if translated {
 		result.NoPAT = "not_detected"
+	}
+	if len(publicIPs) == 1 {
+		// A later calibration can reveal another exit. Preserve the original
+		// group without assigning a fixed public IP to a cone.
+		result.SingleExit = poolEvidence(publicIPs)[0]
 	}
 	if len(publicIPs) > 1 {
 		// An address pool can rotate IPs even for the same destination. Apply

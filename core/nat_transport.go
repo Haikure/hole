@@ -68,11 +68,15 @@ func (c *iceCoordinator) natConnectionEstablished() {
 	c.natMu.Unlock()
 }
 
-func (c *iceCoordinator) requestNATProbeForConnection() {
+func (c *iceCoordinator) requestNATProbeForConnection(readers ...*natProcessRun) {
 	c.natMu.Lock()
+	epoch := c.networkEpoch.Load()
 	snapshot := c.natSnapshot.Current()
+	if snapshot.Epoch != epoch {
+		snapshot = natUnknown()
+	}
 	needed := c.natConnected || snapshot.ProbedAt == "" || snapshot.Status == "expired"
-	if needed && c.natProbeRunning {
+	if needed && c.natProbeRunning && c.natProbeEpoch == epoch {
 		// The in-flight probe started this discovery cycle and will publish the
 		// fresh result that the connection attempt is waiting for.
 		c.natConnected = false
@@ -81,9 +85,19 @@ func (c *iceCoordinator) requestNATProbeForConnection() {
 	if needed {
 		c.natConnected = false
 		c.natSnapshot = natUnknown()
+		if !c.natProbeRequested || c.natProbeEpoch != epoch {
+			c.natProbeProcess, c.natProbeEpoch = &natProcessRecorder{}, epoch
+		}
 		c.natProbeRequested = true
 	}
+	discovery := c.natProbeProcess
+	if c.natProbeEpoch != epoch {
+		discovery = nil
+	}
 	c.natMu.Unlock()
+	for _, reader := range readers {
+		reader.sampling(discovery)
+	}
 	if needed {
 		select {
 		case c.natProbeWake <- struct{}{}:
@@ -94,6 +108,22 @@ func (c *iceCoordinator) requestNATProbeForConnection() {
 
 func natProbeDue(epoch, lastEpoch uint64, initialized, connected bool, next, now time.Time) bool {
 	return !initialized || epoch != lastEpoch || (!connected && now.After(next))
+}
+
+// A background classification can already own the allocator when ICE ends.
+// Yield to foreground prediction, including while it waits for the peer.
+func (c *iceCoordinator) prioritizeNATPunch() func() {
+	c.natMu.Lock()
+	c.natPunchUsers++
+	if c.natProbeRunning && c.natCancel != nil {
+		c.natCancel()
+	}
+	c.natMu.Unlock()
+	return func() {
+		c.natMu.Lock()
+		c.natPunchUsers--
+		c.natMu.Unlock()
+	}
 }
 
 func (c *iceCoordinator) monitorNAT() {
@@ -108,13 +138,17 @@ func (c *iceCoordinator) monitorNAT() {
 		c.natMu.Lock()
 		connected := c.natConnected
 		requested := c.natProbeRequested
-		c.natMu.Unlock()
-		if !cfg.ICE.RelayOnly && cfg.Transport.FixedEndpoint == nil && (requested || natProbeDue(epoch, lastEpoch, initialized, connected, next, time.Now())) {
+		due := !c.natDeferProbe && natProbeDue(epoch, lastEpoch, initialized, connected, next, time.Now())
+		if c.natPunchUsers == 0 && !cfg.ICE.RelayOnly && cfg.Transport.FixedEndpoint == nil && (requested || due) {
 			lastEpoch = epoch
 			initialized = true
 			next = time.Now().Add(nat.Lifetime)
 			ctx, cancel := context.WithCancel(c.ctx)
-			c.natMu.Lock()
+			process := c.natProbeProcess
+			if !requested || process == nil || c.natProbeEpoch != epoch {
+				process = &natProcessRecorder{}
+				c.natProbeProcess, c.natProbeEpoch = process, epoch
+			}
 			c.natProbeRequested = false
 			c.natProbeRunning = true
 			c.natCancel = cancel
@@ -124,16 +158,23 @@ func (c *iceCoordinator) monitorNAT() {
 				c.natSnapshot = NATSnapshot{Status: "probing", Type: "unknown", Predictability: "unknown", Epoch: epoch}
 			}
 			c.natMu.Unlock()
+			trace := process.begin(iceSignalMessage{TransportID: "nat-discovery", TransportGeneration: epoch, Phase: "nat"})
+			trace.record(NATPunchProcessEvent{Kind: "stage", Stage: "reservation", Title: "等待本机 NAT 分配时段以采样"})
 			// Queue before starting the probe budget. Do not consume mappings
 			// while another device pair is using its calibrated prediction.
 			release, lockErr := c.natAllocation.acquire(ctx)
 			if lockErr != nil {
+				trace.finish("cancelled", lockErr.Error())
 				cancel()
 				if c.ctx.Err() != nil {
 					return
 				}
 				c.natMu.Lock()
 				c.natProbeRunning = false
+				if epoch == c.networkEpoch.Load() && c.natSnapshot.ProbedAt == "" {
+					c.natSnapshot = nat.Unknown("NAT 探测已取消")
+					c.natSnapshot.Epoch = epoch
+				}
 				c.natMu.Unlock()
 				continue
 			}
@@ -141,11 +182,17 @@ func (c *iceCoordinator) monitorNAT() {
 			ctx = probeCtx
 			platform, err := c.pin(ctx)
 			if err == nil {
+				if source, ok := platform.(interface{ NATNetworkSnapshot() NetworkSnapshot }); ok {
+					trace.network(source.NATNetworkSnapshot())
+				}
 				if v, ok := platform.(interface{ NATIPv4Available() bool }); ok && !v.NATIPv4Available() {
+					s := natUnknown()
+					s.Status, s.Epoch, s.ProbedAt = "not_applicable", epoch, time.Now().UTC().Format(time.RFC3339Nano)
+					trace.models(0, "discovery", s, NATSnapshot{})
+					trace.finish(s.Status, "当前网络不支持 IPv4 NAT 采样")
 					c.natMu.Lock()
 					if epoch == c.networkEpoch.Load() {
-						c.natSnapshot = natUnknown()
-						c.natSnapshot.Status, c.natSnapshot.Epoch, c.natSnapshot.ProbedAt = "not_applicable", epoch, time.Now().UTC().Format(time.RFC3339Nano)
+						c.natSnapshot = s
 					}
 					c.natMu.Unlock()
 					stopProbe()
@@ -163,28 +210,24 @@ func (c *iceCoordinator) monitorNAT() {
 				}
 			}
 			if err == nil {
-				process := &natProcessRecorder{}
-				trace := process.begin(iceSignalMessage{TransportID: "nat-discovery", TransportGeneration: epoch, Phase: "nat"})
-				if source, ok := platform.(interface{ NATNetworkSnapshot() NetworkSnapshot }); ok {
-					trace.network(source.NATNetworkSnapshot())
-				}
-				c.natMu.Lock()
-				if epoch == c.networkEpoch.Load() {
-					c.natProbeProcess, c.natProbeEpoch = process, epoch
-				}
-				c.natMu.Unlock()
 				s := probeNATWithRetriesObserved(ctx, platform, natURLs(cfg.ICE), trace, 0)
-				trace.models(0, "discovery", s, NATSnapshot{})
-				trace.finish(s.Status, s.Reason)
 				s.Epoch = epoch
 				if source, ok := platform.(interface{ NATNetworkIdentity() string }); ok {
 					s.Network = source.NATNetworkIdentity()
 				}
+				trace.models(0, "discovery", s, NATSnapshot{})
+				if ctx.Err() != nil {
+					trace.finish("cancelled", ctx.Err().Error())
+				} else {
+					trace.finish(s.Status, s.Reason)
+				}
 				c.natMu.Lock()
-				if epoch == c.networkEpoch.Load() {
+				if epoch == c.networkEpoch.Load() && ctx.Err() == nil {
 					c.natSnapshot = s
 				}
 				c.natMu.Unlock()
+			} else {
+				trace.finish("failed", err.Error())
 			}
 			stopProbe()
 			release()
@@ -196,11 +239,9 @@ func (c *iceCoordinator) monitorNAT() {
 				c.natSnapshot = nat.Unknown("NAT 探测未取得足够证据")
 				c.natSnapshot.Epoch = epoch
 			}
-			c.natMu.Unlock()
-			c.natMu.Lock()
 			c.natProbeRunning = false
-			c.natMu.Unlock()
 		}
+		c.natMu.Unlock()
 		select {
 		case <-c.ctx.Done():
 			return

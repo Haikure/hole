@@ -8,6 +8,8 @@ preview_urls = false
 [vars]
 # 可使用多级路径；设为 "off" 关闭面板。
 PANEL_PATH = "/panel"
+# 成功打洞模型从采样起的最大保留秒数，0 禁用，上限 21600（6 小时）。
+NAT_CACHE_TTL_SECONDS = "1800"
 
 [observability]
 enabled = true

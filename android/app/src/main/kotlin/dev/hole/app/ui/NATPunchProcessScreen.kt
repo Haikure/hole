@@ -1032,6 +1032,7 @@ private fun processMode(value: String) = when (value) {
 private fun processRunState(value: String) = when (value) { "running" -> "进行中"; "connected" -> "已连接"; "complete" -> "采样完成"; "failed" -> "已结束"; "cancelled" -> "已取消"; "insufficient" -> "信息不足"; else -> "准备中" }
 private fun processStage(value: String) = when (value) {
     "preparing" -> "准备连接"; "waiting_nat" -> "等待 NAT 采样"; "nat_sampling" -> "映射与过滤采样"; "strategy" -> "选定打洞策略"
+    "cache_hit" -> "复用有效 NAT 模型"; "cache_miss" -> "没有匹配的 NAT 模型"
     "reservation" -> "预约打洞时段"; "model", "model_refresh" -> "交换分配模型"; "dns" -> "解析 STUN"; "binding" -> "绑定业务端口"
     "calibration_wait" -> "等待同步校准"; "calibration" -> "校准公网映射"; "coordination" -> "校验双方计划"; "udp" -> "UDP 端口探测"
     "quic" -> "QUIC 握手"; "mux" -> "身份与通道协商"; "connected" -> "业务通道就绪"; "ice" -> "ICE 候选检查"
@@ -1047,7 +1048,7 @@ private fun processStageIcon(value: String): ImageVector = when (value) {
     "nat_classify" -> Icons.Default.AccountTree
     "binding" -> Icons.Default.Hub
     "reservation", "calibration_wait", "waiting_nat" -> Icons.Default.HourglassEmpty
-    "model", "model_refresh", "strategy" -> Icons.Default.AccountTree
+    "model", "model_refresh", "strategy", "cache_hit", "cache_miss" -> Icons.Default.AccountTree
     "udp" -> Icons.Default.SwapHoriz
     "quic", "mux" -> Icons.Default.Shield
     "connected" -> Icons.Default.CheckCircle

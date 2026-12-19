@@ -38,9 +38,12 @@ wrangler deploy
 | Worker secret `PASSWORD` | 对应客户端 `server.password` |
 | 客户端 `room.password` | 客户端之间的 PAKE 密码，不上传 Worker |
 | Worker 变量 `PANEL_PATH` | 面板入口，默认 `/panel`；`off` 关闭 |
+| Worker 变量 `NAT_CACHE_TTL_SECONDS` | 成功直连模型有效秒数，默认 1800，最大 21600（6 小时）。设为 0 或填入无效值时关闭 |
 | `TURN_KEY_ID` / `TURN_KEY_API_TOKEN` | 仅保存在 Worker，客户端获取短期凭据 |
 
 客户端构建不会部署 Worker。
+
+[成功直连模型缓存](PROTOCOL.md#成功直连模型缓存) 使用现有 SQLite Room 的同步存储和清理闹钟，无需增加绑定。Worker 和双方核心均需达到 `1.1.2`。有效期从采样时刻计算，缩短设置会限制已有条目，调长设置不会为已有条目续期。普通 ICE 成功时不读取模型。
 
 ## 房间面板
 

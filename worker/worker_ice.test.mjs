@@ -9,6 +9,7 @@ import { TurnBroker, ICE_PROFILE, FIXED_PROFILE, RELAY_POLICY, negotiateProfile,
 import {HOLE_VERSION,deviceRelayPlan,validNATPlan,validPunch} from './worker_ice.mjs';
 import { roomSigningBytes } from './worker_room.mjs';
 import { WORKER_VERSION } from './software_version.mjs';
+import { NATCache, cacheTTL, cacheOwner } from './worker_nat_cache.mjs';
 
 test('device platforms reach signed room state, transport notices and panel icons across hibernation', async()=>{
  const f=await modernFixture(),page=panelGraphFixture();
@@ -1431,6 +1432,7 @@ function fixture(){
  const values=new Map(),sockets=[];
  let alarm=null;const counts={puts:0,lists:0,alarms:0};
  const storage={async get(k){return structuredClone(values.get(k))},async put(k,v){counts.puts++;values.set(k,structuredClone(v))},async delete(keys){for(const k of Array.isArray(keys)?keys:[keys])values.delete(k)},async list({prefix='' }={}){counts.lists++;return new Map([...values].filter(([k])=>k.startsWith(prefix)).map(([k,v])=>[k,structuredClone(v)]))},async transaction(fn){return fn(storage)},async setAlarm(at){counts.alarms++;alarm=at},async getAlarm(){return alarm},async deleteAlarm(){alarm=null}};
+ storage.kv={get:k=>structuredClone(values.get(k)),put:(k,v)=>values.set(k,structuredClone(v)),delete:k=>values.delete(k)};
  const state={storage,id:{toString:()=> 'fixture-room'},getWebSockets:()=>sockets.filter(s=>!s.closed)};
  function socket(){const s={attachment:null,closed:false,messages:[],serializeAttachment(v){this.attachment=structuredClone(v)},deserializeAttachment(){return structuredClone(this.attachment)},send(v){this.messages.push(JSON.parse(v))},close(){this.closed=true}};sockets.push(s);return s}
  return{values,state,socket,counts};
@@ -2224,6 +2226,116 @@ test('PAKE joins prove socket ownership and reject online name collisions',async
  await f.joinPake(replacement,member,restored);
  assert.equal(restored.registered.get('alpha').ws,replacement);
  assert.equal(original.closed,true);
+});
+
+test('NAT cache requires socket ownership and bilateral prediction success, then expires without renewal',async()=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket();
+ const caps={core_version:'1.1.2',punch_version:'nat-punch-v1',punch_schedule:'ordered-v1',direct_order:'ice-first-v1',
+  punch_calibration:'barrier-v1',punch_cone_pool:'retained-v1',punch_start:'worker-rtt-v1'};
+ const alpha=await f.pakeJoin({...modernJoin('alpha',['one']),...caps});
+ const beta=await f.pakeJoin({...modernJoin('beta',[],['one']),...caps});
+ const send=(ws,msg)=>f.r.webSocketMessage(ws,JSON.stringify(msg));
+ await send(a,alpha);
+ const challenge=a.messages.at(-1),nonce=challenge.join_challenge;
+ assert.equal(challenge.nat_cache.ttl,1800);
+ assert.equal(cacheTTL({NAT_CACHE_TTL_SECONDS:'0'}),0);
+ assert.equal(cacheTTL({NAT_CACHE_TTL_SECONDS:'999999'}),21600);
+ const keys=await webcrypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const key=Buffer.from(await webcrypto.subtle.exportKey('raw',keys.publicKey)).toString('base64');
+ const signed=['hole-nat-cache-v1',nonce,btoa('fixture'),alpha.device_name,alpha.runtime_id,alpha.cert_fingerprint,alpha.declaration.id].join('\n');
+ const claim={key,signature:Buffer.from(await webcrypto.subtle.sign('Ed25519',keys.privateKey,Buffer.from(signed))).toString('base64')};
+ assert.equal(await cacheOwner(alpha,claim,'0'.repeat(64)),undefined);
+ assert.equal(await cacheOwner({...alpha,device_name:'other'},claim,nonce),undefined);
+ await send(a,{...alpha,join_proof:await f.joinProof(alpha,nonce),nat_cache_claim:claim});
+ await f.joinPake(b,{...beta,nat_cache_claim:claim});
+ assert.equal(a.deserializeAttachment().nat_owner,key);
+ assert.equal(b.deserializeAttachment().nat_owner,undefined);
+ assert.equal(JSON.stringify(f.values.get('member:alpha')).includes(key),false);
+ const r=[...f.r.ice.records.values()].find(r=>r.mappings.length);
+ assert.equal(f.r.ice.cache.notice(r,a),undefined);
+ await send(a,{type:'transport_restart',transport_id:r.id,expected_generation:r.generation,phase:'relay_udp',reason:'ice_failed'});
+ const cache=f.r.ice.cache;
+ assert.deepEqual(cache.notice(r,a),{ttl:1800});
+ assert.equal(cache.notice({...r,core_versions:['1.1.2','1.1.1']},a),undefined);
+ // Exercise the actual fourth-round gate with only one exit in the old model.
+ const sampled=Date.now()-420000;
+ const snapshot={status:'complete',type:'port_restricted_cone',mapping_behavior:'endpoint_independent',predictability:'stable',
+  no_pat:'suspected',port_preservation:'preserved',samples:4,probed_at:new Date(sampled).toISOString(),cache_until:sampled+1800000,public_ip:'198.51.100.1'};
+ const sym={...snapshot,type:'symmetric',mapping_behavior:'endpoint_dependent',predictability:'incremental',public_ip:'203.0.113.1'};
+ const original={ip:'198.51.100.2',port:40000,target:40000,width:1,sockets:1};
+ for(const name of ['alpha','beta']) {
+  const list=[{kind:'offer',model_reuse:true,snapshot:name==='alpha'?snapshot:sym},{kind:name==='alpha'?'reserve':'reserved'}];
+  for(let round=1;round<=3;round++) {
+   list.push({kind:'calibrated',result:'ok',mode:'single',round,trial:1,plan:name==='alpha'?original:{...original,ip:sym.public_ip}});
+   if(name==='alpha')list.push({kind:'go',round,trial:1});
+   list.push({kind:'failed',round,result:'unreachable'});
+  }
+  r.ice[name]={punch:list,candidates:[]};
+ }
+ const path={transport_id:r.id,transport_generation:r.generation};
+ const selection={kind:'pool_select',mode:'single',round:4,plan:{...original,ip:snapshot.public_ip}};
+ await send(a,{...path,type:'nat_punch',to_peer_id:'beta',punch:selection,
+  peer_proof:{session:'f'.repeat(32),sequence:'1',body:'YQ==',mac:Buffer.alloc(32).toString('base64')}});
+ assert.deepEqual(b.messages.at(-1).punch,selection);
+ for(const name of ['alpha','beta']) r.ice[name].punch.push({kind:'calibrated',result:'ok',round:4,trial:1,mode:'single',plan:selection.plan});
+ r.ice.alpha.punch.push({kind:'go',round:4,trial:1});
+ const report={...path,type:'transport_established',path_type:'direct'};
+ const win={round:4,trial:1,sealed:Buffer.alloc(300,7).toString('base64')};
+ await send(a,{...report,punch_success:win});
+ await send(b,report);
+ assert.equal(cache.notice(r,a).sealed,undefined);
+ await send(b,{...report,punch_success:{...win,trial:2}});
+ assert.equal(cache.notice(r,a).sealed,undefined);
+ await send(b,{...report,punch_success:win});
+ const notice=cache.notice(r,a);
+ assert.equal(notice.sealed,win.sealed);
+ assert.equal(notice.expires_at,snapshot.cache_until);
+ assert.equal(cache.notice(r,b).sealed,undefined);
+ for (const socket of [a,b]) await send(socket,{...report,punch_success:win});
+ assert.deepEqual(cache.notice(r,a),notice);
+ const restored=f.newRoom();
+ await restored.loadState();
+ assert.deepEqual(restored.ice.cache.notice(r,a),notice);
+ const shortened=new Room(f.state,{NAT_CACHE_TTL_SECONDS:'60'});
+ assert.equal(shortened.ice.cache.notice(r,a).sealed,undefined);
+ assert.equal(f.values.has('nat-cache:'+key),false);
+});
+
+test('NAT cache stores fresh sampling after the issued revision expires',t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const f=fixture(),a=f.socket(),b=f.socket(),key=Buffer.alloc(32,1).toString('base64');
+ const sampled=now,ttl=1800,sealed=Buffer.alloc(300,7).toString('base64');
+ a.serializeAttachment({nat_owner:key});
+ f.values.set('nat-cache-index',[[key,{revision:'previous',sampled:now-ttl*1000+1000,until:now+1000}]]);
+ f.values.set('nat-cache:'+key,Buffer.alloc(300,3).toString('base64'));
+ const cache=new NATCache(f.state.storage,{});
+ const snapshot={status:'complete',type:'symmetric',mapping_behavior:'endpoint_dependent',predictability:'incremental',
+  samples:4,probed_at:new Date(sampled).toISOString()};
+ const record={a:'alpha',b:'beta',generation:'2',phase:'direct',direct_stage:'punch',local_management:true,
+  punch_start:'worker-rtt-v1',punch_calibration:'barrier-v1',punch_schedule:'ordered-v1',core_versions:['1.1.2','1.1.2'],
+  runtime:['runtime-a','runtime-b'],epochs:['1','1'],established:{},ice:{}};
+ for(const name of ['alpha','beta']) record.ice[name]={punch:[{kind:'offer',snapshot},
+  {kind:'calibrated',result:'ok',round:1,trial:1},...(name==='alpha'?[{kind:'go',round:1,trial:1}]:[])]};
+ const issued=cache.notice(record,a);
+ assert.equal(issued.revision,'previous');
+ const members=['alpha','beta'].map((name,i)=>({device_name:name,auth_mode:'pake-cpace-v1',runtime_id:record.runtime[i],transport_epoch:record.epochs[i]}));
+ const win={round:1,trial:1,revision:issued.revision,sealed};
+ const report={path_type:'direct',punch_success:win},peerReport={path_type:'direct',punch_success:{round:1,trial:1}};
+ const model=list=>list.find(p=>p.kind==='offer').snapshot;
+ record.established.alpha={generation:record.generation,path_type:'direct'};
+ assert.equal(cache.confirm(record,members[0],a,report,model),false);
+ now+=2000;
+ record.established.beta={generation:record.generation,path_type:'direct'};
+ assert.equal(cache.confirm(record,members[1],b,peerReport,model),true);
+ const saved=cache.notice(record,a);
+ assert.equal(saved.sealed,sealed);
+ assert.equal(saved.expires_at,sampled+ttl*1000);
+ assert.notEqual(saved.revision,issued.revision);
+ assert.deepEqual(new NATCache(f.state.storage,{}).notice(record,a),saved);
+ // A delayed report still cannot overwrite the live replacement revision.
+ assert.equal(cache.confirm(record,members[0],a,report,model),false);
+ assert.equal(cache.confirm(record,members[1],b,peerReport,model),false);
+ assert.deepEqual(cache.notice(record,a),saved);
 });
 
 test('PAKE signal cache rejects oversized proofs atomically and replaces NAT snapshots',async t=>{

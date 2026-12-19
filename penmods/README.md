@@ -15,6 +15,8 @@
 
 重启 `YoudaoDictPen` 后打开插件。升级时保留设备上的 `config.json`，同时更新 `hole-core`、`libhole_plugin.so` 和 QML 资源。
 
+[NAT 模型缓存](../docs/PROTOCOL.md#成功直连模型缓存)的认领种子保存在 `/userdisk/PenMods/plugins/hole_plugin/.state/nat-cache.key`。`.state` 目录会在首次启动时创建；该目录无法私有写入时使用临时种子。迁移配置时请勿复制密钥。
+
 配置保存于插件目录的 `config.json`，包含明文凭据。配置备份时应一并保存该文件。
 
 ## 使用

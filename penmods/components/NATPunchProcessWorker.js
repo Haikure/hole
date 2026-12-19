@@ -31,6 +31,7 @@ function phase(value) { return {ice: "ICE", direct: "ICE", punch: "预测打洞"
 function state(value) { return {running: "进行中", connected: "已连接", complete: "采样完成", failed: "已结束", cancelled: "已取消", insufficient: "信息不足"}[value] || "准备中" }
 function stage(value) {
     return {preparing: "准备连接", waiting_nat: "等待 NAT 采样", strategy: "选择打洞策略", reservation: "预约打洞时段", model: "交换 NAT 模型", model_refresh: "刷新分配模型",
+        cache_hit: "复用有效 NAT 模型", cache_miss: "没有匹配的 NAT 模型",
         dns: "解析 STUN", binding: "预绑定业务 socket", calibration_wait: "同步校准准备", calibration: "校准公网映射", coordination: "校验双方计划", udp: "UDP 端口探测",
         quic: "QUIC 握手", mux: "身份与通道协商", connected: "业务通道就绪", ice: "ICE 候选检查", nat_sampling: "映射与过滤采样", nat_base: "同 socket 映射采样",
         nat_extra: "新 socket 分配验证", nat_classify: "汇总分类证据", nat_filter_base: "建立过滤基准", nat_filter_ip_port: "变更响应 IP 与端口", nat_filter_port: "变更响应端口",

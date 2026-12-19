@@ -160,6 +160,14 @@ func (p *icePeer) calibrateNATPunch(ctx context.Context, a *iceAttempt, s *natPu
 		} else {
 			diagnostic.MappedAddress = sample.Mapped.String()
 			plan, err = makeNATPunchPlan(sample.Mapped, s.local, s.mode, len(sockets), s.config.ScanWidth)
+			if a.cache != nil {
+				a.cache.rememberExit(sample.Mapped.Addr().String())
+				if s.local.CacheUntil != 0 && s.local.NoPAT == "suspected" && natGroup(s.local) == "cone" {
+					if addr, ok := calibrator.LocalAddr().(*net.UDPAddr); ok && addr.Port != int(sample.Mapped.Port()) {
+						plan, err = nil, errNATPunchModel
+					}
+				}
+			}
 			if err != nil {
 				lastErr, result = err, "exhausted"
 				if errors.Is(err, errNATPunchModel) {
@@ -202,6 +210,15 @@ func (p *icePeer) calibrateNATPunch(ctx context.Context, a *iceAttempt, s *natPu
 			}
 			if peerResult != "ok" && peerResult != "retry" && peerResult != "refresh" && peerResult != "exhausted" {
 				return nil, errors.New("invalid peer calibration result")
+			}
+			if a.cache != nil {
+				if result == "ok" && !retained {
+					observeCalibration(&s.local, plan)
+				}
+				if peerResult == "ok" && (round <= 3 || natGroup(s.remote) != "cone") {
+					observeCalibration(&s.remote, remotePlan)
+				}
+				a.process.models(round, s.mode, s.local, s.remote)
 			}
 		}
 		if result == "refresh" {

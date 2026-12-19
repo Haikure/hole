@@ -22,6 +22,9 @@ type iceSignalMessage struct {
 	authRetry            bool
 	JoinChallenge        string            `json:"join_challenge,omitempty"`
 	JoinProof            *roomFrame        `json:"join_proof,omitempty"`
+	NATCacheClaim        *natCacheClaim    `json:"nat_cache_claim,omitempty"`
+	NATCache             *natCacheNotice   `json:"nat_cache,omitempty"`
+	PunchSuccess         *natPunchSuccess  `json:"punch_success,omitempty"`
 	PeerAuth             *peerAuthMessage  `json:"peer_auth,omitempty"`
 	PeerProof            *peerSignalProof  `json:"peer_proof,omitempty"`
 	Declaration          *roomFrame        `json:"declaration,omitempty"`

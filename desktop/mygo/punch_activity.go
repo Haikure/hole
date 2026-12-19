@@ -221,6 +221,7 @@ func punchPhase(phase string) string {
 func punchStage(stage string) string {
 	return valueOr(map[string]string{
 		"preparing": "准备连接", "waiting_nat": "等待 NAT 采样", "nat_sampling": "映射与过滤采样", "strategy": "选定打洞策略",
+		"cache_hit": "复用有效 NAT 模型", "cache_miss": "没有匹配的 NAT 模型",
 		"reservation": "预约打洞时段", "model": "交换分配模型", "model_refresh": "交换分配模型", "dns": "解析 STUN", "binding": "绑定业务端口",
 		"calibration_wait": "等待同步校准", "calibration": "校准公网映射", "coordination": "校验双方计划", "udp": "UDP 端口探测",
 		"quic": "QUIC 握手", "mux": "身份与通道协商", "connected": "业务通道就绪", "ice": "ICE 候选检查",

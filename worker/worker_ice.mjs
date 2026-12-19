@@ -1,4 +1,5 @@
 import { WORKER_VERSION, modernMember, versionAtLeast } from './software_version.mjs';
+import { MAX_NAT_CACHE_TTL_SECONDS, NATCache } from './worker_nat_cache.mjs';
 import { validBase64, validDeviceName, validRoomName, validSessionID, validUint64 as decimal } from './worker_validation.mjs';
 import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
 const encoder = new TextEncoder();
@@ -52,16 +53,28 @@ const reusePunchModels=both=>both.every(list=>list.some(v=>v.kind==='offer' && v
 function punchModel(list,round) {
   return list.filter(v=>v.kind==='model' && v.round<=round).sort((a,b)=>b.round-a.round)[0]?.snapshot ?? list.find(v=>v.kind==='offer')?.snapshot;
 }
-function conePoolState(both, round) {
+function conePoolState(both, round, collectExits) {
   if (both.some(list=>list.some(v=>v.kind==='abort'))) return null;
   for(let r=1;r<round;r++) {
     if (!both.every(list=>list.some(v=>v.kind==='failed' && v.round===r && v.result==='unreachable')) ||
         !both.some(list=>list.some(v=>v.kind==='go' && v.round===r))) return null;
   }
-  const models=both.map(list=>punchModel(list,3));
+  const models=both.map(list=>{
+    const model=punchModel(list,3);
+    if (!collectExits || model?.mapping_behavior!=='endpoint_independent') return model;
+    let exits=model.ip_evidence ?? (model.public_ip ? [{ip:model.public_ip,ports:1,trend:'unknown'}] : []);
+    for (const p of list) {
+      if (p.kind!=='calibrated' || p.result!=='ok' || p.round>3) continue;
+      const ip=p.plan.ip;
+      const entry=exits.find(e=>e.ip===ip) ?? {ip,ports:1,trend:'unknown'};
+      exits=[entry,...exits.filter(e=>e.ip!==ip).slice(0,23)];
+    }
+    return {...model,ip_evidence:exits};
+  });
   const eligible=s=>s?.status==='complete' && s.mapping_behavior==='endpoint_independent' && s.no_pat==='suspected' && s.port_preservation==='preserved' &&
     s.ip_evidence?.length>=2 && s.ip_evidence.every(e=>e.ports===1 && ['stable','unknown'].includes(e.trend)) &&
-    (!s.probed_at || Number.isFinite(Date.parse(s.probed_at)) && Date.now()-Date.parse(s.probed_at)<300_000);
+    (collectExits && s.cache_until ? Date.now()<s.cache_until :
+      !s.probed_at || Number.isFinite(Date.parse(s.probed_at)) && Date.now()-Date.parse(s.probed_at)<300_000);
   const cone=models.findIndex(eligible), symmetric=models[1-cone];
   if (cone<0 || symmetric?.status!=='complete' || symmetric.type!=='symmetric' || symmetric.mapping_behavior!=='endpoint_dependent') return null;
   const go=both.flat().find(v=>v.kind==='go' && v.round===3);
@@ -99,6 +112,8 @@ export function validNATPlan(plan) {
     (s.port_step===undefined || integer(s.port_step,0,65535)) &&
     (s.last_mapping_port===undefined || integer(s.last_mapping_port,1,65535)) &&
     (s.public_ip===undefined || ipv4(s.public_ip)) &&
+    (s.cache_until===undefined || integer(s.cache_until,1,Number.MAX_SAFE_INTEGER) &&
+      typeof s.probed_at==='string' && s.cache_until>Date.parse(s.probed_at) && s.cache_until<=Date.parse(s.probed_at)+MAX_NAT_CACHE_TTL_SECONDS*1000) &&
     (s.allocation_scope===undefined || ['unknown','same_socket','cross_socket'].includes(s.allocation_scope)) &&
     (s.reason===undefined || typeof s.reason==='string' && s.reason.length<=256) &&
     plan.addresses.every(a=>typeof a==='string' && /^(?:\d{1,3}\.){3}\d{1,3}:[1-9]\d{0,4}$/.test(a) && a.split(':')[0].split('.').every(p=>Number(p)<=255) && Number(a.split(':')[1])<=65535);
@@ -265,6 +280,7 @@ export function negotiateProfile(left, right) {
 export class RoomICE {
   constructor(room, state, env = {}) {
     this.room = room; this.state = state; this.env = env;
+    this.cache = new NATCache(state.storage, env);
     this.records = new Map(); this.loaded = false; this.roomName = "";
   }
   async init() {
@@ -299,7 +315,7 @@ export class RoomICE {
     return parent.generation_cursor=String(latest+1n);
   }
   async scheduleCleanup() {
-    let next = this.room.pendingJoinDeadline();
+    let next = this.cache.deadline(this.room.pendingJoinDeadline());
     for (const record of this.records.values()) {
       if (!record.online && Number.isFinite(record.expires_at)) next = next === null ? record.expires_at : Math.min(next, record.expires_at);
     }
@@ -322,6 +338,7 @@ export class RoomICE {
     if (changed) await this.scheduleCleanup();
   }
   async expireOffline() {
+    this.cache.prune();
     const now = Date.now();
     for (const [key, record] of this.records) {
       if (!record.online && record.expires_at <= now) { this.records.delete(key); await this.state.storage.delete(`transport:${record.id}`); }
@@ -589,6 +606,8 @@ export class RoomICE {
     }
     const own = this.member(name); if (!own) return;
     const ready=this.ready(record,name);
+    const notice=this.cache.notice(record,own.ws);
+    if (notice) ready.nat_cache=notice;
     if(record.upgrade?.bootstrap) {
       ready.parallel_relay=this.ready(activeRecord(record),name);
       if (own.member.auth_mode === 'pake-cpace-v1') {
@@ -911,7 +930,9 @@ export class RoomICE {
       if (['direct','fixed','relay','hole','peer_relay'].includes(message.path_type)) {
         record.established??={};
         record.established[name]={generation:record.generation,path_type:message.path_type};
+        const cached = this.cache.confirm(record,member,ws,message,punchModel);
         await this.persist(record);
+        if (cached) await this.scheduleCleanup();
       }
       record.direct_failures=0;
       if (record.retry || record.retry_after_ms) { record.retry = 0; record.retry_after_ms = 0; await this.persist(record); }
@@ -958,17 +979,21 @@ export class RoomICE {
       if(cached.punch.length>=(record.punch_start?112:record.punch_cone_pool?80:record.punch_calibration?40:record.punch_schedule?20:12)) return rejectCalibration('本代次协调消息达到上限');
       const other=record.ice[peerName]?.punch??[];
       const both=[cached.punch,other];
+      const cacheEnabled=this.cache.enabled(record);
+      if (p.snapshot?.cache_until!==undefined && (!cacheEnabled || p.kind!=='offer' ||
+          p.snapshot.cache_until>Date.parse(p.snapshot.probed_at)+this.cache.ttl*1000)) return true;
       const modelReuse=record.punch_calibration===PUNCH_CALIBRATION && record.punch_schedule===PUNCH_SCHEDULE && reusePunchModels(both);
       const refreshModels=modelReuse && both.some(list=>list.some(v=>v.kind==='failed' && v.round===p.round-1 && v.result==='refresh'));
+      const refreshAtStart=cacheEnabled && p.round===1 && both.some(list=>list.some(v=>v.kind==='offer' && v.snapshot.cache_until));
       if (p.kind==='failed' && p.result==='refresh' && !modelReuse) return true;
       if (modelReuse && (starting || ['model','calibrate','calibrated','ready','go'].includes(p.kind))) {
         if (p.round>1 && !both.every(list=>list.some(v=>v.kind==='failed' && v.round===p.round-1))) return rejectCalibration('双方上一轮尚未结束');
-        if (p.kind==='model' && !refreshModels) return true;
+        if (p.kind==='model' && !refreshModels && !refreshAtStart) return true;
       }
       let pool;
       if (p.round>3) {
         if (record.punch_cone_pool!==PUNCH_CONE_POOL || !starting && !['pool_select','calibrate','calibrated','go','failed'].includes(p.kind)) return true;
-        pool=conePoolState(both,p.round);
+        pool=conePoolState(both,p.round,cacheEnabled);
         if (!pool || p.mode!==undefined && p.mode!==pool.mode) return rejectCalibration('换 IP 条件或双方模式不一致');
         if (p.kind==='pool_select') {
           if (pool.cone!==0 || p.plan.ip===pool.original.ip || !pool.model.ip_evidence.some(e=>e.ip===p.plan.ip) ||

@@ -19,6 +19,10 @@ import (
 )
 
 type iceAttempt struct {
+	networkEpoch    uint64
+	stunExits       []natExit
+	cache           *punchCache
+	punchSuccess    *natPunchSuccess
 	directExhausted bool
 	punchBuffered   []natPunchSignal // owned by the attempt's signaling reader
 	ctx             context.Context
@@ -28,6 +32,7 @@ type iceAttempt struct {
 	failed          chan error
 	diagnostics     *iceDiagnostics
 	process         *natProcessRun
+	discovery       *natProcessRecorder // foreground sampling belongs to this attempt
 	incoming        chan *fixedIncoming
 	fixedClaimed    bool // protected by icePeer.mu
 	upgradeCommit   chan struct{}
@@ -70,6 +75,8 @@ func (t *liveICETransport) close() {
 }
 
 type icePeer struct {
+	iceExits            []natExit
+	iceEpoch            uint64
 	process             natProcessRecorder
 	natPublished        string
 	natPublishedAt      time.Time
@@ -251,11 +258,18 @@ func (p *icePeer) update(m iceSignalMessage) {
 	}
 	need := !same && !p.closed && !m.RoomControl && !m.UpgradeIdle
 	if need {
+		epoch := p.coordinator.networkEpoch.Load()
 		if p.pending != nil {
 			p.pending.cancel()
 		}
 		ctx, cancel := context.WithCancel(p.ctx)
 		a := &iceAttempt{ctx: ctx, cancel: cancel, ready: m, events: make(chan iceSignalMessage, maxICECandidates+4), failed: make(chan error, 1), incoming: make(chan *fixedIncoming, 1)}
+		a.networkEpoch = epoch
+		if m.DirectStage == "punch" && old.DirectStage == "ice" && p.iceEpoch == epoch &&
+			!identityChanged && m.TransportID == old.TransportID {
+			a.stunExits = p.iceExits
+		}
+		p.iceExits, p.iceEpoch = nil, epoch
 		if m.UpgradeProbe {
 			a.upgradeCommit = make(chan struct{})
 		}
@@ -791,7 +805,9 @@ func (p *icePeer) attempt(a *iceAttempt) {
 	if source, ok := platform.(interface{ NATNetworkSnapshot() NetworkSnapshot }); ok {
 		a.process.network(source.NATNetworkSnapshot())
 	}
-	a.process.sampling(p.coordinator.localNATProcess())
+	if !a.ready.cacheEnabled() {
+		a.process.sampling(p.coordinator.localNATProcess())
+	}
 	var punch *natPunchSession
 	if a.ready.Phase == "direct" && a.ready.PunchVersion == natPunchVersion && a.ready.DirectOrder != directOrderICEFirst {
 		// Keep ICE first even when the Worker cannot coordinate fallback.
@@ -802,21 +818,28 @@ func (p *icePeer) attempt(a *iceAttempt) {
 		}
 	}
 	if a.ready.Phase == "direct" && a.ready.PunchVersion == natPunchVersion && a.ready.DirectOrder == directOrderICEFirst && a.ready.DirectStage == "punch" {
+		resume := func() {}
+		if a.ready.cacheEnabled() {
+			resume = p.coordinator.prioritizeNATPunch()
+		}
 		punch, err = p.prepareNATPunch(a, platform, cfg)
 		if err != nil {
+			resume()
 			p.failed(a, err)
 			return
 		}
-		if punch != nil && (punch.mode == "ice" || punch.mode == "ordinary") {
+		if punch != nil && (punch.mode == "ice" && !punch.refreshAtStart || punch.mode == "ordinary") {
+			resume()
 			a.directExhausted = true
 			p.failed(a, fmt.Errorf("NAT evidence insufficient or prediction unsupported: local=%s/%s samples=%d (%s); peer=%s/%s samples=%d (%s)",
 				punch.local.Status, punch.local.Type, punch.local.Samples, punch.local.Reason,
 				punch.remote.Status, punch.remote.Type, punch.remote.Samples, punch.remote.Reason))
 			return
 		}
-		if punch != nil && punch.mode != "ice" && punch.mode != "cone" && punch.mode != "ordinary" {
+		if punch != nil && punch.mode != "cone" {
 			started := time.Now()
 			live, e := p.predictNATPunch(a, platform, cfg, punch)
+			resume()
 			if e == nil {
 				owned = true
 				p.serveICETransport(a, live, started)
@@ -830,6 +853,7 @@ func (p *icePeer) attempt(a *iceAttempt) {
 			p.failed(a, e)
 			return
 		}
+		resume()
 	}
 	network, err := newICENetwork(a.ctx, platform)
 	if err != nil {
@@ -1009,6 +1033,19 @@ func (p *icePeer) attempt(a *iceAttempt) {
 		}
 	}
 	_ = agent.OnCandidate(func(candidate ice.Candidate) {
+		// The port mapper below also synthesizes srflx candidates. Only the
+		// agent's own IPv4 STUN observations can identify an Internet exit.
+		if candidate != nil && a.ready.DirectStage == "ice" && candidate.Type() == ice.CandidateTypeServerReflexive && candidate.NetworkType() == ice.NetworkTypeUDP4 {
+			exit := natExit{ip: candidate.Address()}
+			if related := candidate.RelatedAddress(); related != nil {
+				exit.local = related.Address
+			}
+			p.mu.Lock()
+			if p.pending == a && len(p.iceExits) < maxICECandidates {
+				p.iceExits = append(p.iceExits, exit)
+			}
+			p.mu.Unlock()
+		}
 		publishCandidate(candidate)
 		if mapper != nil {
 			if mapped := mapper.candidate(candidate); mapped != nil {
@@ -1383,6 +1420,14 @@ func (p *icePeer) serveICETransport(a *iceAttempt, live *liveICETransport, start
 	p.upgradeFailures = 0
 	p.nextUpgrade = time.Now().Add(upgradeInitialDelay)
 	p.mu.Unlock()
+	if a.cache == nil && live.pathType == "direct" && a.ready.Profile == ProfileICE {
+		p.coordinator.natMu.Lock()
+		needed := (p.coordinator.natDeferProbe && p.coordinator.natSnapshot.ProbedAt == "") || p.coordinator.natProbeRunning || p.coordinator.natProbeRequested
+		p.coordinator.natMu.Unlock()
+		if needed {
+			p.coordinator.requestNATProbeForConnection(a.process)
+		}
+	}
 	p.coordinator.natConnectionEstablished()
 	selected := p.installParallelRelay(live)
 	if selected && mux.roomEnabled {
@@ -1400,6 +1445,9 @@ func (p *icePeer) serveICETransport(a *iceAttempt, live *liveICETransport, start
 	status.TransportID = a.ready.TransportID
 	status.TransportGeneration = a.ready.TransportGeneration
 	status.PathType = live.pathType
+	if selected && live.pathType == "direct" && a.networkEpoch == p.coordinator.networkEpoch.Load() {
+		status.PunchSuccess = a.punchSuccess
+	}
 	_ = p.coordinator.send(status)
 	var failure error
 	select {

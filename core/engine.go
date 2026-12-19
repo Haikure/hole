@@ -89,6 +89,7 @@ type Engine struct {
 	startedAt           string
 	network             NetworkSnapshot
 	natAllocation       natAllocationGate
+	cacheSeed           natCacheSeed
 	natDiagnostic       NATDiagnostic
 	natProbeCancel      context.CancelFunc
 	natProbeDone        chan struct{}
