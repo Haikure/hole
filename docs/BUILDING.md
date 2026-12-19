@@ -226,6 +226,7 @@ Android 构建自动检查签名、版本、ABI、设备声明、对齐、核心
 | --- | --- |
 | 仅文档 | `git diff --check` |
 | Go 核心 | `go test ./core -run '测试名'` |
+| NAT 空闲时长工具 | `go test ./tools/natlifetime -run 'Test(Session|Exchange|IdleRefinement)'` |
 | Worker | `node --test --test-name-pattern='用例名' worker/worker_ice.test.mjs` |
 | 构建脚本 | `python3 -m unittest discover -s scripts -p 'test_build.py'` |
 | 发布工作流 | `python3 -m unittest discover -s scripts -p 'test_release_workflow.py'` |

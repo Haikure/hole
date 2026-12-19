@@ -207,6 +207,7 @@ source scripts/build-env.sh
 go run ./tools/natprobe
 ```
 
+观察关闭 UDP 套接字后、间隔重绑同一本机端口时的映射变化，可运行 `go run ./tools/natlifetime`。
 结果含义见 [NAT 工具说明](tools/README.md)。
 
 ## 固定入口与设备中继
