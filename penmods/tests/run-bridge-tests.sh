@@ -13,4 +13,4 @@ read -r -a QT_FLAGS <<< "$(pkg-config --cflags --libs Qt5Core Qt5Test)"
     "$ROOT/penmods/src/HolePlugin.cpp" "$TEST_BUILD/moc_HolePlugin.cpp" \
     "$ROOT/penmods/tests/tst_HolePlugin.cpp" "${QT_FLAGS[@]}" -ldl \
     -o "$TEST_BUILD/tst_HolePlugin"
-"$TEST_BUILD/tst_HolePlugin"
+"$TEST_BUILD/tst_HolePlugin" "$@"

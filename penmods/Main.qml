@@ -841,7 +841,13 @@ Item {
         // written_bytes is data received from the peer and written locally.
         parts.push("收 " + bytesText(writtenBytes) + " / 发 " + bytesText(readBytes))
         if (mapping.error && asString(mapping.error.message).length > 0)
-            parts.push("错误：" + asString(mapping.error.message))
+            parts.push("错误：" + (mapping.error.code ? asString(mapping.error.code) + " · " : "") + asString(mapping.error.message))
+        if (mapping.listener) {
+            if (asString(mapping.listener.address).length > 0)
+                parts.push("监听 " + asString(mapping.listener.address))
+            if (mapping.listener.error)
+                parts.push("监听错误：" + (mapping.listener.error.code ? asString(mapping.listener.error.code) + " · " : "") + asString(mapping.listener.error.message))
+        }
         return parts.join(" · ")
     }
 

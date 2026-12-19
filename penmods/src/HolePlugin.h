@@ -95,6 +95,8 @@ private:
     void handleLine(const QByteArray& line);
     void setState(const QString& value);
     void setError(const QString& value);
+    void setMappingError(QJsonObject event);
+    void updateMappingError(const QJsonObject& snapshot);
     QJsonObject requestObject() const;
     QString configPath() const;
 
@@ -110,6 +112,7 @@ private:
     QString m_mappingStateJson;
     QString m_turnStateJson;
     QString m_lastError;
+    QJsonObject m_mappingFailureEvent;
     QString m_snapshotJson;
     QByteArray m_outputBuffer;
     quint64 m_requestId = 0;

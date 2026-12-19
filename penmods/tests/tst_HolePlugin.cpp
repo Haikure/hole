@@ -34,6 +34,16 @@ class HolePluginTest : public QObject {
         }).toJson(QJsonDocument::Compact));
     }
 
+    void mappingSnapshot(const QJsonArray& mappings, quint64 id = 0) {
+        if (!id) { plugin->refresh(); id = plugin->m_requestId; }
+        plugin->handleLine(QJsonDocument(QJsonObject{
+            {"id", QStringLiteral("p%1").arg(id)},
+            {"result", QJsonObject{{"snapshot", QJsonObject{
+                {"engine_state", "running"}, {"run_requested", true}, {"mappings", mappings}
+            }}}}
+        }).toJson(QJsonDocument::Compact));
+    }
+
     QJsonObject outgoingRequest(const QString& id) {
         QByteArray buffer;
         QElapsedTimer deadline;
@@ -107,6 +117,45 @@ private slots:
         plugin->m_process->kill();
         plugin->m_process->waitForFinished();
         plugin.reset();
+    }
+
+    void sessionFailurePreservesContextUntilRecovery() {
+        plugin->refresh();
+        const auto oldSnapshot = plugin->m_requestId;
+        const QJsonObject fault{{"code", "service_refused"}, {"message", "目标拒绝连接：connection refused"}};
+        const QJsonObject event{{"kind", "session"}, {"state", "error"}, {"mapping_id", "ssh"},
+            {"protocol", "tcp"}, {"session_id", "0123456789abcdef"}, {"stage", "dial"},
+            {"target", "127.0.0.1:22"}, {"error", fault}};
+        plugin->handleLine(QJsonDocument(QJsonObject{{"method", "event"}, {"params", event}}).toJson(QJsonDocument::Compact));
+        const QString detailed = plugin->lastError();
+        for (const auto& value : {"ssh", "tcp", "0123456789abcdef", "dial", "127.0.0.1:22", "service_refused", "connection refused"})
+            QVERIFY2(detailed.contains(QLatin1String(value)), value);
+        mappingSnapshot({}, oldSnapshot);
+        QCOMPARE(plugin->lastError(), detailed);
+        mappingSnapshot(QJsonArray{QJsonObject{{"id", "ssh"}, {"protocol", "tcp"}, {"endpoint", "127.0.0.1:22"}, {"error", fault}}});
+        QCOMPARE(plugin->lastError(), detailed); // The snapshot cannot lose event context.
+        coreEvent("engine", "running");
+        QCOMPARE(plugin->lastError(), detailed);
+        mappingSnapshot(QJsonArray{QJsonObject{{"id", "ssh"}, {"protocol", "tcp"}}});
+        QVERIFY(plugin->lastError().isEmpty());
+        QVERIFY(plugin->running());
+    }
+
+    void snapshotRecoversMappingAndListenerErrorsWithoutClearingRPCError() {
+        const QJsonObject fault{{"code", "address_in_use"}, {"message", "bind: address already in use"}};
+        const QJsonObject listener{{"state", "error"}, {"address", "127.0.0.1:8080"}, {"error", fault}};
+        mappingSnapshot(QJsonArray{QJsonObject{{"id", "web"}, {"protocol", "tcp"}, {"listener", listener}}});
+        for (const auto& value : {"web", "127.0.0.1:8080", "address_in_use", "address already in use"})
+            QVERIFY2(plugin->lastError().contains(QLatin1String(value)), value);
+        const QJsonObject recovered{{"kind", "listener"}, {"state", "ready"}, {"mapping_id", "web"}};
+        plugin->handleLine(QJsonDocument(QJsonObject{{"method", "event"}, {"params", recovered}}).toJson(QJsonDocument::Compact));
+        QVERIFY(plugin->lastError().isEmpty());
+        mappingSnapshot(QJsonArray{QJsonObject{{"id", "web"}, {"error", fault}}});
+        QVERIFY(plugin->lastError().contains(QStringLiteral("address_in_use")));
+        QVERIFY(plugin->lastError().startsWith(QStringLiteral("映射失败")));
+        plugin->setError(QStringLiteral("保存配置失败"));
+        mappingSnapshot({});
+        QCOMPARE(plugin->lastError(), QStringLiteral("保存配置失败"));
     }
 
     void onlineApplyWithoutRejoin() {

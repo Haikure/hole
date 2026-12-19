@@ -17,6 +17,26 @@ QString pluginDirectoryFromAddress(void* address) {
     if (dladdr(address, &info) == 0 || info.dli_fname == nullptr) return {};
     return QFileInfo(QString::fromLocal8Bit(info.dli_fname)).absolutePath();
 }
+
+QString mappingFailureText(const QJsonObject& event) {
+    const QString kind = event.value(QStringLiteral("kind")).toString();
+    QStringList parts{kind == QStringLiteral("listener") ? QStringLiteral("本地监听失败")
+        : kind == QStringLiteral("session") ? QStringLiteral("映射会话失败") : QStringLiteral("映射失败")};
+    for (const auto& field : {qMakePair(QStringLiteral("mapping_id"), QStringLiteral("映射 ")),
+                             qMakePair(QStringLiteral("protocol"), QStringLiteral("协议 ")),
+                             qMakePair(QStringLiteral("session_id"), QStringLiteral("会话 ")),
+                             qMakePair(QStringLiteral("stage"), QStringLiteral("阶段 ")),
+                             qMakePair(QStringLiteral("target"), QStringLiteral("目标 "))}) {
+        const QString value = event.value(field.first).toString();
+        if (!value.isEmpty()) parts.append(field.second + value);
+    }
+    const QJsonObject fault = event.value(QStringLiteral("error")).toObject();
+    const QString code = fault.value(QStringLiteral("code")).toString();
+    const QString message = fault.value(QStringLiteral("message")).toString();
+    if (!code.isEmpty()) parts.append(code);
+    if (!message.isEmpty()) parts.append(message);
+    return parts.join(QStringLiteral(" · "));
+}
 }
 
 HolePlugin::HolePlugin(QObject* parent) : QObject(parent) {
@@ -96,9 +116,53 @@ void HolePlugin::setState(const QString& value) {
 }
 
 void HolePlugin::setError(const QString& value) {
+    m_mappingFailureEvent = {};
     if (m_lastError == value) return;
     m_lastError = value;
     emit lastErrorChanged();
+}
+
+void HolePlugin::setMappingError(QJsonObject event) {
+    setError(mappingFailureText(event));
+    m_mappingFailureEvent = event;
+}
+
+void HolePlugin::updateMappingError(const QJsonObject& snapshot) {
+    if (!snapshot.contains(QStringLiteral("mappings"))) return;
+    // Polling must not replace a configuration/RPC error with an older fault.
+    if (!m_lastError.isEmpty() && m_mappingFailureEvent.isEmpty()) return;
+    QJsonObject first;
+    for (const auto& value : snapshot.value(QStringLiteral("mappings")).toArray()) {
+        const QJsonObject mapping = value.toObject();
+        const QJsonObject listener = mapping.value(QStringLiteral("listener")).toObject();
+        for (const QString& kind : {QStringLiteral("mapping"), QStringLiteral("listener")}) {
+            const QJsonObject source = kind == QStringLiteral("listener") ? listener : mapping;
+            const QJsonObject fault = source.value(QStringLiteral("error")).toObject();
+            if (fault.isEmpty()) continue;
+            const QString code = fault.value(QStringLiteral("code")).toString();
+            const bool session = kind == QStringLiteral("mapping")
+                && (code.startsWith(QStringLiteral("service_")) || code.startsWith(QStringLiteral("session_")));
+            QJsonObject event{
+                {QStringLiteral("kind"), session ? QStringLiteral("session") : kind}, {QStringLiteral("mapping_id"), mapping.value(QStringLiteral("id"))},
+                {QStringLiteral("protocol"), mapping.value(QStringLiteral("protocol"))}, {QStringLiteral("error"), fault},
+                {QStringLiteral("target"), source.value(kind == QStringLiteral("listener") ? QStringLiteral("address") : QStringLiteral("endpoint"))}
+            };
+            if (kind == QStringLiteral("listener")) event.insert(QStringLiteral("stage"), QStringLiteral("listen"));
+            const QString currentKind = m_mappingFailureEvent.value(QStringLiteral("kind")).toString();
+            if ((event.value(QStringLiteral("kind")).toString() == currentKind || (kind == QStringLiteral("mapping") && currentKind == QStringLiteral("session")))
+                && event.value(QStringLiteral("mapping_id")) == m_mappingFailureEvent.value(QStringLiteral("mapping_id"))) {
+                // The snapshot has no session/stage fields; keep the event's
+                // richer context while the same mapping still reports a fault.
+                if (fault == m_mappingFailureEvent.value(QStringLiteral("error")).toObject())
+                    setMappingError(m_mappingFailureEvent);
+                else setMappingError(event);
+                return;
+            }
+            if (first.isEmpty()) first = event;
+        }
+    }
+    if (!first.isEmpty()) setMappingError(first);
+    else if (!m_mappingFailureEvent.isEmpty()) setError({});
 }
 
 QString HolePlugin::configPath() const {
@@ -433,7 +497,7 @@ void HolePlugin::handleLine(const QByteArray& line) {
             if (event.contains(QStringLiteral("error"))) {
                 const QJsonObject fault = event.value(QStringLiteral("error")).toObject();
                 setError(fault.value(QStringLiteral("message")).toString(QStringLiteral("核心连接失败")));
-            } else if (state == QStringLiteral("running")) {
+            } else if (state == QStringLiteral("running") && m_mappingFailureEvent.isEmpty()) {
                 // A later successful engine event supersedes a stale error
                 // from an earlier reconnect attempt.
                 setError({});
@@ -445,7 +509,17 @@ void HolePlugin::handleLine(const QByteArray& line) {
             m_stateRequestId = m_requestId;
             setState(QStringLiteral("reconfiguring"));
         }
-        if (kind == QStringLiteral("session") && event.contains(QStringLiteral("error"))) setError(QStringLiteral("映射会话失败"));
+        if (kind == QStringLiteral("session") || kind == QStringLiteral("listener") || kind == QStringLiteral("mapping")) {
+            if (!event.value(QStringLiteral("error")).toObject().isEmpty()) {
+                m_stateRequestId = m_requestId;
+                setMappingError(event);
+            } else if ((state == QStringLiteral("active") || state == QStringLiteral("listening") || state == QStringLiteral("ready"))
+                       && kind == m_mappingFailureEvent.value(QStringLiteral("kind")).toString()
+                       && event.value(QStringLiteral("mapping_id")) == m_mappingFailureEvent.value(QStringLiteral("mapping_id"))) {
+                m_stateRequestId = m_requestId;
+                setError({});
+            }
+        }
         emit eventReceived(QString::fromUtf8(line));
         if (kind == QStringLiteral("nat_diagnostic") || kind == QStringLiteral("engine") || kind == QStringLiteral("config")) refresh();
         return;
@@ -552,12 +626,14 @@ void HolePlugin::handleLine(const QByteArray& line) {
         }
         const QJsonObject fault = snapshot.value(QStringLiteral("error")).toObject();
         if (!fault.isEmpty()) setError(fault.value(QStringLiteral("message")).toString());
+        else updateMappingError(snapshot);
         m_snapshotJson = QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
         emit snapshotChanged();
     }
 }
 
 void HolePlugin::clearProcessState() {
+    m_mappingFailureEvent = {};
     m_helloReceived = false;
     m_natPunchProcessAvailable = false;
     m_natPunchProcessExportAvailable = false;

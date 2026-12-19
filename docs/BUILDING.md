@@ -244,7 +244,7 @@ Minecraft 的真实核心进程用例需先完成核心资源构建。
 ```bash
 source scripts/build-env.sh
 node --test --test-name-pattern='用例名' penmods/tests/相关文件.test.mjs
-bash penmods/tests/run-bridge-tests.sh
+bash penmods/tests/run-bridge-tests.sh 用例名
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input penmods/tests
 ```
 
