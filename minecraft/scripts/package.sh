@@ -28,9 +28,11 @@ GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$ndk/bin/aarch64-linux-android26-cla
     -o "$stage/native/android-arm64/libholemc.so" ./minecraft/native
 rm -f "$stage/native/android-arm64/libholemc.h"
 "$JAVA_HOME/bin/javac" --release 17 -encoding UTF-8 -classpath "$ANDROID_HOME/platforms/android-37.0/android.jar" \
-    -d "$ROOT/minecraft/build/android-classes" "$ROOT/minecraft/android/src/dev/hole/forge/android/"*.java
+    -d "$ROOT/minecraft/build/android-classes" "$ROOT/minecraft/android/src/dev/hole/forge/android/"*.java \
+    "$ROOT/android/corebridge/src/main/java/dev/hole/corebridge/NATCacheKey.java"
 "$ANDROID_HOME/build-tools/36.0.0/d8" --release --min-api 26 --lib "$ANDROID_HOME/platforms/android-37.0/android.jar" \
-    --output "$stage/android" "$ROOT/minecraft/build/android-classes/dev/hole/forge/android/"*.class
+    --output "$stage/android" "$ROOT/minecraft/build/android-classes/dev/hole/forge/android/"*.class \
+    "$ROOT/minecraft/build/android-classes/dev/hole/corebridge/NATCacheKey.class"
 mv "$stage/android/classes.dex" "$stage/android/network.dex"
 python3 "$ROOT/minecraft/scripts/checksums.py" "$stage/native"
 bash "$ROOT/minecraft/scripts/gradle.sh" build

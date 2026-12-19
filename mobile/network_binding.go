@@ -34,6 +34,25 @@ func NewEngineWithNetworkBinding(events EventSink, binding NetworkBinding) (*Eng
 // NewEngineWithNetworkBindingAndPlatform keeps Android network binding while
 // identifying an embedded application such as Minecraft.
 func NewEngineWithNetworkBindingAndPlatform(events EventSink, binding NetworkBinding, platform string) (*Engine, error) {
+	return NewEngineWithCacheKeys(events, binding, platform, nil)
+}
+
+// CacheKeyProvider derives a per-server, per-room key without exporting the master.
+type CacheKeyProvider interface {
+	Derive(scope string) ([]byte, error)
+}
+
+func (p *networkPlatform) NATCacheKey(scope string) ([]byte, error) {
+	p.mu.Lock()
+	keys := p.cacheKeys
+	p.mu.Unlock()
+	if keys == nil {
+		return nil, nil
+	}
+	return keys.Derive(scope)
+}
+
+func NewEngineWithCacheKeys(events EventSink, binding NetworkBinding, platform string, keys CacheKeyProvider) (*Engine, error) {
 	devicePlatform := core.DevicePlatform(platform)
 	if !devicePlatform.Valid() {
 		return nil, bridgeError(&core.Fault{Code: "invalid_platform", Message: "平台标识无效"})
@@ -41,7 +60,7 @@ func NewEngineWithNetworkBindingAndPlatform(events EventSink, binding NetworkBin
 	if binding == nil {
 		return nil, bridgeError(fmt.Errorf("network binding is required"))
 	}
-	p := &networkPlatform{provider: binding, binding: binding, bindingEnabled: true, lookupSlots: make(chan struct{}, 4)}
+	p := &networkPlatform{provider: binding, binding: binding, bindingEnabled: true, lookupSlots: make(chan struct{}, 4), cacheKeys: keys}
 	e := newEngine(events, p, devicePlatform)
 	e.network = p
 	return e, nil

@@ -3,6 +3,7 @@ package dev.hole.corebridge
 import android.content.Context
 import android.content.pm.PackageManager
 import dev.hole.core.mobile.EventSink
+import dev.hole.core.mobile.CacheKeyProvider
 import dev.hole.core.mobile.Mobile
 import go.Seq
 import kotlinx.coroutines.Dispatchers
@@ -28,12 +29,12 @@ class CoreClient(context: Context, platform: String = "phone") : CoreController 
     private val engine = run {
         Seq.setContext(appContext)
         check(Mobile.version() == 1L) { "桥接 API 版本不匹配" }
-        Mobile.newEngineWithNetworkBindingAndPlatform(object : EventSink {
+        Mobile.newEngineWithCacheKeys(object : EventSink {
             override fun onEvent(eventJSON: String) {
                 // Do not call Go lifecycle methods from its callback thread.
                 sampler.wake()
             }
-        }, network, platform)
+        }, network, platform, CacheKeyProvider { scope -> NATCacheKey.derive(scope) })
     }
     @Volatile private var voiceAudio: VoiceAudio? = null
 

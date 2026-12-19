@@ -35,6 +35,7 @@ type networkPlatform struct {
 	mu             sync.Mutex
 	provider       NetworkProvider
 	binding        NetworkBinding
+	cacheKeys      CacheKeyProvider
 	bindingEnabled bool
 	lookupSlots    chan struct{}
 }
@@ -76,4 +77,5 @@ func (p *networkPlatform) close() {
 	defer p.mu.Unlock()
 	p.provider = nil
 	p.binding = nil
+	p.cacheKeys = nil
 }

@@ -7,11 +7,13 @@ import android.net.Network;
 import android.net.RouteInfo;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.util.Base64;
+import dev.hole.corebridge.NATCacheKey;
 import java.net.InetAddress;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Runs in FCL's ART VM, not the Minecraft JVM. Platform network and audio only. */
+/** Android platform calls run in FCL's ART VM. */
 public final class NetworkBridge {
     private final ConnectivityManager manager;
     private final AudioBridge audio;
@@ -40,6 +42,7 @@ public final class NetworkBridge {
     }
     public String call(String operation, String input) throws Exception {
         if(operation.equals("audio"))return audio.call(input);
+        if (operation.equals("nat_key")) return Base64.encodeToString(NATCacheKey.derive(input), Base64.NO_WRAP);
         if (operation.equals("network") || operation.equals("interfaces")) {
             Network network = manager.getActiveNetwork();
             LinkProperties links = network == null ? null : manager.getLinkProperties(network);

@@ -11,6 +11,7 @@ char *hole_android_call(char *operation, char *input);
 import "C"
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"hole/core"
@@ -45,6 +46,13 @@ func androidCall(op, input string) (string, error) {
 }
 func (androidBinding) InterfacesJSON() (string, error) { return androidCall("interfaces", "") }
 func (androidBinding) NetworkJSON() (string, error)    { return androidCall("network", "") }
+func (androidBinding) Derive(scope string) ([]byte, error) {
+	key, err := androidCall("nat_key", scope)
+	if err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(key)
+}
 func (androidBinding) BindSocket(fd int64, handle string) error {
 	b, _ := json.Marshal(map[string]any{"fd": fd, "handle": handle})
 	_, err := androidCall("bind", string(b))
@@ -59,7 +67,7 @@ func (androidBinding) LookupIP(host, handle string) (string, error) {
 func hole_mc_open(android C.int) C.uint64_t {
 	var e *mobile.Engine
 	if android != 0 {
-		e, _ = mobile.NewEngineWithNetworkBindingAndPlatform(nil, androidBinding{}, string(core.DevicePlatformMinecraft))
+		e, _ = mobile.NewEngineWithCacheKeys(nil, androidBinding{}, string(core.DevicePlatformMinecraft), androidBinding{})
 	} else {
 		e, _ = mobile.NewEngineWithPlatform(nil, string(core.DevicePlatformMinecraft))
 	}

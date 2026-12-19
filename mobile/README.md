@@ -29,6 +29,9 @@ Android 使用带 `NetworkBinding` 的构造方法；原有构造入口保留兼
 | `NewEngineWithNetworkProvider` / `NewEngineWithNetworkBinding` | `phone` | Android 系统网络 |
 | `NewEngineWithPlatform` | 显式指定 | Go 网络 API |
 | `NewEngineWithNetworkBindingAndPlatform` | 显式指定 | Android 系统网络绑定 |
+| `NewEngineWithCacheKeys` | 显式指定 | Android 系统网络绑定和应用密钥派生 |
+
+手机、Wear 和 FCL 通过 `CacheKeyProvider.Derive(scope)` 返回 32 字节 HMAC-SHA256 结果。主密钥保留在 Android Keystore 内。未提供回调或派生失败时，[成功直连模型缓存](../docs/PROTOCOL.md#成功直连模型缓存) 只在本次引擎生命周期内可认领。
 
 显式平台构造方法返回实例或错误。Minecraft 使用 `Minecraft`，包括 Android 原生核心；Wear 使用带网络绑定的显式平台构造方法，并传入 `wear`。平台在实例生命周期内固定；可用值及快照字段见 [设备平台标识](../docs/PROTOCOL.md#设备平台标识)。
 
