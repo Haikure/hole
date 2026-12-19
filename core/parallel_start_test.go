@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -13,8 +14,9 @@ import (
 // Real Worker, UDP, QUIC and an application socket exercise both finish orders
 // and TURN fallback. The Hole endpoint is unreachable in the direct-first case.
 func TestParallelStartPreservesTCPAndReleasesRelay(t *testing.T) {
-	for _, scenario := range []string{"hole_first", "direct_first", "turn_fallback", "turn_direct"} {
+	for _, scenario := range []string{"hole_first", "queued_hole", "direct_first", "turn_fallback", "turn_direct"} {
 		t.Run(scenario, func(t *testing.T) {
+			queuedHole := scenario == "queued_hole"
 			turnDirect := scenario == "turn_direct"
 			directFirst, turnFallback := scenario == "direct_first" || turnDirect, scenario == "turn_fallback" || turnDirect
 			if turnDirect {
@@ -82,6 +84,9 @@ func TestParallelStartPreservesTCPAndReleasesRelay(t *testing.T) {
 				request.Config.Relay.Order = []string{"hole"}
 				request.Config.ICE.PortMapping = "off"
 				request.Config.ICE.DirectProbeTimeout = ConfigDuration(4 * time.Second)
+				if queuedHole {
+					request.Config.ICE.DirectProbeTimeout = ConfigDuration(30 * time.Second)
+				}
 				request.Config.Voice.Enabled = true
 				if turnFallback {
 					request.Config.Relay.Order = []string{"hole", "udp"}
@@ -91,11 +96,61 @@ func TestParallelStartPreservesTCPAndReleasesRelay(t *testing.T) {
 			port := unusedTCPPort(t)
 			ra.Config.Provide = []Provide{{ID: "echo", Service: ServiceEndpoint{"tcp", "127.0.0.1", echo.Addr().(*net.TCPAddr).Port}}}
 			rb.Config.Consume = []Consume{{ID: "echo", Expose: HostPort{"127.0.0.1", port}}}
+			var releaseQueue []func()
+			if queuedHole {
+				for _, engine := range []*Engine{a, b} {
+					release, err := engine.natAllocation.acquire(context.Background())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release()
+					releaseQueue = append(releaseQueue, release)
+				}
+			}
 			if err := a.Start(ra); err != nil {
 				t.Fatal(err)
 			}
 			if err := b.Start(rb); err != nil {
 				t.Fatal(err)
+			}
+			if queuedHole {
+				for _, engine := range []*Engine{a, b} {
+					waitSnapshotWithin(t, engine, 3*time.Second, func(Snapshot) bool {
+						engine.mu.Lock()
+						if engine.run == nil || engine.run.ice == nil {
+							engine.mu.Unlock()
+							return false
+						}
+						coordinator := engine.run.ice
+						engine.mu.Unlock()
+						for _, parent := range coordinator.peerList() {
+							parent.mu.Lock()
+							child := parent.parallelRelay
+							parent.mu.Unlock()
+							if child == nil {
+								continue
+							}
+							child.mu.Lock()
+							pending := child.pending
+							child.mu.Unlock()
+							if pending != nil && pending.process != nil {
+								pending.process.owner.mu.Lock()
+								queued := pending.process.data.Stage == "reservation"
+								pending.process.owner.mu.Unlock()
+								if queued {
+									return true
+								}
+							}
+						}
+						return false
+					})
+				}
+				// The previous implementation expired before opening a relay
+				// socket. Exercise the real handshake after a longer queue wait.
+				time.Sleep(11 * time.Second)
+				for _, release := range releaseQueue {
+					release()
+				}
 			}
 			waitPath := func(engine *Engine, path string) {
 				t.Helper()

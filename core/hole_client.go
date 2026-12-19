@@ -248,6 +248,19 @@ func (p *icePeer) attemptHole(a *iceAttempt) {
 		p.failed(a, err)
 		return
 	}
+	var release func()
+	if p.parallelParent.Load() != nil {
+		a.processStep("reservation", "等待本机 NAT 分配时段以注册 Hole 中继", 0, 0)
+		queueCtx, stopQueue := authorizationContext(a.ctx, a.ready)
+		release, err = p.coordinator.natAllocation.acquire(queueCtx)
+		stopQueue()
+		if err != nil {
+			p.failed(a, err)
+			return
+		}
+		defer release()
+	}
+	// Waiting for foreground prediction must not spend the relay handshake budget.
 	handshakeCtx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
 	a.processStep("coordination", "注册并确认 Hole 中继路径", 0, 0)
@@ -255,11 +268,10 @@ func (p *icePeer) attemptHole(a *iceAttempt) {
 	if p.coordinator.deviceID() == g.Devices[1] {
 		side = 1
 	}
-	var allocation []*natAllocationGate
-	if p.parallelParent.Load() != nil {
-		allocation = append(allocation, p.coordinator.natAllocation)
+	packet, err := openHolePath(handshakeCtx, platform, g, side)
+	if release != nil {
+		release()
 	}
-	packet, err := openHolePath(handshakeCtx, platform, g, side, allocation...)
 	if err != nil {
 		p.failed(a, err)
 		return
