@@ -168,18 +168,17 @@ func (a *desktopApp) drawBoard(c *ui.Context, small bool) {
 				} else if a.boardFocus != "" {
 					variant = "compact"
 				}
-				// Each view keeps its final layout while the cell's clip moves.
-				// The old view leaves at its old size instead of being rebuilt as
-				// the detail/summary on the first frame of the resize.
+				// Keep each view's layout stable while the cell resizes. Fade
+				// both views together so the handoff never leaves an empty cell.
 				content := ui.Column(c.Key("content-"+variant)).Absolute().Left(0).Top(0).Size(r.W, r.H)
 				transition := a.slide()
 				if !a.reduceMotion {
 					open := a.motion()
 					open.Duration = 360 * time.Millisecond
-					transition.Animation, transition.AfterExits = &open, true
-					transition.Enter = &ui.Motion{Y: 12, Opacity: 1, Collapse: true}
-					transition.Exit = &ui.Motion{Y: -8, Opacity: 1, Collapse: true}
-					transition.ExitDuration, transition.ExitEase = 160*time.Millisecond, ui.EaseIn
+					transition.Animation = &open
+					transition.Enter = &ui.Motion{Y: 12}
+					transition.Exit = &ui.Motion{Y: -8}
+					transition.ExitDuration = open.Duration
 				}
 				content.Transition(transition)
 				content.Children(func() {

@@ -100,6 +100,48 @@ func TestDesktopTransitionCanReverseAndReduceMotion(t *testing.T) {
 	}
 }
 
+func TestBoardContentVisibleThroughResize(t *testing.T) {
+	a := &desktopApp{preview: true, configText: previewConfig(), snapshot: previewSnapshot()}
+	view := ui.NewTesterWith(a.view, 1260, 850, ui.TesterOptions{Now: time.Unix(1_800_000_000, 0)})
+	view.Advance(time.Second)
+	for _, step := range []struct{ click, panel string }{
+		{"设备连接", "设备连接"},
+		{"房间语音", "房间语音"},
+		{"收起面板", "房间语音"},
+	} {
+		if err := view.Click(step.click); err != nil {
+			t.Fatal(err)
+		}
+		// Sample the whole resize, including the handoff between the old
+		// and new content that first/final-frame checks cannot see.
+		for elapsed := time.Duration(0); elapsed <= 600*time.Millisecond; elapsed += 16 * time.Millisecond {
+			r, ok := view.Find(step.panel)
+			if !ok {
+				t.Fatal("missing panel:", step.panel)
+			}
+			region := image.Rect(int(r.X)+4, int(r.Y)+4, int(r.X+r.W)-4, int(r.Y+r.H)-4)
+			if pixels := contentPixels(view.Image(), region, paper(a.appearance())); pixels < 40 {
+				t.Fatalf("%s left the panel blank after %v: %d content pixels", step.click, elapsed, pixels)
+			}
+			view.Advance(16 * time.Millisecond)
+		}
+	}
+}
+
+func contentPixels(frame *image.RGBA, region image.Rectangle, background ui.Color) int {
+	pixels := 0
+	region = region.Intersect(frame.Bounds())
+	for y := region.Min.Y; y < region.Max.Y; y++ {
+		for x := region.Min.X; x < region.Max.X; x++ {
+			pixel := frame.RGBAAt(x, y)
+			if absDelta(pixel.R, background.R) > 48 || absDelta(pixel.G, background.G) > 48 || absDelta(pixel.B, background.B) > 48 {
+				pixels++
+			}
+		}
+	}
+	return pixels
+}
+
 func cloneFrame(src *image.RGBA) *image.RGBA {
 	dst := image.NewRGBA(src.Bounds())
 	copy(dst.Pix, src.Pix)
