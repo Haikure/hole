@@ -75,6 +75,22 @@ export async function scanPeerUpgrades(ice) {
   for(const r of ice.records.values()) await startUpgrade(ice,r,true);
 }
 
+export async function retryStartupHole(ice,r,failedRelay=null) {
+  const u=r.upgrade;
+  if(!u?.bootstrap || u.target!=='direct' || u.hole_retried || !r.relay_plan?.[0]?.device) return false;
+  const active=failedRelay??activeRecord(r),step=r.relay_plan?.[(active.round??0)-1];
+  if(active.blocked || active.peer_relay || (!failedRelay && step?.device && !active.hole?.error) ||
+      [r.a,r.b].some(n=>active.established?.[n]?.generation===active.generation)) return false;
+  // Retry a failed startup Hole once after prediction finishes.
+  await ice.revokeHole(active);ice.revokePeerRelay(active);
+  active.generation=ice.nextGeneration(r);
+  active.round=1;active.phase='hole';active.direct_stage='ice';
+  active.ice={};active.established={};active.retry=0;active.retry_after_ms=0;
+  await ice.prepareHole(active);
+  u.active=snapshot(active);u.hole_retried=true;
+  return true;
+}
+
 export async function handleUpgrade(ice,r,name,m) {
   if(m.type==='transport_upgrade_prepared') {
     const u=r.upgrade;
@@ -123,6 +139,7 @@ export async function handleUpgrade(ice,r,name,m) {
   if(r.upgrade.target==='peer_relay') r.peer_upgrade_after=Date.now()+30_000;
   ice.revokePeerRelay(r);
   r.upgrade.idle=true;r.upgrade.prepared={};r.ice={};r.round=0;r.phase='direct';r.direct_stage='ice';
+  await retryStartupHole(ice,r);
   await publish(ice,r);return true;
 }
 

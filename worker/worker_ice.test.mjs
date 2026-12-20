@@ -1143,6 +1143,54 @@ test('parallel Hole startup keeps independent generations and replays a bilatera
  assert.equal(record.upgrade,null);assert.equal(ready().parallel_relay,undefined);
  assert.equal(record.generation,direct);
 });
+for(const state of ['failed Hole','pending TURN','late Hole failure']) test(`parallel Hole startup retries before TURN after prediction failure from ${state}`,async()=>{
+ const f=await modernFixture(),a=f.socket(),b=f.socket(),h=f.socket();
+ const caps={path_upgrade:true,parallel_start:true,relay_policy:RELAY_POLICY,relay_pairing:'all-pairs-v1',relay_order:['hole','udp'],hole_device:'hole-node'};
+ await f.r.webSocketMessage(h,JSON.stringify({...modernJoin('hole-node'),transport_profiles:[ICE_PROFILE,FIXED_PROFILE],fixed_endpoint:'127.0.0.1:39001',hole_serve:{enabled:true,max_pairs:8,bandwidth_mbps:0}}));
+ await f.r.webSocketMessage(a,JSON.stringify({...modernJoin('alpha',['one']),...caps}));
+ await f.r.webSocketMessage(b,JSON.stringify({...modernJoin('beta',[],['one']),...caps}));
+ let room=f.r,record=[...room.ice.records.values()][0];
+ const send=(ws,m)=>room.webSocketMessage(ws,JSON.stringify({transport_id:record.id,expected_generation:record.generation,...m}));
+ const ready=()=>b.messages.filter(m=>m.type==='transport_ready' && m.transport_id===record.id).at(-1);
+ const initial=record.upgrade.active;
+ if(state==='failed Hole') {
+  await send(h,{type:'hole_failed',transport_generation:initial.generation});
+  assert.ok(record.upgrade.active.hole.error);
+ } else if(state==='pending TURN') {
+  await send(a,{type:'transport_restart',expected_generation:initial.generation,relay_round:2,reason:'path_failed'});
+  assert.equal(ready().parallel_relay.phase,'relay_udp');
+ }
+ const abandoned=record.upgrade.active.generation;
+ await send(a,{type:'transport_restart',reason:'ice_failed'});
+ assert.equal(record.direct_stage,'punch');
+ const prediction=record.generation;
+ await send(a,{type:'transport_restart',reason:'upgrade_failed'});
+ assert.equal(record.upgrade.idle,true);
+ if(state==='late Hole failure') {
+  assert.equal(record.upgrade.active.generation,initial.generation,'prediction failure interrupted an ongoing Hole handshake');
+  await send(a,{type:'transport_restart',expected_generation:initial.generation,relay_round:2,reason:'path_failed'});
+ }
+ const retry=record.upgrade.active;
+ assert.ok(BigInt(retry.generation)>BigInt(prediction));
+ assert.equal(ready().parallel_relay.phase,'hole');assert.equal(retry.round,1);
+ assert.notEqual(retry.hole.route,initial.hole.route);
+ assert.equal(h.messages.findLast(m=>m.type==='hole_grant').transport_generation,retry.generation);
+ await send(b,{type:'transport_restart',expected_generation:prediction,reason:'upgrade_failed'});
+ assert.equal(record.upgrade.active.generation,retry.generation,'a late prediction failure restarted Hole twice');
+ room=f.newRoom();await room.loadState();record=[...room.ice.records.values()].find(r=>r.id===record.id);
+ await send(b,{type:'transport_sync'});
+ assert.equal(ready().parallel_relay.hole.route,retry.hole.route);
+ await send(a,{type:'transport_restart',expected_generation:retry.generation,relay_round:2,reason:'path_failed'});
+ const turn=record.upgrade.active.generation;
+ assert.equal(ready().parallel_relay.phase,'relay_udp');
+ await send(a,{type:'transport_restart',expected_generation:abandoned,relay_round:2,reason:'path_failed'});
+ assert.equal(record.upgrade.active.generation,turn,'a superseded relay failure restarted the fallback');
+ await send(a,{type:'transport_restart',reason:'auto_upgrade'});
+ await send(a,{type:'transport_restart',reason:'ice_failed'});
+ await send(a,{type:'transport_restart',reason:'upgrade_failed'});
+ assert.equal(record.upgrade.active.generation,turn,'another direct failure repeated the startup Hole retry');
+ assert.equal(ready().parallel_relay.phase,'relay_udp');
+});
 for(const scenario of ['idle','peer_candidate']) test(`parallel TURN direct survives ${scenario}, hibernation and stale candidates`,async()=>{
  const f=await modernFixture(),sockets=Object.fromEntries(['alpha','beta','hole-node','relay'].map(n=>[n,f.socket()]));
  let room=f.r;
@@ -1155,16 +1203,17 @@ for(const scenario of ['idle','peer_candidate']) test(`parallel TURN direct surv
  const resume=async()=>{room=f.newRoom();await room.loadState();record=[...room.ice.records.values()].find(r=>r.id===id);};
  const ready=()=>sockets.beta.messages.filter(m=>m.type==='transport_ready' && m.transport_id===id).at(-1);
  await send('alpha',{type:'transport_restart',expected_generation:record.upgrade.active.generation,relay_round:2,reason:'path_failed'});
- await send('alpha',{type:'transport_restart',reason:'ice_failed'});
- await send('alpha',{type:'transport_restart',reason:'upgrade_failed'});
- assert.equal(record.upgrade.idle,true);
  let direct=record.upgrade.active.generation;
- assert.ok(BigInt(record.generation)>BigInt(direct),'exercise adopting an older, live generation');
  if(scenario==='peer_candidate') {
   for(const name of ['alpha','beta']) await send(name,{type:'transport_established',transport_generation:direct,path_type:'relay'});
  } else {
   await send('alpha',{type:'transport_established',transport_generation:direct,path_type:'direct'});
  }
+ await send('alpha',{type:'transport_restart',reason:'ice_failed'});
+ await send('alpha',{type:'transport_restart',reason:'upgrade_failed'});
+ assert.equal(record.upgrade.idle,true);
+ assert.equal(record.upgrade.active.generation,direct,'a reported connection was replaced by a Hole retry');
+ assert.ok(BigInt(record.generation)>BigInt(direct),'exercise adopting an older, live generation');
  await room.webSocketMessage(sockets.relay,JSON.stringify({...modernJoin('relay'),...caps,relay_order:['udp'],hole_device:undefined}));
  for(const leg of [...room.ice.records.values()].filter(r=>[r.a,r.b].includes('relay'))) {
   // These legs also negotiate parallel startup; complete their direct branch.

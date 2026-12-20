@@ -2,7 +2,7 @@ import { WORKER_VERSION, modernMember, versionAtLeast } from './software_version
 import { MAX_NAT_CACHE_TTL_SECONDS, NATCache } from './worker_nat_cache.mjs';
 import { PAIR_CACHE_VERSION, PairCache } from './worker_pair_cache.mjs';
 import { validBase64, validDeviceName, validRoomName, validSessionID, validUint64 as decimal } from './worker_validation.mjs';
-import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
+import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, retryStartupHole, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
 const encoder = new TextEncoder();
 
 function proofKey(message) {
@@ -910,6 +910,11 @@ export class RoomICE {
             (!manual && (allPairs ? (message.phase !== undefined && message.phase !== expectedPhase) : message.phase !== expectedPhase))) { fault(ws, "invalid_phase", "路径轮次或本机阶段无效", message); return true; }
         const current = record.round ?? 0;
         if (requested !== 0 && requested !== current && requested !== current + 1) { fault(ws, "invalid_phase", "路径轮次应按顺序推进", message); return true; }
+        const parent=record[relayParent];
+        if(parent?.upgrade?.idle && message.reason==='path_failed' && record.relay_plan?.[current-1]?.device &&
+            await retryStartupHole(this,parent,record)) {
+          await this.persist(parent);this.notify(parent,parent.a);this.notify(parent,parent.b);return true;
+        }
         let next = requested > maxRound ? 0 : requested;
         wrapped = next === 0;
         if (record.relay_required) {
