@@ -1,10 +1,12 @@
 import { WORKER_VERSION, modernMember, versionAtLeast } from './software_version.mjs';
 import { MAX_NAT_CACHE_TTL_SECONDS, NATCache } from './worker_nat_cache.mjs';
+import { PAIR_CACHE_VERSION, PairCache } from './worker_pair_cache.mjs';
 import { validBase64, validDeviceName, validRoomName, validSessionID, validUint64 as decimal } from './worker_validation.mjs';
 import { clearUpgrade, grantUpgradeActive, handleUpgrade, finishUpgrade, finishParallelDirect, scanPeerUpgrades, startParallel, activeRecord, snapshot, relayParent } from './worker_upgrade.mjs';
 const encoder = new TextEncoder();
 
 function proofKey(message) {
+  if (message.type === 'pair_cache') return JSON.stringify([message.type, message.pair]);
   if (message.type==='nat_status') return 'nat_status';
   return JSON.stringify([message.type,message.ufrag??'',message.pwd??'',message.candidate??'',message.end_of_candidates===true,message.punch??null,message.nat??null]);
 }
@@ -262,7 +264,8 @@ export function iceJoinFields(message) {
   if (message.peer_relay_version !== undefined && message.peer_relay_version !== PEER_RELAY_VERSION) return null;
   if (message.path_upgrade !== undefined && typeof message.path_upgrade !== 'boolean') return null;
   if (message.parallel_start !== undefined && typeof message.parallel_start !== 'boolean') return null;
-  return { parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_start?{punch_start:PUNCH_START}:{}), ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: message.auth_mode, runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
+  if (message.pair_cache_version !== undefined && message.pair_cache_version !== PAIR_CACHE_VERSION) return null;
+  return { ...(message.pair_cache_version ? {pair_cache_version:PAIR_CACHE_VERSION} : {}), parallel_start: message.parallel_start === true, path_upgrade: message.path_upgrade === true, ...(message.core_version ? { core_version: message.core_version, certificate: message.certificate, worker_version: message.worker_version ?? '' } : {}), peer_relay_version: message.peer_relay_version ?? "", live_config: message.live_config === true, ...(message.punch_start?{punch_start:PUNCH_START}:{}), ...(message.punch_cone_pool?{punch_cone_pool:PUNCH_CONE_POOL}:{}), ...(message.punch_calibration?{punch_calibration:PUNCH_CALIBRATION}:{}), ...(message.direct_order?{direct_order:DIRECT_ORDER}:{}), ...(message.punch_schedule?{punch_schedule:PUNCH_SCHEDULE}:{}), ...(message.punch_version?{punch_version:PUNCH_VERSION}:{}), ...(hole?{hole_version:HOLE_VERSION,hole_device:message.hole_device??"",hole_serve:message.hole_serve??null}:{}), signal_version: 2, auth_mode: message.auth_mode, runtime_id: message.runtime_id, transport_epoch: message.transport_epoch, transport_profiles: [...new Set(message.transport_profiles)], session_versions: [2], voice: message.voice === true, relay_only: message.relay_only === true, fixed_endpoint: message.fixed_endpoint ?? "", relay_policy: message.relay_policy ?? "", relay_pairing: message.relay_pairing ?? "", ...(message.relay_order === undefined ? {} : {relay_order:relayEnabled ? [...message.relay_order] : hole ? message.relay_order.filter(t=>t==='hole') : []}) };
 }
 export function negotiateProfile(left, right) {
   if (left.auth_mode !== right.auth_mode) return null;
@@ -281,6 +284,7 @@ export class RoomICE {
   constructor(room, state, env = {}) {
     this.room = room; this.state = state; this.env = env;
     this.cache = new NATCache(state.storage, env);
+    this.pairs = new PairCache(state.storage);
     this.records = new Map(); this.loaded = false; this.roomName = "";
   }
   async init() {
@@ -315,7 +319,7 @@ export class RoomICE {
     return parent.generation_cursor=String(latest+1n);
   }
   async scheduleCleanup() {
-    let next = this.cache.deadline(this.room.pendingJoinDeadline());
+    let next = this.pairs.deadline(this.cache.deadline(this.room.pendingJoinDeadline()));
     for (const record of this.records.values()) {
       if (!record.online && Number.isFinite(record.expires_at)) next = next === null ? record.expires_at : Math.min(next, record.expires_at);
     }
@@ -339,6 +343,7 @@ export class RoomICE {
   }
   async expireOffline() {
     this.cache.prune();
+    this.pairs.prune();
     const now = Date.now();
     for (const [key, record] of this.records) {
       if (!record.online && record.expires_at <= now) { this.records.delete(key); await this.state.storage.delete(`transport:${record.id}`); }
@@ -492,6 +497,13 @@ export class RoomICE {
     record.relay_only = relayOnly;
     record.relay_required = relayRequired;
     record.profile = profile;
+    const pairChanged = this.pairs.configure(record, a, b);
+    if (pairChanged) changed = true;
+    if (pairChanged && !resetPath && record.phase==='direct' && record.direct_stage==='ice' &&
+        !Object.keys(record.ice ?? {}).length && !this.established(record)) {
+      record.generation=this.nextGeneration(record); record.ice={}; record.established={}; resetPath=true;
+      await clearUpgrade(this,record); await this.revokeHole(record); this.revokePeerRelay(record);
+    }
     record.punch_version = punchVersion;
     record.direct_order = directOrder;
     record.punch_schedule = punchSchedule;
@@ -509,13 +521,14 @@ export class RoomICE {
       record.retry_after_ms = 0;
     }
     record.mappings = mappings; record.voice = voice; record.online = true; record.resume_until = 0; record.lease_until = record.local_management ? 0 : Date.now() + LEASE_MS;
+    if (resetPath) this.pairs.start(record);
     this.records.set(key, record);
     // Reconcile also runs after hibernation and before live mapping updates.
     // Refresh the route before persisting or replaying it to either endpoint.
     this.grantPeerRelay(record);
     grantUpgradeActive(this,record);
     if (wantsHole && !record.upgrade && !record.peer_relay && (resetPath || !record.hole)) await this.prepareHole(record);
-    if(resetPath) await startParallel(this,record);
+    if(resetPath && record.direct_stage !== 'pair') await startParallel(this,record);
     if (changed) { record.expires_at = Date.now() + OFFLINE_RETENTION_MS; await this.persist(record); }
     if (changed) { this.notify(record, a.member.device_name, true); this.notify(record, b.member.device_name, true); }
   }
@@ -608,6 +621,8 @@ export class RoomICE {
     const ready=this.ready(record,name);
     const notice=this.cache.notice(record,own.ws);
     if (notice) ready.nat_cache=notice;
+    const pairNotice=this.pairs.notice(record,own.ws,name);
+    if (pairNotice) ready.pair_cache=pairNotice;
     if(record.upgrade?.bootstrap) {
       ready.parallel_relay=this.ready(activeRecord(record),name);
       if (own.member.auth_mode === 'pake-cpace-v1') {
@@ -643,6 +658,7 @@ export class RoomICE {
     if (record.upgrade) Object.assign(ready,{upgrade_probe:true,upgrade_idle:record.upgrade.idle===true,upgrade_commit:record.upgrade.committed===true});
     if (record.peer_relay) Object.assign(ready,{peer_relay_version:PEER_RELAY_VERSION,peer_relay:record.peer_relay});
     if (record.direct_order) Object.assign(ready,{direct_order:record.direct_order,direct_stage:record.direct_stage??'ice'});
+    if (record.direct_stage==='pair') ready.direct_stage='pair';
     if (record.punch_schedule) ready.punch_schedule = record.punch_schedule;
     if (record.punch_calibration) ready.punch_calibration = record.punch_calibration;
     if (record.punch_start) ready.punch_start = record.punch_start;
@@ -659,6 +675,7 @@ export class RoomICE {
       const peerName=record.a===name?record.b:record.a;
       const cached = record.ice[peerName]; if (!cached) return;
       const common = { transport_id: record.id, transport_generation: record.generation, peer_device: peerName };
+      if (cached.pair_ready) send(ws, withProof(cached,{...common,type:'pair_cache',pair:cached.pair_ready}));
       if (cached.description) send(ws, withProof(cached,{ ...common, type: "ice_description", ...cached.description }));
       for (const candidate of cached.candidates ?? []) send(ws, withProof(cached,{ ...common, type: "ice_candidate", candidate }));
       if (cached.end) send(ws, withProof(cached,{ ...common, type: "ice_candidate", end_of_candidates: true }));
@@ -770,7 +787,7 @@ export class RoomICE {
     return attachment[countKey] <= limit;
   }
   async handle(ws, member, message, messageBytes = encoder.encode(JSON.stringify(message)).length) {
-    if (!['transport_upgrade_prepared','peer_relay_failed','nat_punch','nat_status','hole_failed','transport_sync','transport_renew','transport_restart','ice_description','ice_candidate','transport_established','transport_failed','turn_request'].includes(message.type)) return false;
+    if (!['pair_cache','transport_upgrade_prepared','peer_relay_failed','nat_punch','nat_status','hole_failed','transport_sync','transport_renew','transport_restart','ice_description','ice_candidate','transport_established','transport_failed','turn_request'].includes(message.type)) return false;
     if (member.signal_version !== 2) { fault(ws, "protocol_mismatch", "此消息需要新版协调协议", message); return true; }
     if (messageBytes > 64*1024) { fault(ws, "message_too_large", "ICE message exceeds 64 KiB", message); return true; }
     if (!this.takeRate(ws)) { fault(ws, "rate_limited", "协调消息过于频繁", message); return true; }
@@ -850,6 +867,14 @@ export class RoomICE {
       if (record.blocked) { fault(ws,record.blocked,"传输校验失败，等待配置或运行实例更新",message); return true; }
       if (!decimal(message.expected_generation)) { fault(ws, "invalid_generation", "传输代次格式无效", message); return true; }
       if (message.expected_generation !== record.generation) { this.notify(record, name, true); return true; }
+      if (record.direct_stage === 'pair' && message.reason === 'pair_failed') {
+        this.pairs.reject(record);
+        record.generation=this.nextGeneration(record); record.direct_stage='ice'; record.phase='direct'; record.round=0;
+        record.ice={}; record.established={}; record.retry_after_ms=0; record.direct_failures=0;
+        await clearUpgrade(this,record); await this.revokeHole(record); this.revokePeerRelay(record);
+        if (!record[relayParent]) await startParallel(this,record);
+        await this.persist(record); await this.scheduleCleanup(); this.notify(record,record.a); this.notify(record,record.b); return true;
+      }
       if (await handleUpgrade(this,record,name,message)) return true;
       // A successful endpoint can only lose its path explicitly. Delayed
       // discovery failures must not restart an already-established generation.
@@ -911,15 +936,17 @@ export class RoomICE {
       record.manual_probe = manual || (record.manual_probe===true && !wrapped &&
         ['ice_failed','path_failed','direct_exhausted','peer_relay_failed'].includes(message.reason));
       record.generation = this.nextGeneration(record); record.ice = {};record.established={};
+      record.pair_resume=null;
+      if (!manual && direct && ['path_lost','retry'].includes(message.reason)) this.pairs.start(record);
       record.retry = (record.retry ?? 0) + 1;
       record.relay_only ??= [false,false];
-      record.retry_after_ms = wrapped && !manual && message.reason !== "turn_refresh" ? Math.min(15_000, 1000 * 2 ** Math.min(record.retry, 4)) : 0;
+      record.retry_after_ms = record.direct_stage !== 'pair' && wrapped && !manual && message.reason !== "turn_refresh" ? Math.min(15_000, 1000 * 2 ** Math.min(record.retry, 4)) : 0;
       record.lease_until = record.local_management ? 0 : Date.now() + LEASE_MS;
       this.revokePeerRelay(record);
       const tryPeer=direct && !startPunch && !retryDirect && ['ice_failed','path_failed','direct_exhausted'].includes(message.reason);
       if (tryPeer) this.preparePeerRelay(record);
       if (record.hole_version && !record.peer_relay) await this.prepareHole(record);
-      if(!record[relayParent] && !manual && await startParallel(this,record)) return true;
+      if(record.direct_stage!=='pair' && !record[relayParent] && !manual && await startParallel(this,record)) return true;
       await this.persist(record); this.notify(record, record.a); this.notify(record, record.b); return true;
     }
     if (!decimal(message.transport_generation) || message.transport_generation !== record.generation) return true;
@@ -931,8 +958,10 @@ export class RoomICE {
         record.established??={};
         record.established[name]={generation:record.generation,path_type:message.path_type};
         const cached = this.cache.confirm(record,member,ws,message,punchModel);
+        const pairCached = this.pairs.confirm(record,member,ws,message);
+        if (pairCached) for (const {node} of this.room.control.nodes.values()) this.pairs.endFromNode(node);
         await this.persist(record);
-        if (cached) await this.scheduleCleanup();
+        if (cached || pairCached) await this.scheduleCleanup();
       }
       record.direct_failures=0;
       if (record.retry || record.retry_after_ms) { record.retry = 0; record.retry_after_ms = 0; await this.persist(record); }
@@ -948,7 +977,7 @@ export class RoomICE {
     const previous = record.ice[name] ?? { candidates: [], candidate_bytes: 0 };
     const cached = { ...previous, candidates: [...(previous.candidates ?? [])], candidate_bytes: previous.candidate_bytes ?? 0,
       ...(previous.punch ? {punch:[...previous.punch]} : {}) };
-    const protectedMessage = ['ice_description','ice_candidate','nat_status'].includes(message.type) || message.type==='nat_punch' && !['start_probe','start_ready'].includes(message.punch?.kind);
+    const protectedMessage = ['pair_cache','ice_description','ice_candidate','nat_status'].includes(message.type) || message.type==='nat_punch' && !['start_probe','start_ready'].includes(message.punch?.kind);
     let peerProof;
     if (member.auth_mode==='pake-cpace-v1' && protectedMessage) {
       const p=message.peer_proof;
@@ -959,7 +988,15 @@ export class RoomICE {
       peerProof={session:p.session,sequence:p.sequence,body:p.body,mac:p.mac};
     }
     let outgoing, changed = true;
-    if(message.type==='nat_punch') {
+    if(message.type==='pair_cache') {
+      const value=message.pair, side=record.a===name?0:1;
+      if (record.direct_stage!=='pair' || !record.pair_resume || value?.kind!=='ready' ||
+          value.revision!==record.pair_resume.revision || value.owner!==record.cache_owners?.[side] ||
+          !validBase64(value.nonce,32,32)) return true;
+      const pair={kind:'ready',revision:value.revision,owner:value.owner,nonce:value.nonce};
+      if (cached.pair_ready && !same(cached.pair_ready,pair)) return true;
+      cached.pair_ready=pair; outgoing={type:'pair_cache',pair};
+    } else if(message.type==='nat_punch') {
       const index=record.a===name?0:1, p=message.punch;
       const starting=['start_probe','start_ready'].includes(p?.kind);
       if (starting && record.punch_start!==PUNCH_START || p?.kind==='go' && record.punch_start===PUNCH_START) return true;

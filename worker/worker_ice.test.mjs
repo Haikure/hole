@@ -10,6 +10,7 @@ import {HOLE_VERSION,deviceRelayPlan,validNATPlan,validPunch} from './worker_ice
 import { roomSigningBytes } from './worker_room.mjs';
 import { WORKER_VERSION } from './software_version.mjs';
 import { NATCache, cacheTTL, cacheOwner } from './worker_nat_cache.mjs';
+import { PAIR_CACHE_VERSION, PAIR_CACHE_TTL_MS } from './worker_pair_cache.mjs';
 
 test('device platforms reach signed room state, transport notices and panel icons across hibernation', async()=>{
  const f=await modernFixture(),page=panelGraphFixture();
@@ -1953,13 +1954,13 @@ test('world voice server pairs only uplinks and preserves forwarding capacity an
  assert.equal(active(restored).length,0);
 });
 
-async function modernFixture() {
+async function modernFixture(env = {}) {
  Object.defineProperty(webcrypto.subtle,'timingSafeEqual',{value:timingSafeEqual,configurable:true});
  const f=fixture();
  const keys=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const encrypt=await webcrypto.subtle.importKey('spki',await webcrypto.subtle.exportKey('spki',keys.publicKey),{name:'ECDH',namedCurve:'P-256'},false,[]);
  const newRoom=()=>{
-  const r=new Room(f.state,{});
+  const r=new Room(f.state,env);
   // These lifecycle tests substitute certificate lookup; graph signatures and
   // notice encryption still use real keys and the production implementation.
   r.control.certificate=async()=>({verify:keys.publicKey,encrypt});
@@ -2336,6 +2337,197 @@ test('NAT cache stores fresh sampling after the issued revision expires',t=>{
  assert.equal(cache.confirm(record,members[0],a,report,model),false);
  assert.equal(cache.confirm(record,members[1],b,peerReport,model),false);
  assert.deepEqual(cache.notice(record,a),saved);
+});
+
+const pairCacheCaps = {core_version:'1.1.2',pair_cache_version:PAIR_CACHE_VERSION,punch_version:'nat-punch-v1',
+ punch_schedule:'ordered-v1',direct_order:'ice-first-v1',punch_calibration:'barrier-v1',
+ punch_cone_pool:'retained-v1',punch_start:'worker-rtt-v1'};
+
+async function joinPairCacheDevice(f, room, ws, member, keys) {
+ await room.webSocketMessage(ws,JSON.stringify(member));
+ const challenge=ws.messages.at(-1);
+ assert.equal(challenge.type,'join_challenge');
+ assert.equal(challenge.pair_cache_version,member.pair_cache_version);
+ const key=Buffer.from(await webcrypto.subtle.exportKey('raw',keys.publicKey)).toString('base64');
+ const body=['hole-nat-cache-v1',challenge.join_challenge,btoa('fixture'),member.device_name,
+  member.runtime_id,member.cert_fingerprint,member.declaration.id].join('\n');
+ const claim={key,signature:Buffer.from(await webcrypto.subtle.sign('Ed25519',keys.privateKey,Buffer.from(body))).toString('base64')};
+ await room.webSocketMessage(ws,JSON.stringify({...member,join_proof:await f.joinProof(member,challenge.join_challenge),nat_cache_claim:claim}));
+ assert.equal(ws.deserializeAttachment().nat_owner,key);
+ return key;
+}
+
+async function commitPairCache(room, record, sockets, owners, tag = 1) {
+ const send=(name,message)=>room.webSocketMessage(sockets[name],JSON.stringify(message));
+ await send(record.a,{type:'transport_restart',transport_id:record.id,expected_generation:record.generation,
+  phase:'relay_udp',reason:'ice_failed'});
+ assert.equal(record.direct_stage,'punch');
+ const snapshot={status:'complete',type:'symmetric',mapping_behavior:'endpoint_dependent',predictability:'incremental',
+  samples:4,probed_at:new Date(Date.now()).toISOString(),public_ip:'198.51.100.1'};
+ for(const name of [record.a,record.b]) record.ice[name]={candidates:[],punch:[{kind:'offer',model_reuse:true,snapshot},
+  {kind:'calibrated',round:1,trial:1,result:'ok'},...(name===record.a?[{kind:'go',round:1,trial:1}]:[])]};
+ const reports=[record.a,record.b].map((name,i)=>({type:'transport_established',transport_id:record.id,
+  transport_generation:record.generation,path_type:'direct',pair_success:{peer_owner:owners[i?record.a:record.b],
+   round:1,trial:1,sealed:Buffer.alloc(300,tag+i).toString('base64')},
+  punch_success:{round:1,trial:1,sealed:Buffer.alloc(400,tag+10+i).toString('base64')}}));
+ const before=room.ice.pairs.entries.size;
+ await send(record.a,reports[0]);
+ assert.equal(room.ice.pairs.entries.size,before,'single-sided success saved a pair');
+ await send(record.b,reports[1]);
+ assert.equal(room.ice.pairs.entries.size,before+1);
+ return reports;
+}
+
+test('pair cache keeps separate peer ciphertext and the last group WSS end time across hibernation',async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const f=await modernFixture({NAT_CACHE_TTL_SECONDS:'0'}),names=['alpha','beta','gamma'];
+ const keys=await Promise.all(names.map(()=>webcrypto.subtle.generateKey('Ed25519',true,['sign','verify'])));
+ const members=await Promise.all(names.map(name=>f.pakeJoin({...modernJoin(name,name==='alpha'?['one']:[],name==='alpha'?[]:['one']),...pairCacheCaps})));
+ let room=f.r,sockets={},owners={};
+ for(let i=0;i<names.length;i++) {
+  sockets[names[i]]=f.socket();
+  owners[names[i]]=await joinPairCacheDevice(f,room,sockets[names[i]],members[i],keys[i]);
+ }
+ assert.equal(room.ice.cache.ttl,0);
+ let records=[...room.ice.records.values()].filter(r=>r.mappings.length);
+ assert.equal(records.length,2);
+ const reports=[];
+ for(let i=0;i<records.length;i++) reports.push(await commitPairCache(room,records[i],sockets,owners,10+i*2));
+ const cache=room.ice.pairs;
+ assert.equal(cache.owners.get(owners.alpha).size,2);
+ // One success is delayed across the group's outage and Worker hibernation.
+ const delayed=records[0], evidence=structuredClone(delayed.ice);
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:delayed.id,
+  expected_generation:delayed.generation,phase:'direct',reason:'manual_renomination'}));
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:delayed.id,
+  expected_generation:delayed.generation,phase:'relay_udp',reason:'ice_failed'}));
+ delayed.ice=evidence;
+ reports[0]=reports[0].map((report,i)=>({...report,transport_generation:delayed.generation,
+  pair_success:{...report.pair_success,sealed:Buffer.alloc(300,20+i).toString('base64')}}));
+ await room.webSocketMessage(sockets.alpha,JSON.stringify(reports[0][0]));
+ assert.notEqual([...cache.entries.values()].find(entry=>entry.names.includes(delayed.b)).revision,delayed.id+'/'+delayed.generation);
+ for(const record of records) {
+  assert.equal(cache.start(record),false,'a lookup invented end_at for a connected pair');
+  const links=name=>records.filter(r=>[r.a,r.b].includes(name)).map(r=>{
+   const peer=r.a===name?r.b:r.a;
+   return {peer_id:peer,runtime_id:members[names.indexOf(peer)].runtime_id,transport_id:r.id,generation:r.generation};
+  });
+  if(record===records[0]) for(let i=0;i<names.length;i++) {
+   await room.webSocketMessage(sockets[names[i]],JSON.stringify({type:'room_graph',room_frames:[await f.nodeFrame(members[i],links(names[i]))]}));
+  }
+ }
+ assert.deepEqual(room.control.component('alpha'),names);
+ for(const name of ['alpha','beta']) {
+  now+=1000;sockets[name].closed=true;
+  await room.webSocketClose(sockets[name],1000,'',true);
+  assert.ok([...cache.entries.values()].every(entry=>entry.end_at===0),'closing one carrier started the group window');
+  assert.equal(records[0].pair_cache_version,PAIR_CACHE_VERSION,'delegation discarded the verified cache owners');
+ }
+ now+=1000;sockets.gamma.closed=true;
+ await room.webSocketClose(sockets.gamma,1000,'',true);
+ const ended=now;
+ assert.ok([...cache.entries.values()].every(entry=>entry.end_at===ended));
+ assert.equal(await f.state.storage.getAlarm(),ended+PAIR_CACHE_TTL_MS);
+ room=f.newRoom();await room.loadState();
+ assert.equal(room.ice.pairs.entries.size,2);
+ for(let i=0;i<names.length;i++) {
+  sockets[names[i]]=f.socket();
+  await joinPairCacheDevice(f,room,sockets[names[i]],members[i],keys[i]);
+ }
+ records=records.map(old=>[...room.ice.records.values()].find(r=>r.id===old.id));
+ const retainedGeneration=records[0].generation;
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_sync'}));
+ assert.equal(records[0].generation,retainedGeneration,'signaling restoration replaced a healthy data path');
+ assert.equal(room.ice.pairs.notice(records[0],sockets.alpha,'alpha').end_at,ended);
+ // Alpha already delivered its success before the outage. Only beta's report
+ // was queued; recovery must commit the new pair without replaying alpha.
+ await room.webSocketMessage(sockets[records[0].b],JSON.stringify(reports[0][1]));
+ const recovered=[...room.ice.pairs.entries.values()].find(entry=>entry.revision===records[0].id+'/'+records[0].generation);
+ assert.ok(recovered,'hibernation lost the already-delivered single-sided success');
+ assert.equal(recovered.end_at,ended,'delayed completion renewed the group window');
+ for(let i=1;i<records.length;i++) for(let side=0;side<2;side++) {
+  await room.webSocketMessage(sockets[side?records[i].b:records[i].a],JSON.stringify(reports[i][side]));
+ }
+ assert.ok([...room.ice.pairs.entries.values()].every(entry=>entry.end_at===ended),'duplicate successes renewed the window');
+ const record=records[0];
+ for(let retry=0;retry<2;retry++) {
+  now+=15_000;
+  await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:record.id,
+   expected_generation:record.generation,phase:'direct',reason:'retry'}));
+  assert.equal(record.direct_stage,'pair');
+  assert.equal(record.retry_after_ms,0,'normal retry backoff delayed cache recovery');
+  const a=room.ice.pairs.notice(record,sockets.alpha,'alpha'),b=room.ice.pairs.notice(record,sockets[record.b],record.b);
+  assert.equal(a.end_at,ended);assert.equal(b.end_at,ended);
+  assert.equal(a.sealed,reports[0][0].pair_success.sealed);
+  assert.equal(b.sealed,reports[0][1].pair_success.sealed);
+  assert.notEqual(a.sealed,b.sealed);
+  await room.webSocketMessage(sockets[record.b],JSON.stringify({type:'transport_sync'}));
+  assert.equal(room.ice.pairs.notice(record,sockets.alpha,'alpha').end_at,ended);
+ }
+ now=ended+PAIR_CACHE_TTL_MS;
+ await f.state.storage.deleteAlarm();await room.alarm();
+ assert.equal(room.ice.pairs.entries.size,0);
+ assert.equal([...f.values.keys()].some(key=>key.startsWith('pair-cache-meta:') || key.startsWith('pair-cache-sealed:')),false);
+ for(let side=0;side<2;side++) await room.webSocketMessage(sockets[side?records[1].b:records[1].a],JSON.stringify(reports[1][side]));
+ assert.equal(room.ice.pairs.entries.size,0,'an expired version was recreated by duplicate reports');
+});
+
+test('pair cache readiness replays with authentication and failure returns both endpoints to ICE preserving NAT models',async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const f=await modernFixture(),names=['alpha','beta'],sockets={},owners={};
+ const keys=await Promise.all(names.map(()=>webcrypto.subtle.generateKey('Ed25519',true,['sign','verify'])));
+ const members=await Promise.all(names.map(name=>f.pakeJoin({...modernJoin(name,name==='alpha'?['one']:[],name==='alpha'?[]:['one']),...pairCacheCaps})));
+ for(let i=0;i<2;i++) {
+  sockets[names[i]]=f.socket();owners[names[i]]=await joinPairCacheDevice(f,f.r,sockets[names[i]],members[i],keys[i]);
+ }
+ let room=f.r,record=[...room.ice.records.values()].find(r=>r.mappings.length);
+ await commitPairCache(room,record,sockets,owners);
+ const model=()=>[...f.values].filter(([key])=>key==='nat-cache-index' || key.startsWith('nat-cache:'));
+ const savedModel=structuredClone(model());assert.equal(savedModel.length,3);
+ const revision=record.id+'/'+record.generation;
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'pair_cache_end',pair_end:{revision,end_at:now}}));
+ const ended=now;now+=1000;
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:record.id,
+  expected_generation:record.generation,phase:'direct',reason:'path_lost'}));
+ assert.equal(record.direct_stage,'pair');
+ const generation=record.generation;
+ const ready=(name,byte)=>({type:'pair_cache',transport_id:record.id,transport_generation:generation,
+  to_peer_id:name==='alpha'?'beta':'alpha',pair:{kind:'ready',revision,owner:owners[name],nonce:Buffer.alloc(32,byte).toString('base64')}});
+ const protect=message=>({...message,peer_proof:{session:'c'.repeat(32),sequence:'1',
+  body:Buffer.from(JSON.stringify(message)).toString('base64'),mac:Buffer.alloc(32).toString('base64')}});
+ const alpha=protect(ready('alpha',1));
+ await room.webSocketMessage(sockets.alpha,JSON.stringify(alpha));
+ assert.deepEqual(sockets.beta.messages.at(-1).peer_proof,alpha.peer_proof);
+ const before=sockets.beta.messages.length;
+ await room.webSocketMessage(sockets.alpha,JSON.stringify(protect(ready('alpha',3))));
+ assert.equal(sockets.beta.messages.length,before,'a different nonce replaced the ready version');
+ await room.webSocketMessage(sockets.beta,JSON.stringify(ready('beta',2)));
+ assert.equal(sockets.beta.messages.at(-1).code,'peer_auth_required');
+ await room.webSocketMessage(sockets.beta,JSON.stringify(protect(ready('beta',2))));
+ room=f.newRoom();await room.loadState();record=[...room.ice.records.values()].find(r=>r.id===record.id);
+ await room.webSocketMessage(sockets.beta,JSON.stringify({type:'transport_sync'}));
+ assert.deepEqual(sockets.beta.messages.findLast(m=>m.type==='pair_cache').peer_proof,alpha.peer_proof);
+ assert.equal(room.ice.pairs.notice(record,sockets.beta,'beta').end_at,ended);
+ await room.webSocketMessage(sockets.beta,JSON.stringify({type:'transport_restart',transport_id:record.id,
+  expected_generation:generation,phase:'direct',reason:'pair_failed'}));
+ const fallback=record.generation;
+ assert.notEqual(fallback,generation);assert.equal(record.direct_stage,'ice');assert.equal(record.phase,'direct');
+ assert.equal(room.ice.pairs.entries.size,0);
+ for(const name of names) assert.equal(sockets[name].messages.findLast(m=>m.type==='transport_ready').direct_stage,'ice');
+ assert.deepEqual(model(),savedModel);
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:record.id,
+  expected_generation:generation,phase:'direct',reason:'pair_failed'}));
+ assert.equal(record.generation,fallback,'a late failure restarted the fallback again');
+ await room.webSocketMessage(sockets.alpha,JSON.stringify({type:'transport_restart',transport_id:record.id,
+  expected_generation:fallback,phase:'relay_udp',reason:'ice_failed'}));
+ assert.equal(record.direct_stage,'punch');
+ assert.equal(room.ice.cache.notice(record,sockets.alpha).sealed,f.values.get('nat-cache:'+owners.alpha));
+ assert.deepEqual(model(),savedModel);
+ // A peer without the explicit capability continues the normal direct order.
+ const mixed=await f.pakeJoin({...members[1],pair_cache_version:undefined});
+ await joinPairCacheDevice(f,room,f.socket(),mixed,keys[1]);
+ assert.equal(record.pair_cache_version,'');
+ assert.equal(record.direct_stage,'punch');
 });
 
 test('PAKE signal cache rejects oversized proofs atomically and replaces NAT snapshots',async t=>{

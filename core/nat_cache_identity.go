@@ -47,8 +47,9 @@ type natCacheSeed struct {
 }
 
 type natCacheIdentity struct {
-	sign ed25519.PrivateKey
-	seal cipher.AEAD
+	sign     ed25519.PrivateKey
+	seal     cipher.AEAD
+	pairSeal cipher.AEAD
 }
 
 func (s *natCacheSeed) identity(r Request, platform Platform, device DevicePlatform) *natCacheIdentity {
@@ -81,7 +82,13 @@ func (s *natCacheSeed) identity(r Request, platform Platform, device DevicePlatf
 	if err != nil {
 		return nil
 	}
-	return &natCacheIdentity{ed25519.NewKeyFromSeed(sign), aead}
+	pairKey, _ := hkdf.Key(sha256.New, secret, nil, pairCacheVersion+"/seal", 32)
+	pairBlock, _ := aes.NewCipher(pairKey)
+	pairAEAD, err := cipher.NewGCMWithRandomNonce(pairBlock)
+	if err != nil {
+		return nil
+	}
+	return &natCacheIdentity{sign: ed25519.NewKeyFromSeed(sign), seal: aead, pairSeal: pairAEAD}
 }
 
 func (id *natCacheIdentity) claim(join iceSignalMessage, nonce string) *natCacheClaim {

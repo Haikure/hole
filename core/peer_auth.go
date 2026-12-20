@@ -830,7 +830,7 @@ func (p *icePeer) restartAuthentication(m iceSignalMessage) bool {
 
 func protectedPeerSignal(m iceSignalMessage) bool {
 	switch m.Type {
-	case "ice_description", "ice_candidate", "nat_status":
+	case "ice_description", "ice_candidate", "nat_status", "pair_cache":
 		return true
 	case "nat_punch":
 		return m.Punch == nil || (m.Punch.Kind != "start_probe" && m.Punch.Kind != "start_ready")

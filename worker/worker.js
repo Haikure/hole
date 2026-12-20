@@ -3,6 +3,7 @@ import { RoomControl, MAX_DECLARATION } from "./worker_room.mjs";
 import { validBase64, validDeviceName, validMappingID, validRoomName, validSessionID, validText, validUint64 } from './worker_validation.mjs';
 import { WORKER_VERSION, modernMember } from "./software_version.mjs";
 import { cacheCapable, cacheOwner } from './worker_nat_cache.mjs';
+import { PAIR_CACHE_VERSION } from './worker_pair_cache.mjs';
 import { handlePanel, PanelSessions, PANEL_SESSION_NAME } from "./worker_panel.mjs";
 export { TurnBroker };
 const ROOM_PATH = "/ws";
@@ -341,7 +342,14 @@ export class Room {
           this.control.rebuild();
           await this.broadcastRoomState();
           await this.reconcile();
+          await this.ice.scheduleCleanup();
         }
+        return;
+      }
+
+      if (message.type === 'pair_cache_end') {
+        if (entry.member.pair_cache_version===PAIR_CACHE_VERSION && this.ice.takeRate(ws)) this.ice.pairs.endFromMember(ws,message.pair_end);
+        await this.ice.scheduleCleanup();
         return;
       }
 
@@ -410,13 +418,15 @@ export class Room {
         const nonce = attachment.join_challenge ?? [...crypto.getRandomValues(new Uint8Array(32))].map(n => n.toString(16).padStart(2,'0')).join('');
         ws.serializeAttachment({ ...attachment, join_deadline: attachment.join_deadline ?? Date.now() + JOIN_TIMEOUT_MS, join_challenge: nonce });
         const offer = this.ice.cache.ttl && cacheCapable(member.core_version);
+        const pairOffer = this.ice.pairs.kv && member.pair_cache_version===PAIR_CACHE_VERSION;
         send(ws, {type:'join_challenge', join_challenge:nonce,
-          ...(offer ? {worker_version:WORKER_VERSION, nat_cache:{ttl:this.ice.cache.ttl}} : {})});
+          ...(offer || pairOffer ? {worker_version:WORKER_VERSION} : {}),
+          ...(offer ? {nat_cache:{ttl:this.ice.cache.ttl}} : {}), ...(pairOffer ? {pair_cache_version:PAIR_CACHE_VERSION} : {})});
         return;
       }
       try { await this.control.verifyJoin(member, message.join_proof, attachment.join_challenge); }
       catch { sendError(ws, 'invalid_join_proof', '入房挑战签名无效'); return; }
-      if (this.ice.cache.ttl) owner = await cacheOwner(member, message.nat_cache_claim, attachment.join_challenge);
+      if (this.ice.cache.ttl || this.ice.pairs.kv && member.pair_cache_version===PAIR_CACHE_VERSION) owner = await cacheOwner(member, message.nat_cache_claim, attachment.join_challenge);
     }
 
     if (modernMember(member)) {
@@ -479,7 +489,8 @@ export class Room {
     }
 
     await this.state.storage.put(memberKey(member.device_name), member);
-    ws.serializeAttachment({ device_name: member.device_name, ...(owner ? {nat_owner:owner} : {}) });
+    ws.serializeAttachment({ device_name: member.device_name, ...(owner ? {nat_owner:owner} : {}),
+      ...(member.pair_cache_version===PAIR_CACHE_VERSION ? {pair_runtime:member.runtime_id} : {}) });
     this.members.set(member.device_name, { ws, member });
     this.registered.set(member.device_name, { ws, member });
     this.control.rebuild();
@@ -604,6 +615,8 @@ export class Room {
   // unreachable, unreferenced declarations after reconciling the graph.
   async removeMember(ws, resumable = false) {
     const name = memberName(ws) ?? findBySocket(this.registered, ws);
+    const ended = this.ice.pairs.signalClosed(ws.deserializeAttachment(),this.control,this.registered,ws,this.ice.records.values());
+    for (const record of ended ?? []) await this.ice.persist(record);
     detach(ws);
     if (name === null) return;
     const entry = this.registered.get(name);

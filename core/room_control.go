@@ -34,16 +34,17 @@ func validDeviceName(value string) bool {
 }
 
 type roomNode struct {
-	DeviceName       string     `json:"device_name"`
-	RuntimeID        string     `json:"runtime_id"`
-	CoreVersion      string     `json:"core_version"`
-	WorkerVersion    string     `json:"worker_version"`
-	Epoch            uint64     `json:"transport_epoch,string"`
-	Revision         uint64     `json:"revision,string"`
-	SignalOnline     bool       `json:"signal_online"`
-	SignalRecovering bool       `json:"signal_recovering"`
-	Resident         bool       `json:"resident"`
-	Neighbours       []roomLink `json:"neighbours"`
+	PairEnds         []pairCacheEnd `json:"pair_ends,omitempty"`
+	DeviceName       string         `json:"device_name"`
+	RuntimeID        string         `json:"runtime_id"`
+	CoreVersion      string         `json:"core_version"`
+	WorkerVersion    string         `json:"worker_version"`
+	Epoch            uint64         `json:"transport_epoch,string"`
+	Revision         uint64         `json:"revision,string"`
+	SignalOnline     bool           `json:"signal_online"`
+	SignalRecovering bool           `json:"signal_recovering"`
+	Resident         bool           `json:"resident"`
+	Neighbours       []roomLink     `json:"neighbours"`
 }
 
 type roomGroup struct {
@@ -461,6 +462,9 @@ func (r *roomControl) publish() {
 	resident := r.online && (r.keepBackup || len(via) == 0 || r.device < via[0])
 	node := roomNode{DeviceName: r.device, RuntimeID: r.runtime, CoreVersion: CoreVersion, WorkerVersion: r.workerVersion,
 		Epoch: r.owner.networkEpoch.Load(), SignalOnline: r.online, SignalRecovering: r.recoveringSignal, Resident: resident, Neighbours: []roomLink{}}
+	if r.owner.pairs != nil {
+		node.PairEnds = r.owner.pairs.ends(pairOwner(r.owner.cacheIdentity.Load()))
+	}
 	for _, peer := range r.peers {
 		node.Neighbours = append(node.Neighbours, peer.roomLink())
 	}
@@ -707,10 +711,15 @@ func (r *roomControl) accept(frame roomFrame, from roomPeer) {
 func decodeRoomNode(frame roomFrame, member voiceRoomMember) (roomNode, bool) {
 	var node roomNode
 	data, err := base64.StdEncoding.DecodeString(frame.Body)
-	if err != nil || json.Unmarshal(data, &node) != nil || node.DeviceName != frame.Origin || node.RuntimeID != frame.Runtime || node.Revision == 0 || node.Epoch < member.TransportEpoch || len(node.Neighbours) > maxPeerTransports || node.CoreVersion != member.CoreVersion {
+	if err != nil || json.Unmarshal(data, &node) != nil || node.DeviceName != frame.Origin || node.RuntimeID != frame.Runtime || node.Revision == 0 || node.Epoch < member.TransportEpoch || len(node.Neighbours) > maxPeerTransports || len(node.PairEnds) > 32 || node.CoreVersion != member.CoreVersion {
 		return node, false
 	}
 	seen := map[string]bool{}
+	for _, ended := range node.PairEnds {
+		if ended.Revision == "" || len(ended.Revision) > 256 || ended.EndAt <= 0 {
+			return node, false
+		}
+	}
 	for _, link := range node.Neighbours {
 		_, runtimeErr := parseSessionID(link.RuntimeID)
 		if link.PeerID == node.DeviceName || !validDeviceName(link.PeerID) || seen[link.PeerID] || link.TransportID == "" || len(link.TransportID) > 256 || link.Generation == 0 || runtimeErr != nil {

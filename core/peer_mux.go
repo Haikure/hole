@@ -23,6 +23,8 @@ const (
 var muxMagic = [4]byte{'H', 'M', 'X', 1}
 
 type muxHello struct {
+	PairCacheVersion   string `json:"pair_cache_version,omitempty"`
+	PairCacheOwner     string `json:"pair_cache_owner,omitempty"`
 	AuthProof          string `json:"auth_proof,omitempty"`
 	CoreVersion        string `json:"core_version"`
 	WorkerVersion      string `json:"worker_version,omitempty"`
@@ -92,6 +94,7 @@ type muxPeer struct {
 	metrics              quicChannelMetrics
 	statsEnabled         bool
 	observedLocalAddress string
+	peerCacheOwner       string
 	ready                iceSignalMessage
 	voiceEnabled         atomic.Bool
 	liveConfig           bool
@@ -201,6 +204,9 @@ func newMuxPeerPrepared(ctx context.Context, owner *icePeer, conn *quic.Conn, re
 	hello.PeerRelayVersion = peerRelayVersion
 	hello.LiveConfig = true
 	hello.ObservedAddress = conn.RemoteAddr().String()
+	if ready.PairCache.valid() {
+		hello.PairCacheVersion, hello.PairCacheOwner = pairCacheVersion, pairOwner(owner.coordinator.cacheIdentity.Load())
+	}
 	if owner.coordinator.auth != nil {
 		hello.AuthProof, err = owner.coordinator.auth.connectionProof(ready, conn.ConnectionState().TLS, owner.coordinator.deviceID())
 		if err != nil {
@@ -276,6 +282,9 @@ func newMuxPeerPrepared(ctx context.Context, owner *icePeer, conn *quic.Conn, re
 	// Publish only after transport identity and the complete hello exchange
 	// succeed. NAT punching validates the optional address before using it.
 	p.observedLocalAddress = remote.ObservedAddress
+	if remote.PairCacheVersion == pairCacheVersion && validPairOwner(remote.PairCacheOwner) {
+		p.peerCacheOwner = remote.PairCacheOwner
+	}
 	p.statsEnabled = remote.QUICStats
 	p.peerRelay = remote.PeerRelayVersion == peerRelayVersion
 	p.peerRelaySend = make(chan []byte, 64)

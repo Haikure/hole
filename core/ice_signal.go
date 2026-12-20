@@ -25,6 +25,11 @@ type iceSignalMessage struct {
 	NATCacheClaim        *natCacheClaim    `json:"nat_cache_claim,omitempty"`
 	NATCache             *natCacheNotice   `json:"nat_cache,omitempty"`
 	PunchSuccess         *natPunchSuccess  `json:"punch_success,omitempty"`
+	PairCacheVersion     string            `json:"pair_cache_version,omitempty"`
+	PairCache            *pairCacheNotice  `json:"pair_cache,omitempty"`
+	Pair                 *pairCacheSignal  `json:"pair,omitempty"`
+	PairEnd              *pairCacheEnd     `json:"pair_end,omitempty"`
+	PairSuccess          *pairCacheSuccess `json:"pair_success,omitempty"`
 	PeerAuth             *peerAuthMessage  `json:"peer_auth,omitempty"`
 	PeerProof            *peerSignalProof  `json:"peer_proof,omitempty"`
 	Declaration          *roomFrame        `json:"declaration,omitempty"`

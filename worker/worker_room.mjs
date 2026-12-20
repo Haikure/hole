@@ -178,6 +178,9 @@ export class RoomControl {
     const node = JSON.parse(decoder.decode(unb64(frame.body)));
     if (typeof node.worker_version !== 'string' || node.worker_version !== '' && !versionAtLeast(node.worker_version, '0.0.0') || node.signal_recovering !== undefined && typeof node.signal_recovering !== 'boolean') throw new Error('invalid room node version or state');
     if (node.device_name !== member.device_name || node.runtime_id !== member.runtime_id || node.core_version !== member.core_version || !decimal(node.revision) || node.revision === '0' || !decimal(node.transport_epoch) || typeof node.signal_online !== 'boolean' || typeof node.resident !== 'boolean' || !Array.isArray(node.neighbours) || node.neighbours.length > 16) throw new Error('invalid room node');
+    if (node.pair_ends!==undefined && (!Array.isArray(node.pair_ends) || node.pair_ends.length>32 ||
+        !node.pair_ends.every(value=>typeof value?.revision==='string' && value.revision.length>0 && value.revision.length<=256 &&
+          Number.isSafeInteger(value.end_at) && value.end_at>0))) throw new Error('invalid pair endings');
     const neighbours = new Set();
     for (const link of node.neighbours) {
       if (!validDeviceName(link.peer_id) || link.peer_id === node.device_name || neighbours.has(link.peer_id) || !validSessionID(link.runtime_id) || !validText(link.transport_id, 256) || !link.transport_id || !decimal(link.generation, true)) throw new Error('invalid room link');
@@ -187,6 +190,7 @@ export class RoomControl {
     if (!current || current.runtime_id !== member.runtime_id || current.cert_fingerprint !== member.cert_fingerprint || current.core_version !== node.core_version || BigInt(node.transport_epoch) < BigInt(current.transport_epoch)) return false;
     if (previous?.node.runtime_id === node.runtime_id && BigInt(previous.node.revision) >= BigInt(node.revision)) return false;
     nodes.set(member.device_name, { node, frame });
+    if (nodes===this.nodes) this.room.ice.pairs.endFromNode(node);
     return true;
   }
 
@@ -213,6 +217,7 @@ export class RoomControl {
       // before this batch commits. Keep the other current declarations.
       if (!current || current.runtime_id !== value.node.runtime_id || current.certificate !== value.frame.certificate || current.core_version !== value.node.core_version || BigInt(value.node.transport_epoch) < BigInt(current.transport_epoch)) continue;
       this.nodes.set(device, value);
+      this.room.ice.pairs.endFromNode(value.node);
       changed = true;
     }
     if (changed) await this.state.storage.put('room_nodes', [...this.nodes.values()].map(value => value.frame));

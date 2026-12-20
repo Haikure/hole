@@ -34,6 +34,7 @@ type iceCoordinator struct {
 	peerRelayPaths           map[sessionID]*peerRelayPath
 	natAllocation            *natAllocationGate
 	cacheSeed                *natCacheSeed
+	pairs                    *pairCacheStore
 	cacheIdentity            atomic.Pointer[natCacheIdentity]
 	natMu                    sync.Mutex
 	natSnapshot              NATSnapshot
@@ -98,6 +99,7 @@ func newICECoordinator(ctx context.Context, r Request, platform Platform, device
 	ctx, cancel := context.WithCancel(ctx)
 	c := &iceCoordinator{ctx: ctx, cancel: cancel, platform: platform, sessions: sessions, identity: identity, runtimeID: runtimeID, fingerprint: certFingerprint(identity.Certificates[0]), emit: emit, networkObserved: networkObserved, desired: r, reset: make(chan struct{}, 1), updates: make(chan struct{}, 1), peers: map[string]*icePeer{}, turnState: "pending", turnChanged: make(chan struct{}), voiceMembers: map[string]voiceRoomMember{}, natProbeWake: make(chan struct{}, 1)}
 	c.devicePlatform = devicePlatform
+	c.pairs = &pairCacheStore{}
 	if r.Config.Voice.Enabled {
 		c.voice = newConfiguredVoiceRuntime(ctx, r.Config)
 	}
@@ -215,7 +217,7 @@ func (c *iceCoordinator) pin(ctx context.Context) (Platform, error) {
 
 func (m iceSignalMessage) wakesSignal() bool {
 	switch m.Type {
-	case "room_graph", "transport_established", "peer_relay_failed", "nat_status":
+	case "room_graph", "transport_established", "peer_relay_failed", "nat_status", "pair_cache_end":
 		// Losing the signaling socket must not turn routine reports or relay
 		// cleanup into a request for a new direct connection.
 		return false
@@ -255,11 +257,14 @@ func (c *iceCoordinator) send(m iceSignalMessage) error {
 			}
 			queued := false
 			switch m.Type {
-			case "transport_restart", "transport_established", "transport_failed", "hole_failed", "peer_relay_failed", "nat_status":
+			case "transport_restart", "transport_established", "transport_failed", "hole_failed", "peer_relay_failed", "nat_status", "pair_cache_end":
 				c.mu.Lock()
 				peer := c.peers[m.TransportID]
 				c.mu.Unlock()
 				key := m.Type + "/" + m.TransportID
+				if m.PairEnd != nil {
+					key += "/" + m.PairEnd.Revision
+				}
 				if peer != nil && peer.relayPeer() != nil {
 					key += "/" + strconv.FormatUint(max(m.TransportGeneration, m.ExpectedGeneration), 10)
 				}
@@ -498,6 +503,9 @@ func (c *iceCoordinator) memberDeclaration(r Request, epoch uint64) iceSignalMes
 	join.VoiceServer = r.Config.Voice.Server
 	join.VoiceForwardOnly = r.Config.Voice.ForwardOnly
 	join.CoreVersion = CoreVersion
+	if c.cacheSeed != nil {
+		join.PairCacheVersion = pairCacheVersion
+	}
 	join.Platform = c.devicePlatform
 	join.Certificate = base64.StdEncoding.EncodeToString(c.identity.Certificates[0].Certificate[0])
 	if c.room != nil {
@@ -632,7 +640,7 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			return err
 		}
 		join.JoinProof = &proof
-		cacheEnabled := c.cacheSeed != nil && m.NATCache.enabled() && softwareVersionAtLeast(m.WorkerVersion, natCacheMinimum) &&
+		cacheEnabled := c.cacheSeed != nil && (m.NATCache.enabled() || m.PairCacheVersion == pairCacheVersion) && softwareVersionAtLeast(m.WorkerVersion, natCacheMinimum) &&
 			softwareVersionAtLeast(CoreVersion, natCacheMinimum)
 		c.natMu.Lock()
 		c.natDeferProbe = cacheEnabled
@@ -723,6 +731,17 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			}
 		}
 	case "transport_ready":
+		if m.PairCache != nil {
+			if !m.PairCache.valid() {
+				return &Fault{Code: "protocol_mismatch", Message: "配对缓存元数据无效"}
+			}
+			if m.PairCache.received.IsZero() {
+				m.PairCache.received = time.Now()
+			}
+			if c.pairs != nil {
+				c.pairs.observe(m.PairCache)
+			}
+		}
 		if !sameSignalingConfig(sessionRequest, c.request()) {
 			return nil
 		}
@@ -773,7 +792,7 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 			if m.RelayPairing != "" && m.RelayPairing != relayPairingAll {
 				return &Fault{Code: "protocol_mismatch", Message: "协调服务返回了不支持的中继配对策略"}
 			}
-			if m.DirectOrder != "" && (m.DirectOrder != directOrderICEFirst || m.PunchVersion != natPunchVersion || (m.DirectStage != "ice" && m.DirectStage != "punch") || m.RelayRequired) {
+			if m.DirectOrder != "" && (m.DirectOrder != directOrderICEFirst || m.PunchVersion != natPunchVersion || (m.DirectStage != "ice" && m.DirectStage != "punch" && m.DirectStage != "pair") || m.RelayRequired) {
 				return &Fault{Code: "protocol_mismatch", Message: "协调服务返回了无效的直连尝试顺序"}
 			}
 			if m.PunchCalibration != "" && (m.PunchCalibration != natPunchCalibration || m.PunchSchedule != natPunchSchedule || m.DirectOrder != directOrderICEFirst) {
@@ -900,7 +919,7 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 		if m.Profile != ProfileFixed {
 			c.requestTURN()
 		}
-	case "ice_description", "ice_candidate", "nat_status", "nat_punch":
+	case "ice_description", "ice_candidate", "nat_status", "nat_punch", "pair_cache":
 		c.mu.Lock()
 		p := c.peers[m.TransportID]
 		c.mu.Unlock()

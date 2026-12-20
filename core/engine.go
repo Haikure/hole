@@ -90,6 +90,7 @@ type Engine struct {
 	network             NetworkSnapshot
 	natAllocation       natAllocationGate
 	cacheSeed           natCacheSeed
+	pairCache           pairCacheStore
 	natDiagnostic       NATDiagnostic
 	natProbeCancel      context.CancelFunc
 	natProbeDone        chan struct{}

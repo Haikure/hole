@@ -23,6 +23,8 @@ type iceAttempt struct {
 	stunExits       []natExit
 	cache           *punchCache
 	punchSuccess    *natPunchSuccess
+	pairPayload     *pairCachePayload
+	pairSuccess     *pairCacheSuccess
 	directExhausted bool
 	punchBuffered   []natPunchSignal // owned by the attempt's signaling reader
 	ctx             context.Context
@@ -52,10 +54,32 @@ type liveICETransport struct {
 	expires      int64
 	once         sync.Once
 	fixedCleanup func()
+	pairMu       sync.Mutex
+	pairClosed   bool
+	pairEnded    func()
+}
+
+func (t *liveICETransport) onPairEnd(fn func()) {
+	t.pairMu.Lock()
+	closed := t.pairClosed
+	if !closed {
+		t.pairEnded = fn
+	}
+	t.pairMu.Unlock()
+	if closed {
+		fn()
+	}
 }
 
 func (t *liveICETransport) close() {
 	t.once.Do(func() {
+		t.pairMu.Lock()
+		t.pairClosed = true
+		ended := t.pairEnded
+		t.pairMu.Unlock()
+		if ended != nil {
+			ended()
+		}
 		// Send the QUIC close while the bound UDP path is still available.
 		t.mux.stop()
 		t.cancel()
@@ -697,6 +721,9 @@ func (p *icePeer) failed(a *iceAttempt, err error) {
 		return
 	}
 	fault := classifyError(err)
+	if a.ready.DirectStage == "pair" {
+		fault = &Fault{Code: "ice_path_failed", Message: "配对缓存重连失败：" + detail}
+	}
 	switch fault.Code {
 	case "network_error", "network_dns_failed", "network_timeout", "network_unreachable", "connection_refused", "connection_closed", "tls_certificate_invalid":
 		fault = &Fault{Code: "ice_path_failed", Message: "当前网络路径尚未连通：" + detail}
@@ -742,6 +769,18 @@ func (p *icePeer) failed(a *iceAttempt, err error) {
 		_ = p.coordinator.send(report)
 	} else {
 		reason := "path_failed"
+		if a.ready.DirectStage == "pair" {
+			if p.coordinator.pairs != nil {
+				p.coordinator.pairs.reject(a.ready.PairCache)
+			}
+			var round *int
+			if a.ready.RelayRound != nil {
+				zero := 0
+				round = &zero
+			}
+			p.restartWithRoundFrom(a.ready, round, "direct", "pair_failed", a)
+			return
+		}
 		if a.ready.Phase == "direct" && a.ready.DirectOrder == directOrderICEFirst && a.ready.DirectStage == "ice" {
 			reason = "ice_failed"
 		}
@@ -782,7 +821,10 @@ func (p *icePeer) attempt(a *iceAttempt) {
 			a.cancel()
 		}
 	}()
-	if a.ready.RetryAfterMS > 0 {
+	notice := a.ready.PairCache
+	cachePending := a.ready.Phase == "direct" && !a.ready.ManualProbe && !a.ready.UpgradeProbe &&
+		notice.valid() && notice.EndAt > 0 && time.Now().Before(notice.deadline())
+	if a.ready.RetryAfterMS > 0 && !cachePending {
 		timer := time.NewTimer(time.Duration(a.ready.RetryAfterMS) * time.Millisecond)
 		select {
 		case <-a.ctx.Done():
@@ -797,6 +839,22 @@ func (p *icePeer) attempt(a *iceAttempt) {
 		p.failed(a, &Fault{Code: "protocol_mismatch", Message: "仅中继连接不能执行直连尝试"})
 		return
 	}
+	// A replacement coordinator may receive the retained generation after a
+	// signaling resume. Request a fresh cache stage before rebuilding that path.
+	if cachePending && a.ready.DirectStage != "pair" {
+		p.mu.Lock()
+		hasActive := p.active != nil
+		p.mu.Unlock()
+		if !hasActive {
+			var round *int
+			if a.ready.RelayRound != nil {
+				zero := 0
+				round = &zero
+			}
+			p.restartWithRoundFrom(a.ready, round, "direct", "retry", a)
+			return
+		}
+	}
 	platform, err := p.coordinator.pin(a.ctx)
 	if err != nil {
 		p.failed(a, err)
@@ -809,6 +867,22 @@ func (p *icePeer) attempt(a *iceAttempt) {
 		a.process.sampling(p.coordinator.localNATProcess())
 	}
 	var punch *natPunchSession
+	if a.ready.Phase == "direct" && a.ready.DirectStage == "pair" {
+		resume := p.coordinator.prioritizeNATPunch()
+		p.transportEvent(a, "pair_cache", nil)
+		started := time.Now()
+		live, pairErr := p.reconnectPair(a, platform, cfg)
+		resume()
+		if pairErr == nil {
+			owned = true
+			p.serveICETransport(a, live, started)
+			return
+		}
+		if a.ctx.Err() == nil {
+			p.failed(a, pairErr)
+		}
+		return
+	}
 	if a.ready.Phase == "direct" && a.ready.PunchVersion == natPunchVersion && a.ready.DirectOrder != directOrderICEFirst {
 		// Keep ICE first even when the Worker cannot coordinate fallback.
 		a.directExhausted = true
@@ -1437,6 +1511,9 @@ func (p *icePeer) serveICETransport(a *iceAttempt, live *liveICETransport, start
 	a.processStep("connected", "业务线路已建立", 0, 0)
 	a.process.finish("connected", "业务通道已就绪")
 	mux.syncMappings()
+	if selected && live.pathType == "direct" && a.networkEpoch == p.coordinator.networkEpoch.Load() {
+		p.persistPair(a, live)
+	}
 	if old != nil && !a.ready.UpgradeProbe {
 		old.close()
 	}
@@ -1445,6 +1522,7 @@ func (p *icePeer) serveICETransport(a *iceAttempt, live *liveICETransport, start
 	status.TransportID = a.ready.TransportID
 	status.TransportGeneration = a.ready.TransportGeneration
 	status.PathType = live.pathType
+	status.PairSuccess = a.pairSuccess
 	if selected && live.pathType == "direct" && a.networkEpoch == p.coordinator.networkEpoch.Load() {
 		status.PunchSuccess = a.punchSuccess
 	}

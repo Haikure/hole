@@ -700,6 +700,10 @@ func (p *icePeer) predictNATPunch(a *iceAttempt, platform Platform, cfg Config, 
 					return nil, muxErr
 				}
 				selected = sockets[attempt.selected]
+				p.preparePairData(a, platform, selected.LocalAddr(), connection.RemoteAddr(), mux)
+				if a.pairPayload != nil {
+					a.pairPayload.Round, a.pairPayload.Trial = round, trial
+				}
 				localAddress, localType := natPunchPathAddress(ctx, platform, connection.LocalAddr(), connection.RemoteAddr(), mux.observedLocalAddress)
 				if localType == "prflx" {
 					a.process.mapped(selected, localAddress, "peer_observed", round, trial)
