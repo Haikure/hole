@@ -1024,7 +1024,7 @@ private fun processEventTitle(event: NATPunchEvent): String {
     }
     return (if (event.kind == "signal_error") "提交未完成 · " else if (event.direction == "in") "收到 · " else "提交 · ") + name
 }
-private fun processPhase(value: String) = when (value) { "ice", "direct" -> "ICE"; "punch" -> "预测打洞"; "hole" -> "Hole 中继"; "relay", "relay_udp" -> "UDP 中继"; "relay_tcp" -> "TCP 中继"; "nat" -> "NAT 采样"; else -> value.ifBlank { "连接" } }
+private fun processPhase(value: String) = when (value) { "ice", "direct" -> "ICE"; "pair" -> "配对缓存重连"; "punch" -> "预测打洞"; "hole" -> "Hole 中继"; "relay", "relay_udp" -> "UDP 中继"; "relay_tcp" -> "TCP 中继"; "nat" -> "NAT 采样"; else -> value.ifBlank { "连接" } }
 private fun processMode(value: String) = when (value) {
     "single" -> "单侧对称 · 多 socket 探测"; "fixed" -> "双侧对称 · 固定目标预测"; "next" -> "双侧对称 · 下一端口预测"
     "pool" -> "地址池 · 有限端口扫描"; "cone" -> "双端锥形 · ICE 检查"; "ice", "ordinary" -> "普通 ICE"; else -> "连接准备"
@@ -1033,6 +1033,7 @@ private fun processRunState(value: String) = when (value) { "running" -> "进行
 private fun processStage(value: String) = when (value) {
     "preparing" -> "准备连接"; "waiting_nat" -> "等待 NAT 采样"; "nat_sampling" -> "映射与过滤采样"; "strategy" -> "选定打洞策略"
     "cache_hit" -> "复用有效 NAT 模型"; "cache_miss" -> "没有匹配的 NAT 模型"
+    "pair_cache" -> "恢复配对缓存"; "pair_ready" -> "等待对端就绪"
     "reservation" -> "预约打洞时段"; "model", "model_refresh" -> "交换分配模型"; "dns" -> "解析 STUN"; "binding" -> "绑定业务端口"
     "calibration_wait" -> "等待同步校准"; "calibration" -> "校准公网映射"; "coordination" -> "校验双方计划"; "udp" -> "UDP 端口探测"
     "quic" -> "QUIC 握手"; "mux" -> "身份与通道协商"; "connected" -> "业务通道就绪"; "ice" -> "ICE 候选检查"
@@ -1047,8 +1048,8 @@ private fun processStageIcon(value: String): ImageVector = when (value) {
     "nat_extra", "nat_validate", "nat_reuse" -> Icons.Default.Hub
     "nat_classify" -> Icons.Default.AccountTree
     "binding" -> Icons.Default.Hub
-    "reservation", "calibration_wait", "waiting_nat" -> Icons.Default.HourglassEmpty
-    "model", "model_refresh", "strategy", "cache_hit", "cache_miss" -> Icons.Default.AccountTree
+    "reservation", "calibration_wait", "waiting_nat", "pair_ready" -> Icons.Default.HourglassEmpty
+    "model", "model_refresh", "strategy", "cache_hit", "cache_miss", "pair_cache", "pair" -> Icons.Default.AccountTree
     "udp" -> Icons.Default.SwapHoriz
     "quic", "mux" -> Icons.Default.Shield
     "connected" -> Icons.Default.CheckCircle

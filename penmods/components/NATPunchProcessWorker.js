@@ -27,11 +27,12 @@ function datagram(event) { return ["stun_packet", "stun_error", "probe_sent", "p
 function source(value) { return {socket: "socket 绑定", selected_network: "所选网络", selected_route: "实际路由", stun: "STUN 返回", peer_observed: "对端观测", peer_reported: "对端上报", ice_candidate: "ICE 候选"}[value] || "待观测" }
 function role(value) { return {business: "打洞业务", calibration: "STUN 校准", nat_probe: "NAT 采样", nat_base: "基础映射", nat_validation: "跨 socket 验证", nat_filtering: "过滤探测", ice: "ICE 候选"}[value] || text(value) }
 function mode(value) { return {single: "单侧对称 · 多 socket", fixed: "双侧对称 · 固定目标", next: "双侧对称 · 下一端口", pool: "地址池 · 有限扫描", cone: "双端锥形 · ICE", ice: "普通 ICE", ordinary: "普通 ICE", discovery: "NAT 采样"}[value] || "连接准备" }
-function phase(value) { return {ice: "ICE", direct: "ICE", punch: "预测打洞", nat: "NAT 采样", hole: "Hole 中继", relay: "UDP 中继", relay_udp: "UDP 中继", relay_tcp: "TCP 中继"}[value] || text(value) }
+function phase(value) { return {ice: "ICE", direct: "ICE", pair: "配对缓存重连", punch: "预测打洞", nat: "NAT 采样", hole: "Hole 中继", relay: "UDP 中继", relay_udp: "UDP 中继", relay_tcp: "TCP 中继"}[value] || text(value) }
 function state(value) { return {running: "进行中", connected: "已连接", complete: "采样完成", failed: "已结束", cancelled: "已取消", insufficient: "信息不足"}[value] || "准备中" }
 function stage(value) {
     return {preparing: "准备连接", waiting_nat: "等待 NAT 采样", strategy: "选择打洞策略", reservation: "预约打洞时段", model: "交换 NAT 模型", model_refresh: "刷新分配模型",
         cache_hit: "复用有效 NAT 模型", cache_miss: "没有匹配的 NAT 模型",
+        pair_cache: "恢复配对缓存", pair_ready: "等待对端就绪",
         dns: "解析 STUN", binding: "预绑定业务 socket", calibration_wait: "同步校准准备", calibration: "校准公网映射", coordination: "校验双方计划", udp: "UDP 端口探测",
         quic: "QUIC 握手", mux: "身份与通道协商", connected: "业务通道就绪", ice: "ICE 候选检查", nat_sampling: "映射与过滤采样", nat_base: "同 socket 映射采样",
         nat_extra: "新 socket 分配验证", nat_classify: "汇总分类证据", nat_filter_base: "建立过滤基准", nat_filter_ip_port: "变更响应 IP 与端口", nat_filter_port: "变更响应端口",
