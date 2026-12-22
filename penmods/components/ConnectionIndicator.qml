@@ -7,8 +7,8 @@ Item {
     property bool connected: false
     readonly property string phase: connected ? "connected" : requested ? "connecting" : "idle"
     readonly property bool spinning: visible && phase === "connecting"
-    readonly property real minimumSweep: 18
-    readonly property real maximumSweep: 180
+    readonly property real minimumSweep: 10
+    readonly property real maximumSweep: 270
     property real sweep: minimumSweep
     property real baseAngle: -90
     property real tailAdvance: 0
@@ -65,7 +65,8 @@ Item {
             c.stroke()
         }
         NumberAnimation on rotation {
-            from: 0; to: 360; duration: 1400
+            from: 0; to: 360; duration: 1568
+            easing.type: Easing.Linear
             loops: Animation.Infinite
             running: indicator.spinning
         }
@@ -76,18 +77,21 @@ Item {
         NumberAnimation {
             target: indicator; property: "sweep"
             from: indicator.minimumSweep; to: indicator.maximumSweep
-            duration: 640; easing.type: Easing.InOutCubic
+            duration: 667; easing.type: Easing.Bezier
+            easing.bezierCurve: [0.4, 0, 0.2, 1, 1, 1]
         }
         ParallelAnimation {
             NumberAnimation {
                 target: indicator; property: "sweep"
                 from: indicator.maximumSweep; to: indicator.minimumSweep
-                duration: 640; easing.type: Easing.InOutCubic
+                duration: 667; easing.type: Easing.Bezier
+                easing.bezierCurve: [0.4, 0, 0.2, 1, 1, 1]
             }
             NumberAnimation {
                 target: indicator; property: "tailAdvance"
                 from: 0; to: indicator.maximumSweep - indicator.minimumSweep
-                duration: 640; easing.type: Easing.InOutCubic
+                duration: 667; easing.type: Easing.Bezier
+                easing.bezierCurve: [0.4, 0, 0.2, 1, 1, 1]
             }
         }
         ScriptAction {
