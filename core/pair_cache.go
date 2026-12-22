@@ -18,7 +18,8 @@ import (
 
 const pairCacheVersion = "pair-cache-v1"
 const pairCacheLifetime = 180 * time.Second
-const pairCacheBudget = 2 * time.Second
+const pairCacheReadyBudget = 3 * time.Second
+const pairCacheConnectBudget = 2 * time.Second
 
 type pairCacheNotice struct {
 	Version   string `json:"version"`
@@ -330,18 +331,14 @@ func (p *icePeer) reconnectPair(a *iceAttempt, platform Platform, cfg Config) (_
 	if c.pairs == nil || c.auth == nil {
 		return nil, errors.New("pair cache requires authenticated coordination")
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, pairCacheBudget)
+	ctx, cancel := context.WithTimeout(a.ctx, pairCacheReadyBudget)
 	defer cancel()
 	network, _ := cacheNetwork(ctx, platform, cfg.ICE)
 	payload, expires, err := c.pairs.restore(c.cacheIdentity.Load(), n, network)
 	if err != nil {
 		return nil, err
 	}
-	deadline, _ := ctx.Deadline()
-	if expires.Before(deadline) {
-		deadline = expires
-	}
-	ctx, stopExpiry := context.WithDeadline(ctx, deadline)
+	ctx, stopExpiry := context.WithDeadline(ctx, expires)
 	defer stopExpiry()
 	target, _ := netip.ParseAddrPort(payload.Remote)
 	targets := []*net.UDPAddr{net.UDPAddrFromAddrPort(target)}
@@ -402,6 +399,17 @@ func (p *icePeer) reconnectPair(a *iceAttempt, platform Platform, cfg Config) (_
 	if err != nil {
 		return nil, err
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Peer readiness must not consume the UDP, QUIC and mux handshake budget.
+	deadline := time.Now().Add(pairCacheConnectBudget)
+	if expires.Before(deadline) {
+		deadline = expires
+	}
+	ctx, stopConnect := context.WithDeadline(a.ctx, deadline)
+	defer stopConnect()
+	deadline, _ = ctx.Deadline()
 	step("udp", "向缓存的对端地址发送 UDP 探测")
 	attempt.diagnostic = diagnostic
 	connection, err := attempt.run(ctx, diagnostic.Dialer, round, key, targets, p.punchTLS(a))

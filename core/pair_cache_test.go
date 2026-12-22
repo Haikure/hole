@@ -184,7 +184,8 @@ func TestPairCacheReconnectBoundPorts(t *testing.T) {
 	for _, attempt := range attempts {
 		attempt.process = (&natProcessRecorder{}).begin(attempt.ready)
 	}
-	// Deliver readiness through the real PAKE signal sealing and verification.
+	// Deliver PAKE-authenticated readiness after the old total budget would expire.
+	// The UDP, QUIC and mux handshakes must still have time to complete.
 	routeCtx, stopRoutes := context.WithCancel(context.Background())
 	var routes sync.WaitGroup
 	for i, coordinator := range coordinators {
@@ -196,6 +197,11 @@ func TestPairCacheReconnectBoundPorts(t *testing.T) {
 				case message := <-coordinator.sink.messages:
 					if message.Type == "pair_cache" {
 						if opened, ok := coordinators[1-i].auth.open(message); ok {
+							select {
+							case <-routeCtx.Done():
+								return
+							case <-time.After(2200 * time.Millisecond):
+							}
 							attempts[1-i].events <- opened
 						}
 					}
