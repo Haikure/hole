@@ -11,6 +11,7 @@ char *hole_android_call(char *operation, char *input);
 import "C"
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -125,7 +126,28 @@ func hole_mc_call(id C.uint64_t, op *C.char, input *C.char, length C.int) (out *
 	case "stop":
 		err = e.Stop()
 	case "snapshot":
-		value = e.SnapshotJSON()
+		var params map[string]json.RawMessage
+		if length != 0 {
+			err = json.Unmarshal([]byte(C.GoStringN(input, length)), &params)
+			if err == nil && params == nil {
+				err = errors.New("snapshot 参数需要对象")
+			}
+		}
+		discover := false
+		for name, flag := range params {
+			flag = bytes.TrimSpace(flag)
+			if name != "discover_services" || !bytes.Equal(flag, []byte("true")) && !bytes.Equal(flag, []byte("false")) {
+				err = errors.New("snapshot 只接受可选的 discover_services 布尔值")
+				break
+			}
+			discover = bytes.Equal(flag, []byte("true"))
+		}
+		if err == nil {
+			if discover {
+				e.RequestServiceDiscovery()
+			}
+			value = e.SnapshotJSON()
+		}
 	case "set_voice_muted":
 		var inputValue struct {
 			Muted bool `json:"muted"`

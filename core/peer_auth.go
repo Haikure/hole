@@ -455,24 +455,59 @@ func (a *peerAuthentication) pendingFault(now time.Time) *Fault {
 	var fault *Fault
 	device, selected := "", ""
 	for key, m := range a.pending {
-		s := a.states[peerAuthIdentity{m.PeerDevice, m.PeerRuntimeID, m.PeerFingerprint}]
-		if s.authenticated() != nil {
-			continue
-		}
-		var current *Fault
-		if s != nil {
-			current = s.failure
-		}
-		if current == nil && now.Sub(a.pendingAt[key]) >= peerAuthTimeout {
-			current = &Fault{Code: "peer_auth_timeout", Message: "等待对端完成身份认证超时"}
-		}
+		current := a.pendingFaultLocked(key, m, now)
 		if current != nil && (fault == nil || m.PeerDevice < device || m.PeerDevice == device && key < selected) {
-			copy := *current
-			copy.Message = "设备 " + m.PeerDevice + "：" + copy.Message
-			fault, device, selected = &copy, m.PeerDevice, key
+			current.Message = "设备 " + m.PeerDevice + "：" + current.Message
+			fault, device, selected = current, m.PeerDevice, key
 		}
 	}
 	return fault
+}
+
+func (a *peerAuthentication) pendingFaultLocked(key string, m iceSignalMessage, now time.Time) *Fault {
+	s := a.states[peerAuthIdentity{m.PeerDevice, m.PeerRuntimeID, m.PeerFingerprint}]
+	if s.authenticated() != nil {
+		return nil
+	}
+	var fault *Fault
+	if s != nil {
+		fault = s.failure
+	}
+	if fault == nil && now.Sub(a.pendingAt[key]) >= peerAuthTimeout {
+		fault = &Fault{Code: "peer_auth_timeout", Message: "等待对端完成身份认证超时"}
+	}
+	if fault == nil {
+		return nil
+	}
+	copy := *fault
+	return &copy
+}
+
+// Only queued transport requests have connection progress. Discovery and
+// unsolicited PAKE exchanges must not create entries in the connection list.
+func (a *peerAuthentication) pendingSnapshots(now time.Time) []PeerTransportSnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	latest := map[string]PeerTransportSnapshot{}
+	for key, m := range a.pending {
+		if m.Type != "transport_ready" || m.TransportID == "" || m.PeerDevice == "" {
+			continue
+		}
+		if old, exists := latest[m.TransportID]; exists && old.Generation >= m.TransportGeneration {
+			continue
+		}
+		view := PeerTransportSnapshot{PeerID: m.PeerDevice, TransportID: m.TransportID, Generation: m.TransportGeneration,
+			Profile: m.Profile, Voice: m.Voice, MappingCount: len(m.Mappings), State: "authenticating"}
+		if view.Error = a.pendingFaultLocked(key, m, now); view.Error != nil {
+			view.State = "error"
+		}
+		latest[m.TransportID] = view
+	}
+	views := make([]PeerTransportSnapshot, 0, len(latest))
+	for _, view := range latest {
+		views = append(views, view)
+	}
+	return views
 }
 
 func (a *peerAuthentication) enqueue(m iceSignalMessage) {
@@ -674,7 +709,14 @@ func (a *peerAuthentication) declarationLocked(s *peerAuthState, f *roomFrame) b
 // retire an already healthy peer or allocate a socket/TURN allocation.
 func (a *peerAuthentication) authorize(m *iceSignalMessage) bool {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	notify := false
+	defer func() {
+		a.mu.Unlock()
+		if notify && a.owner.emit != nil {
+			a.owner.emit(Event{Kind: "transport", State: "authenticating", Peer: m.PeerDevice,
+				Profile: m.Profile, TransportGeneration: m.TransportGeneration})
+		}
+	}()
 	k := authTransportKey(*m)
 	if m.authRetry {
 		latest, exists := a.pending[k]
@@ -702,6 +744,7 @@ func (a *peerAuthentication) authorize(m *iceSignalMessage) bool {
 			return false
 		}
 		a.pendingAt[k] = time.Now()
+		notify = true
 	}
 	queued := *m
 	queued.authRetry = true
@@ -785,6 +828,7 @@ func (a *peerAuthentication) authorize(m *iceSignalMessage) bool {
 	m.authState = s
 	delete(a.pending, k)
 	delete(a.pendingAt, k)
+	notify = false
 	return true
 }
 
@@ -941,13 +985,14 @@ func (a *peerAuthentication) punchKey(m iceSignalMessage, first, second string) 
 
 // Discard unsigned directory metadata for authenticated peers; their original
 // signed declarations, rather than the Worker's copy, supply service identities.
+// Reading services never starts authentication.
 func (a *peerAuthentication) memberServices(member voiceRoomMember) ([]ServiceAdvertisement, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if member.DeviceName == a.local.Device {
 		return nil, false
 	}
-	s := a.startLocked(peerAuthIdentity{member.DeviceName, member.RuntimeID, member.CertFingerprint})
+	s := a.states[peerAuthIdentity{member.DeviceName, member.RuntimeID, member.CertFingerprint}].authenticated()
 	f := member.Declaration
 	if s == nil || !s.confirmed || f == nil || f.Room != a.room || f.Origin != s.peer.Device || f.Runtime != s.peer.Runtime || f.Kind != "discovery" || f.Target != "" {
 		return nil, false
@@ -955,18 +1000,53 @@ func (a *peerAuthentication) memberServices(member voiceRoomMember) ([]ServiceAd
 	if s.discovery != nil && *s.discovery == *f {
 		return s.services.Services, true
 	}
-	_, key, err := roomCertificate(f.Certificate, s.peer.Fingerprint)
-	if err != nil || !verifyRoomFrame(key, *f) {
-		return nil, false
-	}
-	var d peerDiscoveryDeclaration
-	body, err := base64.StdEncoding.DecodeString(f.Body)
-	if err != nil || len(body) > 4096 || json.Unmarshal(body, &d) != nil || !validServiceAdvertisements(d.Services) || d.Revision == 0 || d.Revision <= s.services.Revision {
+	d, ok := a.discoveryDeclaration(member)
+	if !ok || d.Revision <= s.services.Revision {
 		return nil, false
 	}
 	copy := *f
 	s.discovery, s.services = &copy, d
 	return d.Services, true
+}
+
+// A signed publication is only a discovery hint until PAKE confirms its owner.
+func (a *peerAuthentication) requestServices(member voiceRoomMember) {
+	peer := peerAuthIdentity{member.DeviceName, member.RuntimeID, member.CertFingerprint}
+	if !peer.valid() || peer.Device == a.local.Device {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.states[peer]; s != nil && (s.authenticated() != nil || time.Since(s.created) < peerAuthTimeout) {
+		return
+	}
+	d, ok := a.discoveryDeclaration(member)
+	if !ok {
+		return
+	}
+	for _, service := range d.Services {
+		if service.Kind == "minecraft" {
+			a.startLocked(peer)
+			return
+		}
+	}
+}
+
+func (a *peerAuthentication) discoveryDeclaration(member voiceRoomMember) (peerDiscoveryDeclaration, bool) {
+	f := member.Declaration
+	if f == nil || f.Room != a.room || f.Origin != member.DeviceName || f.Runtime != member.RuntimeID || f.Kind != "discovery" || f.Target != "" {
+		return peerDiscoveryDeclaration{}, false
+	}
+	_, key, err := roomCertificate(f.Certificate, member.CertFingerprint)
+	if err != nil || !verifyRoomFrame(key, *f) {
+		return peerDiscoveryDeclaration{}, false
+	}
+	var d peerDiscoveryDeclaration
+	body, err := base64.StdEncoding.DecodeString(f.Body)
+	if err != nil || len(body) > 4096 || json.Unmarshal(body, &d) != nil || !validServiceAdvertisements(d.Services) || d.Revision == 0 {
+		return peerDiscoveryDeclaration{}, false
+	}
+	return d, true
 }
 
 func (a *peerAuthentication) forgetTransport(id string) {

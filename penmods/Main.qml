@@ -563,6 +563,7 @@ Item {
         try {
             var event = JSON.parse(eventJson).params || {}
             if (event.kind === "config") page.finishConfigSave(event.state, "")
+            else if (event.kind === "transport" && event.state === "authenticating") page.refreshSnapshot()
         } catch (error) { /* Ignore malformed optional notifications. */ }
     }
 
@@ -746,6 +747,7 @@ Item {
             stopped: "已停止",
             error: "错误",
             connecting: "连接中",
+            authenticating: "验证中",
             joining: "加入房间",
             joined: "已加入房间",
             delegated: "通过房间设备接收信令",
@@ -912,6 +914,7 @@ Item {
     }
 
     function peerPathText(peer) {
+        if (asString(peer.state) === "authenticating") return "验证完成后建立连接"
         var path = asString(peer.path_type)
         var family = asString(peer.address_family)
         if (page.isFixedPeer(peer)) return "固定入口直连" + (family.length > 0 ? " · " + family : "")
@@ -940,6 +943,7 @@ Item {
         var state = asString(peer.state)
         var phase = asString(peer.phase)
         var pending = asString(peer.pending_phase)
+        if (state === "authenticating") return ""
         if (page.isFixedPeer(peer)) return page.phaseText("fixed")
         if (pending.length > 0 && pending !== phase)
             return "下一阶段：" + page.phaseText(pending)

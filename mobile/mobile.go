@@ -135,6 +135,10 @@ func (e *Engine) SnapshotJSON() string {
 	return string(data)
 }
 
+func (e *Engine) RequestServiceDiscovery() {
+	e.engine.RequestServiceDiscovery()
+}
+
 // NATPunchProcessJSON incrementally reads one peer's detailed process. It does
 // not open sockets or change the transport's lifetime.
 func (e *Engine) NATPunchProcessJSON(transportID, afterSequence string) string {

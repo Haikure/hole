@@ -80,6 +80,13 @@ func TestCLIFaultKeepsRawCauseAndActionableAdvice(t *testing.T) {
 func TestCLIPeerRelayPathShowsTheNode(t *testing.T) {
 	r, output := testReporter(t)
 	p := core.PeerTransportSnapshot{PeerID: "peer", TransportID: "peer-relay-1", Profile: core.ProfileICE, Phase: "peer_relay", State: "connecting"}
+	p.State = "authenticating"
+	r.peer(p)
+	if !strings.Contains(output.String(), "验证中") {
+		t.Fatal("queued authentication was not shown", output)
+	}
+	output.Reset()
+	p.State = "connecting"
 	r.peer(p)
 	if !strings.Contains(output.String(), "节点中继") {
 		t.Fatal(output)

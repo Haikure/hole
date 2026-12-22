@@ -80,9 +80,25 @@ func discoveryServices(provide []Provide) []ServiceAdvertisement {
 	return services
 }
 
-// Uses a copied directory after releasing roomControl.mu: authentication can
-// acquire the signaling lock. Includes members before a data connection exists;
-// Members remains the reachable graph view.
+func (r *roomControl) requestServiceDiscovery() {
+	if r.owner.auth == nil || r.owner.ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	directory := make([]voiceRoomMember, 0, len(r.directory))
+	for _, member := range r.directory {
+		directory = append(directory, member)
+	}
+	r.mu.Unlock()
+	sort.Slice(directory, func(i, j int) bool { return directory[i].DeviceName < directory[j].DeviceName })
+	// Authentication can acquire the signaling lock; release the room lock first.
+	for _, member := range directory {
+		r.owner.auth.requestServices(member)
+	}
+}
+
+// Reads only authenticated publications from a copied directory. Services can
+// precede a data connection; Members remains the reachable graph view.
 func (r *roomControl) services(directory []voiceRoomMember) []DiscoveredService {
 	items := []DiscoveredService{}
 	for _, member := range directory {

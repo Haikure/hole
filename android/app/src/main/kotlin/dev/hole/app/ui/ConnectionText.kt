@@ -8,6 +8,7 @@ fun connectionTitle(s: CoreSnapshot): String = when {
     !s.runRequested -> "连接已停止"
     s.mappings.any { it.state == "active" } || s.peers.any { it.state in setOf("active", "switching") } -> "转发连接正常"
     s.fault?.severity == "error" || s.errorCode in setOf("signal_auth_failed", "invalid_token", "peer_auth_failed", "peer_auth_timeout", "protocol_mismatch", "worker_upgrade_required", "invalid_config", "insecure_signal", "fixed_relay_conflict") -> "连接需要处理"
+    s.peers.any { it.state == "authenticating" } -> "设备验证中"
     s.signalState in setOf("joined", "delegated") && s.mappings.isEmpty() -> "已就绪，尚未启用服务"
     s.signalState in setOf("joined", "delegated") && s.peers.isEmpty() -> "等待对端设备"
     s.peers.any { it.state == "reconnecting" } || s.engineState == "recovering" -> "正在恢复连接"
@@ -35,11 +36,13 @@ fun phaseLabel(phase: String): String = when (phase) {
 }
 fun isFixedPeer(p: PeerSnapshot): Boolean = p.profile == "fixed-quic-mux-v1" || p.phase == "fixed" || p.pathType == "fixed"
 fun peerPhaseLabel(p: PeerSnapshot): String = when {
+    p.state == "authenticating" -> "验证完成后建立连接"
     isFixedPeer(p) -> phaseLabel("fixed")
     p.state == "waiting_credentials" -> "等待中继凭据，尚未开始探测"
     else -> phaseLabel(p.phase)
 }
 fun peerPathLabel(p: PeerSnapshot): String = when {
+    p.state == "authenticating" -> peerPhaseLabel(p)
     p.pathType == "peer_relay" -> "节点中继 · ${p.relayDevice}"
     p.pathType == "hole" -> "Hole 中继 · ${p.relayDevice}"
     isFixedPeer(p) -> "固定入口直连${p.addressFamily.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}"
@@ -86,6 +89,7 @@ fun voicePathLabel(path: String): String = when (path) {
 }
 fun fixedConnectionIssue(code: String?): String? = code?.takeIf { it in setOf("fixed_path_failed", "fixed_relay_conflict") }?.let { connectionIssue(it) }
 fun peerStateLabel(p: PeerSnapshot): String = when (p.state) {
+    "authenticating" -> "验证中"
     "waiting_credentials" -> "等待中继凭据"
     "active" -> "已连接"
     "switching" -> "正在切换，现有路径继续工作"

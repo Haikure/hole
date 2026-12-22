@@ -776,6 +776,8 @@ func (r *cliReporter) peerWithPresence(p core.PeerTransportSnapshot, presence cl
 		}
 		attempt := p.State + "/" + phase
 		switch p.State {
+		case "authenticating":
+			message = "验证中"
 		case "connecting", "checking":
 			attempt = "connecting/" + phase
 			message = "尝试连接"

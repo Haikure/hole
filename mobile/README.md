@@ -23,6 +23,8 @@ engine.close();
 创建实例不联网。`stop` 可重复调用并等待清理，`close` 最终关闭实例。
 Android 使用带 `NetworkBinding` 的构造方法；原有构造入口保留兼容。
 
+`snapshotJSON()` 只读取状态。浏览服务目录时先调用 `requestServiceDiscovery()`，已验证的发布者服务会进入后续快照；规则见 [服务发现](../docs/PROTOCOL.md#服务发现)。
+
 | 构造方法 | 平台标识 | 网络接入 |
 | --- | --- | --- |
 | `NewEngine` | `desktop` | Go 网络 API |

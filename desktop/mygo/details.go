@@ -95,8 +95,12 @@ func (a *desktopApp) devices(c *ui.Context) {
 						ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Size(8, 8).Radius(2).Background(identityColor(p.PeerID, a.appearance()))
 							ui.Text(c, p.PeerID).Grow(1).FontSize(18).FontWeight(650).TextColor(ink(a.appearance())).SingleLine()
-							label(c, pathLabel(p.PathType), 12, muted(a.appearance()))
-							label(c, fmt.Sprintf("%d ms", p.RTTMS), 16, ink(a.appearance()))
+							if p.State == "authenticating" {
+								label(c, "验证中", 12, muted(a.appearance()))
+							} else {
+								label(c, pathLabel(p.PathType), 12, muted(a.appearance()))
+								label(c, fmt.Sprintf("%d ms", p.RTTMS), 16, ink(a.appearance()))
+							}
 							actionButton(c, iconArrow, "打洞过程", false, a.appearance(), func() { a.openPunch(p.TransportID) })
 						})
 						label(c, fmt.Sprintf("%s · %d 条通道 · ↑ %s · ↓ %s", valueOr(p.Profile, p.State), p.ActiveChannels, formatBytes(p.BytesSent), formatBytes(p.BytesReceived)), 12, muted(a.appearance()))

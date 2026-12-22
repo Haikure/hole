@@ -553,6 +553,21 @@ func (e *Engine) publishLocked(event Event) {
 	}
 }
 
+// RequestServiceDiscovery authenticates published services on demand without
+// opening data transports. Hosts call it while browsing the service directory.
+// It does nothing when the engine is stopped or closed.
+func (e *Engine) RequestServiceDiscovery() {
+	e.mu.Lock()
+	var room *roomControl
+	if !e.closed && e.run != nil && e.run.ice != nil {
+		room = e.run.ice.room
+	}
+	e.mu.Unlock()
+	if room != nil {
+		room.requestServiceDiscovery()
+	}
+}
+
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.Lock()
 	s := Snapshot{

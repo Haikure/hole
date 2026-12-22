@@ -42,6 +42,7 @@ func (e *fakeEngine) ApplyConfig(r core.Request) error { return e.call("apply_co
 func (e *fakeEngine) Stop() error                      { return e.call("stop", nil) }
 func (e *fakeEngine) NetworkChanged() error            { return e.call("network_changed", nil) }
 func (e *fakeEngine) RenominateTransports() error      { return e.call("renominate_transports", nil) }
+func (e *fakeEngine) RequestServiceDiscovery()         { _ = e.call("discover_services", nil) }
 func (e *fakeEngine) Events() <-chan core.Event        { return e.events }
 func (e *fakeEngine) Snapshot() core.Snapshot          { return e.state }
 func (e *fakeEngine) Close() error {
@@ -163,6 +164,35 @@ func TestPartialIOPreservesFramesAndResponseOrder(t *testing.T) {
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		t.Fatal("trailing or interleaved response data")
+	}
+}
+
+func TestSnapshotServiceDiscoveryRequiresExplicitRequest(t *testing.T) {
+	for _, test := range []struct {
+		params   string
+		discover bool
+		invalid  bool
+	}{
+		{params: ""}, {params: "{}"}, {params: `{"discover_services":false}`},
+		{params: `{"discover_services":true}`, discover: true},
+		{params: `{"discover_services":"true"}`, invalid: true},
+		{params: `{"discover_services":null}`, invalid: true},
+		{params: `{"discover_services":1}`, invalid: true},
+		{params: `{"discover_services":true,"extra":true}`, invalid: true},
+		{params: `{"Discover_Services":true}`, invalid: true},
+		{params: `[]`, invalid: true}, {params: `null`, invalid: true},
+	} {
+		t.Run(test.params, func(t *testing.T) {
+			e := newFakeEngine()
+			h := host{engine: e}
+			result, fault, shutdown := h.dispatch(request{Method: "snapshot", Params: json.RawMessage(test.params)})
+			if shutdown || (fault != nil) != test.invalid || fault != nil && fault.Code != invalidParams {
+				t.Fatalf("unexpected snapshot response: %+v %v", fault, shutdown)
+			}
+			if !test.invalid && result == nil || (len(e.calls) == 1) != test.discover || len(e.calls) > 1 {
+				t.Fatalf("discovery request was lost or started implicitly: %v", e.calls)
+			}
+		})
 	}
 }
 

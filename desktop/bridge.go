@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"time"
@@ -31,12 +32,13 @@ type engine interface {
 	Close() error
 	NetworkChanged() error
 	RenominateTransports() error
+	RequestServiceDiscovery()
 	Snapshot() core.Snapshot
 	Events() <-chan core.Event
 }
 
 // Serve owns both streams and one Engine for the duration of the connection.
-// Construction and hello/validate/snapshot do not start network activity.
+// Construction, hello/validate, and snapshots without discovery are passive.
 // EOF, context cancellation, output failure, or shutdown closes the Engine.
 // The streams must unblock pending Read/Write calls when Close is called;
 // use the child process's dedicated stdin/stdout pipes, not shared streams.
@@ -382,9 +384,25 @@ func (h *host) dispatch(r request) (any, *rpcError, bool) {
 		}
 		return accepted, nil, false
 	}
+	if r.Method == "snapshot" {
+		var params struct {
+			DiscoverServices json.RawMessage `json:"discover_services"`
+		}
+		if !noParams(r.Params) && (!onlyFields(r.Params, "discover_services") || decodeStrict(r.Params, &params) != nil) {
+			return nil, rpcFault(invalidParams, "invalid_params", "snapshot 只接受可选的 discover_services 布尔值"), false
+		}
+		flag := bytes.TrimSpace(params.DiscoverServices)
+		if len(flag) != 0 && !bytes.Equal(flag, []byte("true")) && !bytes.Equal(flag, []byte("false")) {
+			return nil, rpcFault(invalidParams, "invalid_params", "discover_services 需要布尔值"), false
+		}
+		if bytes.Equal(flag, []byte("true")) {
+			h.engine.RequestServiceDiscovery()
+		}
+		return snapshotResult{Snapshot: h.engine.Snapshot(), BridgeEventsDropped: h.eventsDropped}, nil, false
+	}
 	// Unknown methods are reported independently of their params schema.
 	switch r.Method {
-	case "hello", "snapshot", "stop", "network_changed", "renominate_transports", "shutdown":
+	case "hello", "stop", "network_changed", "renominate_transports", "shutdown":
 	default:
 		return nil, rpcFault(methodNotFound, "method_not_found", "方法不存在"), false
 	}
@@ -399,8 +417,6 @@ func (h *host) dispatch(r request) (any, *rpcError, bool) {
 			Methods: []string{"hello", "validate", "start", "apply_config", "stop", "snapshot", "network_changed", "renominate_transports", "start_nat_probe", "cancel_nat_probe", "nat_punch_process", "export_nat_punch_process", "decode_cli_config", "encode_cli_config", "set_voice_audio", "set_voice_muted", "shutdown"},
 			Limits:  protocolLimits{MaxRequestBytes, MaxConfigBytes, MaxOutputBytes, eventCapacity, responseCapacity, int(writeTimeout / time.Millisecond)},
 		}, nil, false
-	case "snapshot":
-		return snapshotResult{Snapshot: h.engine.Snapshot(), BridgeEventsDropped: h.eventsDropped}, nil, false
 	case "stop":
 		h.audioID = 0
 		err = h.engine.Stop()

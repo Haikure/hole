@@ -153,7 +153,7 @@ func routeOnline(state string) bool {
 
 func routePending(state string) bool {
 	switch state {
-	case "connecting", "reconnecting", "negotiating", "gathering", "waiting", "switching":
+	case "authenticating", "connecting", "reconnecting", "negotiating", "gathering", "waiting", "switching":
 		return true
 	}
 	return false
@@ -257,6 +257,9 @@ func routeName(name string) string {
 }
 
 func routeRTT(peer core.PeerTransportSnapshot) string {
+	if peer.State == "authenticating" {
+		return "验证中"
+	}
 	if !routeOnline(peer.State) {
 		if routePending(peer.State) {
 			return "正在协商路径"

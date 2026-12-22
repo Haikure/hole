@@ -45,6 +45,8 @@ func run(ctx context.Context, data []byte) error {
 | `RenominateTransports` | 重选设备关系的路径，保留可用旧连接 |
 | `StartNATProbe` / `CancelNATProbe` | 开始或取消无需房间的 NAT 检测 |
 | `NATPunchProcess` | 按设备传输 ID 和事件序号读取过程记录 |
+| `Snapshot` | 只读取状态，不启动设备认证或连接 |
+| `RequestServiceDiscovery` | 浏览服务目录时显式请求验证发布者；结果进入后续快照 |
 | `Stop` | 等待网络资源清理，实例可再次启动 |
 | `Close` | 最终关闭实例与事件通道 |
 

@@ -353,6 +353,10 @@ func TestPendingAuthenticationFaultLifetime(t *testing.T) {
 	if c.auth.authorize(&m) || c.auth.pendingFault(time.Now()) != nil {
 		t.Fatal("pending authentication was admitted or reported as failed immediately")
 	}
+	if views := c.snapshot(); len(views) != 1 || views[0].PeerID != "b" || views[0].State != "authenticating" ||
+		views[0].TransportID != m.TransportID || views[0].Generation != m.TransportGeneration || views[0].Error != nil || len(c.peers) != 0 {
+		t.Fatal("queued connection did not expose authentication progress without opening a transport", views)
+	}
 	fault := c.auth.pendingFault(time.Now().Add(peerAuthTimeout))
 	if fault == nil || fault.Code != "peer_auth_timeout" || !strings.Contains(fault.Message, "设备 b") {
 		t.Fatal("timed out admission was invisible", fault)
@@ -364,7 +368,8 @@ func TestPendingAuthenticationFaultLifetime(t *testing.T) {
 	e.request, e.run = &r, &engineRun{ctx: c.ctx, ice: c}
 	e.requested, e.state, e.signal = true, "running", "joined"
 	t.Cleanup(func() { e.run = nil; _ = e.Close() })
-	if snapshot := e.Snapshot(); snapshot.Error == nil || snapshot.Error.Code != "peer_auth_failed" || snapshot.EngineState != "running" || snapshot.SignalState != "joined" || len(snapshot.PeerTransports) != 0 {
+	if snapshot := e.Snapshot(); snapshot.Error == nil || snapshot.Error.Code != "peer_auth_failed" || snapshot.EngineState != "running" || snapshot.SignalState != "joined" ||
+		len(snapshot.PeerTransports) != 1 || snapshot.PeerTransports[0].State != "error" || snapshot.PeerTransports[0].Error == nil {
 		t.Fatal("pre-transport fault was lost or changed connection state", snapshot)
 	}
 	e.lastError = &Fault{Code: "signal_auth_failed", Message: "signal failed"}
@@ -401,6 +406,9 @@ func TestPendingAuthenticationFaultLifetime(t *testing.T) {
 	}
 	if c.auth.pendingFault(time.Now().Add(peerAuthTimeout)) != nil {
 		t.Fatal("revoked transport retained an authentication failure")
+	}
+	if len(c.snapshot()) != 0 {
+		t.Fatal("revoked request retained an authentication progress entry")
 	}
 }
 
@@ -808,8 +816,7 @@ func TestPeerPAKEDiscoveryDoesNotBlockRoomUpdates(t *testing.T) {
 	a.room.directory["b"] = voiceRoomMember{DeviceName: "b", RuntimeID: b.runtimeID, CertFingerprint: b.fingerprint, Declaration: &declaration}
 	a.room.directory["c"] = voiceRoomMember{DeviceName: "c", RuntimeID: strings.Repeat("c", 32), CertFingerprint: strings.Repeat("d", 64),
 		Services: []ServiceAdvertisement{{ID: "unsigned", Protocol: "tcp", Kind: "minecraft"}}}
-	// Block authentication's access to signaling while an ordinary transport
-	// update needs the room lock. Discovery must not hold that lock while waiting.
+	// A passive discovery snapshot must finish even while signaling is blocked.
 	a.mu.Lock()
 	ownerLocked := true
 	snapshotDone := make(chan struct{})
@@ -828,16 +835,10 @@ func TestPeerPAKEDiscoveryDoesNotBlockRoomUpdates(t *testing.T) {
 		snapshot = a.room.snapshot()
 		close(snapshotDone)
 	}()
-	deadline := time.Now().Add(time.Second)
-	for {
-		if !a.auth.mu.TryLock() {
-			break
-		}
-		a.auth.mu.Unlock()
-		if time.Now().After(deadline) {
-			t.Fatal("discovery did not enter authentication")
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-snapshotDone:
+	case <-time.After(time.Second):
+		t.Fatal("passive discovery tried to acquire the signaling lock")
 	}
 	updated = make(chan struct{})
 	go func() {
@@ -847,14 +848,12 @@ func TestPeerPAKEDiscoveryDoesNotBlockRoomUpdates(t *testing.T) {
 	select {
 	case <-updated:
 	case <-time.After(time.Second):
-		t.Fatal("waiting discovery authentication blocked the room update")
+		t.Fatal("passive discovery blocked the room update")
 	}
 	a.mu.Unlock()
 	ownerLocked = false
-	select {
-	case <-snapshotDone:
-	case <-time.After(time.Second):
-		t.Fatal("discovery did not finish after signaling became available")
+	if len(a.auth.states) != 1 || len(a.sink.messages) != 0 {
+		t.Fatal("snapshot authenticated an unknown directory member")
 	}
 	if len(snapshot.Services) != 2 || snapshot.Services[0].DeviceName != "a" || snapshot.Services[0].ID != "local" ||
 		snapshot.Services[1].DeviceName != "b" || snapshot.Services[1].ID != "remote" {

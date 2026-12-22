@@ -11,6 +11,7 @@ public record ConnectionProgress(String stage,String route) {
         if(peers!=null)for(JsonElement item:peers){
             JsonObject peer=item.getAsJsonObject();if(!device.equals(text(peer,"peer_id")))continue;
             String phase=text(peer,"phase"),path=text(peer,"path_type"),state=text(peer,"state");
+            if(state.equals("authenticating"))return new ConnectionProgress("验证中","");
             String route=phase.equals("hole")?"Hole 中继":phase.equals("peer_relay")?"设备中继":path.equals("relay")?"中继":path.equals("direct")?"直连":"";
             if(state.equals("active"))return new ConnectionProgress("通道已建立，正在准备本地映射",route);
             if(phase.equals("hole"))return new ConnectionProgress("正在连接 Hole 中继","");

@@ -25,6 +25,7 @@ public final class LobbyScreen extends Screen {
     private int rows(){return Math.max(1,(height-145)/60);}
     private int listWidth(){return Math.min(440,width-24);}
     @Override protected void init() {
+        HoleMod.RUNTIME.setBrowsingWorlds(true);
         if(handoff){handoff=false;HoleMod.RUNTIME.cancelConnection();}
         displayed=HoleMod.RUNTIME.worlds();
         int rows=rows(),pages=Math.max(1,(displayed.size()+rows-1)/rows),left=(width-listWidth())/2;
@@ -73,7 +74,7 @@ public final class LobbyScreen extends Screen {
         if(share!=null)share.setMessage(Component.literal(HoleMod.RUNTIME.hosting()?"停止共享":"共享世界"));
     }
     @Override public void onClose(){minecraft.setScreen(parent);}
-    @Override public void removed(){if(!handoff){action++;busy=false;HoleMod.RUNTIME.cancelConnection();}}
+    @Override public void removed(){HoleMod.RUNTIME.setBrowsingWorlds(false);if(!handoff){action++;busy=false;HoleMod.RUNTIME.cancelConnection();}}
     @Override public boolean isPauseScreen(){return false;}
     @Override public void render(GuiGraphics graphics,int x,int y,float partial) {
         renderBackground(graphics);

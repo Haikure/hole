@@ -46,6 +46,8 @@ public class HoleRuntimeTest {
     }
     static final class FakeCore implements CoreClient {
         volatile JsonObject request;
+        volatile JsonObject snapshotInput;
+        private boolean servicesDiscovered;
         volatile boolean closed;
         volatile WorldInfo info=new WorldInfo("Test","1.20.1",1,20);
         final String service=WorldEntry.serviceId("mc-abcdef0123456789abcdef0123456789","Test world");
@@ -62,8 +64,10 @@ public class HoleRuntimeTest {
                 request=input.deepCopy();if(listen)listen(input.getAsJsonObject("config").getAsJsonArray("consume"));
             }
             if(!operation.equals("snapshot"))return new JsonObject();
+            snapshotInput=input.deepCopy();
+            if(input.has("discover_services") && input.get("discover_services").getAsBoolean())servicesDiscovered=true;
             JsonObject snapshot=JsonParser.parseString("{\"signal_state\":\"joined\",\"room\":{\"discovery_supported\":true,\"services\":[]},\"mappings\":[]}").getAsJsonObject();
-            for(String id:services){
+            for(String id:servicesDiscovered?services:List.<String>of()){
                 JsonObject advertised=new JsonObject();advertised.addProperty("id",id);advertised.addProperty("device_name","host");advertised.addProperty("protocol","tcp");
                 advertised.addProperty("kind","minecraft");advertised.addProperty("runtime_id",runtime);
                 advertised.add("minecraft",info.json());
@@ -97,12 +101,28 @@ public class HoleRuntimeTest {
         }
         public void close(){closed=true;for(ServerSocket listener:listeners.values())try{listener.close();}catch(IOException ignored){}listeners.clear();}
     }
+    @Test public void worldDiscoveryRunsOnlyWhileBrowsing() throws Exception {
+        Path directory=Files.createTempDirectory("hole-world-browser"),config=directory.resolve("hole.json");FakeCore core=new FakeCore();
+        try(HoleRuntime runtime=new HoleRuntime(config,()->core)) {
+            HoleSettings settings=runtime.settings();settings.serverUrl="wss://fixture.invalid/ws";settings.password="signal";settings.room="room";settings.token="secret";
+            runtime.configure(settings).get(3,TimeUnit.SECONDS);
+            waitFor(()->core.snapshotInput!=null);
+            assertFalse(core.snapshotInput.has("discover_services"));assertTrue(runtime.worlds().isEmpty());
+            runtime.setBrowsingWorlds(true);
+            waitFor(()->!runtime.worlds().isEmpty());
+            assertTrue(core.snapshotInput.get("discover_services").getAsBoolean());
+            runtime.setBrowsingWorlds(false);
+            waitFor(()->!core.snapshotInput.has("discover_services"));
+            assertEquals(1,runtime.worlds().size());
+        } finally {Files.deleteIfExists(config);Files.delete(directory);}
+    }
     @Test public void discoveryJoinsOnlyAfterMappingReadyAndWorldWithdrawalPreservesGuestMapping() throws Exception {
         Path directory=Files.createTempDirectory("hole-runtime"),config=directory.resolve("hole.json");
         FakeCore core=new FakeCore();
         try(HoleRuntime runtime=new HoleRuntime(config,()->core)) {
             HoleSettings settings=runtime.settings();settings.serverUrl="wss://fixture.invalid/ws";settings.password="signal";settings.room="room";settings.token="secret";
             runtime.configure(settings).get(3,TimeUnit.SECONDS);
+            runtime.setBrowsingWorlds(true);
             runtime.publish("127.0.0.1",25570,"Local world",new WorldInfo("Test","1.20.1",1,20)).get(3,TimeUnit.SECONDS);
             assertEquals("minecraft",core.request.getAsJsonObject("config").getAsJsonArray("provide").get(0).getAsJsonObject().get("discovery").getAsString());
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
@@ -131,6 +151,7 @@ public class HoleRuntimeTest {
         try(HoleRuntime runtime=new HoleRuntime(config,()->core)){
             HoleSettings settings=runtime.settings();settings.serverUrl="wss://fixture.invalid/ws";settings.password="signal";settings.room="room";settings.token="secret";
             runtime.configure(settings).get(3,TimeUnit.SECONDS);
+            runtime.setBrowsingWorlds(true);
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             while(runtime.worlds().isEmpty() && System.nanoTime()<until)Thread.sleep(20);
             WorldEntry entry=runtime.worlds().get(0);
@@ -187,6 +208,7 @@ public class HoleRuntimeTest {
         }finally{Files.deleteIfExists(config);Files.delete(directory);}
     }
     private static void configure(HoleRuntime runtime)throws Exception{
+        runtime.setBrowsingWorlds(true);
         HoleSettings settings=runtime.settings();settings.serverUrl="wss://fixture.invalid/ws";settings.password="signal";settings.room="room";settings.token="secret";
         runtime.configure(settings).get(3,TimeUnit.SECONDS);
     }

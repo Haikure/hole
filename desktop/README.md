@@ -108,7 +108,7 @@ config_revision 兼容接收但忽略。序号、代次和核心 64 位计数使
 | start | 运行请求 | 异步启动 |
 | apply_config | 运行请求 | 停止态暂存，运行态应用 |
 | stop | 无 | 等待清理，宿主保留 |
-| snapshot | 无 | 完整快照和事件丢弃计数 |
+| snapshot | 可选 discover_services 布尔值 | 完整快照和事件丢弃计数 |
 | network_changed | 无 | 重建平台网络路径 |
 | renominate_transports | 无 | 手动重选设备路径 |
 | start_nat_probe | 可选 STUN 和网卡字段 | 无需房间，异步检测 |
@@ -171,6 +171,8 @@ NAT、中继、固定入口等字段原样保留；relay.serve.enabled 明确拒
 ```
 
 snapshot 是完整 core.Snapshot，包含核心版本、构建标识、映射、网络和传输状态，不返回配置密码。
+
+默认只读取状态。浏览服务目录时显式传入 `{"discover_services":true}`，请求验证发布者，结果异步进入后续快照；规则见 [服务发现](../docs/PROTOCOL.md#服务发现)。
 
 ```json
 {"jsonrpc":"2.0","method":"event","params":{"kind":"engine","sequence":"1","generation":"1","state":"starting"}}

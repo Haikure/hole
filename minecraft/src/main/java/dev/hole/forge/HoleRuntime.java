@@ -29,6 +29,7 @@ public final class HoleRuntime implements AutoCloseable {
     private volatile HoleSettings settings;
     private boolean configLoadFailed;
     private volatile List<WorldEntry> worlds=List.of();
+    private volatile boolean browsingWorlds;
     private volatile String status="未连接";
     private volatile boolean hosting;
     public final WorldVoice voice=new WorldVoice();
@@ -56,6 +57,7 @@ public final class HoleRuntime implements AutoCloseable {
     }
     public HoleSettings settings() { return settings.copy(); }
     public List<WorldEntry> worlds() { return worlds; }
+    public void setBrowsingWorlds(boolean browsing) { browsingWorlds=browsing; }
     public String status() { return status; }
     public boolean hosting() { return hosting; }
     public String progress(){return progress;}
@@ -211,7 +213,9 @@ public final class HoleRuntime implements AutoCloseable {
                 }
                 network=key;
             }
-            JsonObject snapshot=core.invoke("snapshot",new JsonObject());
+            JsonObject snapshotInput=new JsonObject();
+            if(browsingWorlds)snapshotInput.addProperty("discover_services",true);
+            JsonObject snapshot=core.invoke("snapshot",snapshotInput);
             if(voiceWanted && !voiceGroup.isEmpty() && !voice.active() && voice.error().isEmpty() && snapshot.has("voice") && snapshot.getAsJsonObject("voice").get("enabled").getAsBoolean())voice.start(core,settings.voiceInputDevice,settings.voiceOutputDevice);
             String signal=snapshot.get("signal_state").getAsString();
             boolean online=signal.equals("joined") || signal.equals("delegated");

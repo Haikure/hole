@@ -710,6 +710,7 @@ func (c *iceCoordinator) handle(m iceSignalMessage, sessionRequest Request, plat
 		}
 	case "room_state":
 		if c.auth != nil {
+			// Preserve discovery revocations even if no snapshot is read.
 			for _, member := range m.RoomState {
 				c.auth.memberServices(member)
 			}
@@ -1076,8 +1077,23 @@ func (c *iceCoordinator) renominate() {
 }
 func (c *iceCoordinator) snapshot() []PeerTransportSnapshot {
 	result := []PeerTransportSnapshot{}
+	indices := map[string]int{}
 	for _, p := range c.peerList() {
-		result = append(result, p.snapshot())
+		view := p.snapshot()
+		indices[view.TransportID] = len(result)
+		result = append(result, view)
+	}
+	if c.auth != nil {
+		for _, view := range c.auth.pendingSnapshots(time.Now()) {
+			if index, exists := indices[view.TransportID]; exists {
+				// An unverified replacement must leave a working channel visible.
+				if view.Generation >= result[index].Generation && result[index].State != "active" && result[index].State != "switching" {
+					result[index] = view
+				}
+			} else {
+				result = append(result, view)
+			}
+		}
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].PeerID != result[j].PeerID {
