@@ -102,7 +102,8 @@ Minecraft 一次打包 Windows x64、Linux x64 / ARM64 和 FCL Android ARM64，�
 | 推送 tag | 完整矩阵成功后创建同名 Release，正文取自 `CHANGELOG.md` |
 
 `CHANGELOG.md` 只保留本次 tag 相对上一个 tag 的变更，准备新版本时整体替换。
-Release 保留 APK / JAR 原名，不上传校验文件；资产 SHA-256 可在 Release 页面查看。
+Release 中的 CLI 文件名为 `hole-cli-<goos>-<goarch>[.exe]`，桌面文件名为 `hole-desktop-<version>-<goos>-<goarch>` 加 `.exe` 或 `.AppImage`。
+核心宿主、APK 和 JAR 保留原名。Release 不上传校验文件，可在发布页面查看 SHA-256。
 
 工作流 `type=all` 包含以下目标，范围大于本地 `./build.sh all`：
 

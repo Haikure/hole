@@ -94,6 +94,29 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("Forge JAR", result.stderr)
 
+    def test_release_names_identify_cli_and_desktop_without_repeating_the_platform(self):
+        packages = {
+            "hole-cli-linux-amd64/hole-linux-amd64": "hole-cli-linux-amd64",
+            "hole-cli-windows-arm64/hole-windows-arm64.exe": "hole-cli-windows-arm64.exe",
+            "hole-desktop-windows-amd64/Hole-0.1.8-windows-amd64.exe": "hole-desktop-0.1.8-windows-amd64.exe",
+            "hole-desktop-linux-amd64/Hole-0.1.8-x86_64.AppImage": "hole-desktop-0.1.8-linux-amd64.AppImage",
+            "hole-desktop-linux-arm64/Hole-0.1.8-aarch64.AppImage": "hole-desktop-0.1.8-linux-arm64.AppImage",
+            "hole-core-linux-amd64/hole-core-linux-amd64": "hole-core-linux-amd64",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for source in packages:
+                path = root / "artifacts" / source
+                path.parent.mkdir(parents=True)
+                path.write_text(source, encoding="utf-8")
+                path.with_name(path.name + ".sha256").write_bytes(b"checksum")
+            result = subprocess.run(["bash", "-c", self.script("Prepare release assets")],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            assets = root / "release-assets"
+            self.assertEqual({name: source for source, name in packages.items()},
+                             {path.name: path.read_text(encoding="utf-8") for path in assets.iterdir()})
+
     def test_minecraft_jar_is_uploaded_and_collected_for_release_with_its_original_name(self):
         workflow = (ROOT / ".github/workflows/build.yaml").read_text(encoding="utf-8")
         release_dependencies = workflow.split("\n  release:\n", 1)[1].split("\n    if:", 1)[0]

@@ -489,12 +489,18 @@ jobs:
                 ;;
             esac
 
-            case "$artifact_name" in
-              hole-core-*)
-                asset_name="$filename"
+            case "$artifact_name/$filename" in
+              hole-cli-*/hole-*)
+                asset_name="hole-cli-${filename#hole-}"
                 ;;
-              hole-desktop-*)
-                asset_name="${artifact_name}-${filename}"
+              hole-desktop-windows-*/Hole-*.exe)
+                asset_name="hole-desktop-${filename#Hole-}"
+                ;;
+              hole-desktop-linux-*/Hole-*.AppImage)
+                # Replace the AppImage architecture suffix with linux-<goarch>.
+                package=${filename#Hole-}
+                version=${package%-*}
+                asset_name="hole-desktop-${version}-${artifact_name#hole-desktop-}.AppImage"
                 ;;
               *)
                 asset_name="$filename"
