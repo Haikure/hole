@@ -7,7 +7,7 @@
 
 ## 安装
 
-将完整插件目录复制到设备：
+从 [Releases](https://github.com/Haikure/hole/releases) 下载 `hole-penmods-<版本>-linux-arm64.zip`，解压后将完整的 `hole_plugin` 目录复制到设备：
 
 ```text
 /userdisk/PenMods/plugins/hole_plugin/

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       type:
-        description: 构建类型；all 包含 Android 手机、Wear、desktop、Minecraft、core 和 cli
+        description: 构建类型；all 包含 Android 手机、Wear、desktop、Minecraft、PenMods、core 和 cli
         required: true
         default: all
         type: choice
@@ -17,10 +17,11 @@ on:
           - wear
           - desktop
           - minecraft
+          - penmods
           - core
           - cli
       arch:
-        description: CLI / core / desktop 目标架构；Android、Wear、Minecraft 忽略此项
+        description: CLI / core / desktop 目标架构；Android、Wear、Minecraft、PenMods 忽略此项
         required: true
         default: all
         type: choice
@@ -29,7 +30,7 @@ on:
           - amd64
           - arm64
       os:
-        description: CLI / core / desktop 目标系统；Android、Wear、Minecraft 忽略此项
+        description: CLI / core / desktop 目标系统；Android、Wear、Minecraft、PenMods 忽略此项
         required: true
         default: all
         type: choice
@@ -60,6 +61,7 @@ jobs:
       android: ${{ steps.matrix.outputs.android }}
       android_matrix: ${{ steps.matrix.outputs.android_matrix }}
       minecraft: ${{ steps.matrix.outputs.minecraft }}
+      penmods: ${{ steps.matrix.outputs.penmods }}
     steps:
       - name: Resolve requested targets
         id: matrix
@@ -77,7 +79,7 @@ jobs:
           build_arch = os.environ["BUILD_ARCH"]
           build_os = os.environ["BUILD_OS"]
 
-          if build_type not in {"all", "android", "wear", "desktop", "minecraft", "core", "cli"}:
+          if build_type not in {"all", "android", "wear", "desktop", "minecraft", "penmods", "core", "cli"}:
               raise SystemExit(f"unsupported type: {build_type}")
           if build_arch not in {"all", "amd64", "arm64"}:
               raise SystemExit(f"unsupported arch: {build_arch}")
@@ -132,6 +134,7 @@ jobs:
               output.write(f"android={str(bool(android_matrix)).lower()}\n")
               output.write(f"android_matrix={json.dumps({'include': android_matrix}, separators=(',', ':'))}\n")
               output.write(f"minecraft={str(build_type in {'all', 'minecraft'}).lower()}\n")
+              output.write(f"penmods={str(build_type in {'all', 'penmods'}).lower()}\n")
           PY
 
   build:
@@ -453,12 +456,164 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  penmods:
+    name: PenMods / Linux ARM64
+    needs: plan
+    if: ${{ needs.plan.outputs.penmods == 'true' }}
+    runs-on: ubuntu-24.04
+    env:
+      QT: ${{ github.workspace }}/.cache/penmods-tools/qt-5.15.2
+      CROSS: aarch64-linux-gnu.2.27
+      XMAKE_GLOBALDIR: ${{ github.workspace }}/.cache/xmake
+      XMAKE_CONFIGDIR: ${{ github.workspace }}/.cache/penmods-config
+      XMAKE_TMPDIR: ${{ github.workspace }}/.cache/tmp
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.cache/zig
+      ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.cache/zig-local
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.0.9'
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: '0.15.2'
+          use-cache: false
+
+      - name: Cache PenMods build data
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/go-build
+            .cache/go/pkg/mod
+            .cache/penmods-tools
+            .cache/xmake
+            .cache/zig
+          key: hole-penmods-qt5152-zig0152-xmake309-${{ hashFiles('go.sum', 'penmods/xmake.lua', 'penmods/build.sh', 'versions.json') }}
+          restore-keys: |
+            hole-penmods-qt5152-zig0152-xmake309-
+
+      - name: Prepare PenMods Qt SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/build-env.sh
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends binutils curl g++ make pkg-config qtbase5-dev-tools qtdeclarative5-dev-tools
+          archive="$HOLE_CACHE_ROOT/penmods-tools/aarch64-linux-qt-5.15.2.tar.gz"
+          mkdir -p "$(dirname "$archive")" "$QT"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 --output "$archive" \
+              https://github.com/Redbeanw44602/aarch64-linux-qt-5.15.2/releases/download/5.15.2/aarch64-linux-qt-5.15.2.tar.gz
+          fi
+          printf '%s  %s\n' 84355c2cd477842026f046f4a720bb1ca90569d2ef8ff9c01ddfa79e0b725405 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$QT"
+          g++ -std=c++17 -O2 "-DPREFIX=\"$QT\"" "$QT/bin/qmake.cpp" -o "$QT/bin/qmake"
+          for tool in moc rcc uic; do
+            ln -sfn "/usr/lib/qt5/bin/$tool" "$QT/bin/$tool"
+            test -x "$QT/bin/$tool"
+          done
+          test -d "$QT/include/QtNetwork"
+          readelf -h "$QT/lib/libQt5Core.so.5.15.2" | grep -q AArch64
+          printf '%s\n' "$QT/bin" >> "$GITHUB_PATH"
+
+      - name: Build PenMods release
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash penmods/build.sh
+
+      - name: Verify PenMods binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for binary in dist/penmods/hole_plugin/libhole_plugin.so dist/penmods/hole_plugin/hole-core; do
+            test -s "$binary"
+            readelf -h "$binary" | grep -q AArch64
+          done
+          exports=$(nm -D --defined-only dist/penmods/hole_plugin/libhole_plugin.so)
+          for symbol in init_plugin attach_engine destroy_plugin; do
+            awk -v symbol="$symbol" '$NF == symbol { found=1 } END { exit !found }' <<< "$exports"
+          done
+          imports=$(nm -D --undefined-only dist/penmods/hole_plugin/libhole_plugin.so | c++filt)
+          if grep -Eq 'QRunnable::create|std::__1::' <<< "$imports"; then
+            echo '插件引用了设备不兼容的 C++ / Qt 接口' >&2
+            exit 1
+          fi
+
+      - name: Package PenMods release
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/build-env.sh
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+
+          source = Path('penmods')
+          package = Path('dist/penmods/hole_plugin')
+          metadata = json.loads((package / 'metadata.json').read_text(encoding='utf-8'))
+          expected = json.loads((source / 'metadata.json').read_text(encoding='utf-8'))
+          versions = json.loads(Path('versions.json').read_text(encoding='utf-8'))
+          if metadata != expected or metadata['version'] != versions['frontends']['penmods']['version']:
+              raise SystemExit('PenMods 元数据或版本与源码不一致')
+          files = {Path(name) for name in ('metadata.json', 'icon.png', 'hole-core', 'hole-core.sha256', metadata['main_qml'], metadata['main_so'])}
+          files.update(path.relative_to(source) for path in source.glob('*.qml'))
+          files.update(path.relative_to(source) for path in (source / 'components').rglob('*') if path.is_file())
+          for path in files:
+              target = package / path
+              if not target.is_file() or target.stat().st_size == 0:
+                  raise SystemExit(f'PenMods 插件包缺少文件或文件为空：{path}')
+          checksum = (package / 'hole-core.sha256').read_text().split()
+          if checksum != [hashlib.sha256((package / 'hole-core').read_bytes()).hexdigest(), 'hole-core']:
+              raise SystemExit('PenMods 核心校验值不匹配')
+          asset = package.parent / f"hole-penmods-{metadata['version']}-linux-arm64.zip"
+          with ZipFile(asset, 'w', compression=ZIP_DEFLATED) as archive:
+              for path in sorted(files):
+                  archive.write(package / path, f'hole_plugin/{path.as_posix()}')
+          with ZipFile(asset) as archive:
+              if archive.testzip() is not None:
+                  raise SystemExit('PenMods ZIP 校验失败')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'asset_path={asset.as_posix()}\n')
+          print(asset)
+          PY
+
+      - name: Upload PenMods artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: hole-penmods-linux-arm64
+          path: ${{ steps.package.outputs.asset_path }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   release:
     name: Publish GitHub release
     needs:
       - build
       - android
       - minecraft
+      - penmods
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     permissions:

@@ -103,7 +103,8 @@ Minecraft 一次打包 Windows x64、Linux x64 / ARM64 和 FCL Android ARM64，�
 
 `CHANGELOG.md` 只保留本次 tag 相对上一个 tag 的变更，准备新版本时整体替换。
 Release 中的 CLI 文件名为 `hole-cli-<goos>-<goarch>[.exe]`，桌面文件名为 `hole-desktop-<version>-<goos>-<goarch>` 加 `.exe` 或 `.AppImage`。
-核心宿主、APK 和 JAR 保留原名。Release 不上传校验文件，可在发布页面查看 SHA-256。
+PenMods 插件包为 `hole-penmods-<version>-linux-arm64.zip`，解压后为完整的 `hole_plugin/` 目录。
+核心宿主、APK 和 JAR 保留原名。Release 不单独上传校验文件，可在发布页面查看 SHA-256。
 
 工作流 `type=all` 包含以下目标，范围大于本地 `./build.sh all`：
 
@@ -113,13 +114,15 @@ Release 中的 CLI 文件名为 `hole-cli-<goos>-<goarch>[.exe]`，桌面文件�
 | Wear | 一个 ARM32 + ARM64 APK |
 | MyGo 桌面 | Linux AMD64 / ARM64、Windows AMD64 |
 | Minecraft | 一个包含全部支持平台核心的 JAR |
+| PenMods | 一个包含 ARM64 核心、插件库和 QML 资源的 ZIP |
 | CLI / `core` | Linux / Windows AMD64 / ARM64 |
 
-手动 `type` 可选 `all/android/wear/desktop/minecraft/core/cli`，`arch` / `os` 只筛选 CLI、`core` 和桌面矩阵。
-Windows ARM64 桌面需本机工具链，尚无 CI runner。PenMods 独立构建。
+手动 `type` 可选 `all/android/wear/desktop/minecraft/penmods/core/cli`，`arch` / `os` 只筛选 CLI、`core` 和桌面矩阵。
+Windows ARM64 桌面需本机工具链，尚无 CI runner。
 
-每个任务单独上传 Artifact，压缩级别为 0；Minecraft Artifact 只含一个 JAR，手机和手表各只含对应 APK。
+每个任务单独上传 Artifact，压缩级别为 0；Minecraft Artifact 只含一个 JAR，PenMods 只含一个 ZIP，手机和手表各只含对应 APK。
 模组任务使用 Gradle 8.14.3，执行 `build.sh minecraft`，其中 Gradle `build` 包含 JVM 测试。
+PenMods 任务使用 Qt 5.15.2 ARM64 SDK、xmake 3.0.9 和 Zig 0.15.2，执行 `penmods/build.sh`；上传前检查 ARM64 架构、插件入口和包内资源。Qt SDK 校验固定 SHA-256，构建缓存位于根 `.cache/`。
 
 Android 与 Wear 共用以下 Actions secrets：
 
