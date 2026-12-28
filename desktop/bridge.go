@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -55,13 +56,25 @@ func ServeWithPlatform(ctx context.Context, input io.ReadCloser, output io.Write
 	return serve(ctx, input, output, core.NewEngine(core.Options{RetryNetwork: true, DevicePlatform: platform}), writeTimeout)
 }
 
+// ValidBackgroundID checks the instance name before selecting a transport.
+func ValidBackgroundID(id string) bool {
+	if len(id) != 16 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
 type frame struct {
 	data []byte
 	err  error
 }
 
 type host struct {
-	engine        engine
+	engine engine
+	// A detached host owns its engine across successive client connections.
+	// Only an explicit shutdown retires the listener and engine together.
+	listener      io.Closer
 	eventsDropped uint64
 	audioID       uint64
 	audioNext     uint64
@@ -70,6 +83,10 @@ type host struct {
 }
 
 func serve(parent context.Context, input io.ReadCloser, output io.WriteCloser, backend engine, timeout time.Duration) error {
+	return (&host{engine: backend}).serve(parent, input, output, timeout)
+}
+
+func (h *host) serve(parent context.Context, input io.ReadCloser, output io.WriteCloser, timeout time.Duration) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	frames := make(chan frame, 1)
 	responses := make(chan []byte, responseCapacity)
@@ -80,7 +97,9 @@ func serve(parent context.Context, input io.ReadCloser, output io.WriteCloser, b
 		defer close(cleanupDone)
 		_ = input.Close()
 		_ = output.Close()
-		_ = backend.Close()
+		if h.listener == nil {
+			_ = h.engine.Close()
+		}
 	})
 	go func() {
 		defer close(readDone)
@@ -97,11 +116,12 @@ func serve(parent context.Context, input io.ReadCloser, output io.WriteCloser, b
 		<-writeDone
 	}()
 
-	h := &host{engine: backend}
 	err := h.run(ctx, frames, responses, events, audio)
 	// Graceful EOF/shutdown drains responses (including the shutdown ack), but
 	// not a potentially stale event backlog. Each write still has a deadline.
-	_ = backend.Close()
+	if h.listener == nil {
+		_ = h.engine.Close()
+	}
 	close(responses)
 	<-writeDone
 	if ctx.Err() != nil {
@@ -426,6 +446,9 @@ func (h *host) dispatch(r request) (any, *rpcError, bool) {
 		err = h.engine.RenominateTransports()
 	case "shutdown":
 		h.audioID = 0
+		if h.listener != nil {
+			_ = h.listener.Close()
+		}
 		err = h.engine.Close()
 	}
 	if err != nil {

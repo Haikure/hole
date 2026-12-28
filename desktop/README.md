@@ -1,6 +1,6 @@
 # Go stdio 核心宿主
 
-Go stdio 宿主供 PenMods 和 Minecraft 调用共享核心。桌面客户端使用 [MyGo 原生 GUI](mygo/README.md)，直接调用共享核心。
+Go 宿主供 PenMods 和 Minecraft 调用共享核心，默认通过标准输入输出通信。桌面客户端使用 [MyGo 原生 GUI](mygo/README.md)，直接调用共享核心。
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
 ```
 
 一个宿主持有一个 Engine。IPC 传递配置、控制、状态和可选音频，映射业务数据直接由核心转发。
-宿主不读取配置文件或自动联网，也不监听控制端口。
+宿主不读取配置文件或自动联网，也不监听 TCP 控制端口。
 
 ## 构建与启动
 
@@ -34,8 +34,16 @@ printf '%s\n' \
   | ./dist/core/hole-core-linux-amd64
 ```
 
-调用方通过绝对路径启动宿主，配置经 stdin 传入，并持续读取 stdout 和 stderr。
+默认模式下，调用方通过绝对路径启动宿主，配置经 stdin 传入，并持续读取 stdout 和 stderr。
 退出时关闭 stdin，宿主在 EOF 后清理核心并退出。
+
+### Linux 后台模式
+
+调用方以独立进程启动 `hole-core --background <ID>`。ID 为 16 位十六进制字符串，标识一个实例。宿主使用 Linux 抽象 Unix 套接字 `@hole-core-<有效 UID>-<ID>`，其中 `@` 表示首字节 NUL。相同地址只能有一个宿主，双方均需通过 `SO_PEERCRED` 校验对端的有效 UID。
+
+套接字复用下述协议，一次服务一个控制连接。启动后 10 秒内没有客户端接入，宿主自动退出。控制连接断开时，若 `run_requested` 为真，核心继续运行。重新接入后发送 `hello` 和 `snapshot` 读取状态，断开期间的事件不会重放。
+
+`stop` 停止业务连接，空闲宿主在控制连接断开后退出。`shutdown` 关闭监听并退出。进程信号仍会结束宿主。[PenMods 后台运行](../penmods/README.md#后台运行核心)通过此模式接管现有连接。
 
 ## 协议 v1
 
@@ -202,11 +210,11 @@ snapshot 是完整 core.Snapshot，包含核心版本、构建标识、映射、
 | 运行 params / 配置文档 | 各最多 128 KiB |
 | 输入 / 响应 / 事件队列 | 1 / 4 / 64 条 |
 | 事件拥塞 | 丢事件，累计 bridge_events_dropped；核心计数另在 snapshot.events_dropped |
-| 输出连续 5 秒未完成 | 清理并退出；空闲输入无心跳超时 |
+| 输出连续 5 秒未完成 | 关闭控制连接，空闲输入无心跳超时 |
 | 输入超长 | 返回 request_too_large 后结束，不执行后续行 |
-| shutdown / EOF | 关闭 Engine 后排空响应，剩余事件不保证交付 |
+| shutdown / 默认模式 EOF | 关闭 Engine 后排空响应，剩余事件不保证交付 |
 
-响应不因事件拥塞丢弃。I/O 失败、上下文取消和进程信号走同一清理路径。
+响应不因事件拥塞丢弃。默认模式下，I/O 失败、上下文取消和进程信号走同一清理路径。
 前端须持有独占管道并在退出时关闭 stdin；重启宿主创建新会话，不自动重放 start。
 
-退出码：正常 EOF、shutdown 或取消为 0，I/O 错误、超时或输入超限为 1，用法错误为 2。
+默认模式下，正常 EOF、shutdown 或取消的退出码为 0，I/O 错误、超时或输入超限为 1，用法错误为 2。

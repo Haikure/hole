@@ -59,6 +59,8 @@ Item {
     property string snapshotError: ""
     readonly property string statusRaw: holePlugin.snapshotJson.length > 0 ? snapshotError
         : holePlugin.reloading ? "正在重载核心，请稍候"
+        : holePlugin.state === "attaching" ? "正在接管后台核心"
+        : holePlugin.state === "detached" ? "后台核心状态未知，点击刷新重新接管"
         : holePlugin.running ? "核心尚未返回快照，可点击刷新重试" : "核心未运行"
     property string lastSnapshotRaw: ""
     property int snapshotRevision: 0
@@ -689,6 +691,8 @@ Item {
 
     function stateTitle() {
         if (holePlugin.reloading) return "正在重载核心"
+        if (holePlugin.state === "attaching") return "正在接管后台核心"
+        if (holePlugin.state === "detached") return "后台状态未知"
         if (page.connectionEstablished) return "连接成功"
         if (holePlugin.state === "starting") return "正在连接"
         if (holePlugin.state === "reconfiguring") return "正在应用配置"
@@ -1158,11 +1162,16 @@ Item {
         identity: page.room.length > 0 ? page.deviceName + " · " + page.room : "先设置房间与设备"
         connected: page.connectionEstablished
         requested: page.runRequested
-        busy: holePlugin.reloading || holePlugin.state === "stopping"
+        detached: holePlugin.state === "detached"
+        busy: holePlugin.reloading || holePlugin.state === "stopping" || holePlugin.state === "attaching"
         snapshot: page.runtimeSnapshot
         errorText: page.errorText
         onBackRequested: page.backButtonClicked()
-        onToggleRequested: { if (page.runRequested) page.stopConnection(); else page.beginConnection() }
+        onToggleRequested: {
+            if (homePanel.detached) holePlugin.restoreBackground()
+            else if (page.runRequested) page.stopConnection()
+            else page.beginConnection()
+        }
         onReloadRequested: page.reloadCore()
         onMessageRequested: page.messageOpen = true
         onNavigate: page.navigate(destination)
@@ -1242,5 +1251,8 @@ Item {
         function onConfigApplyFailed(message) { page.finishConfigSave("failed", message) }
     }
 
-    Component.onCompleted: page.readConfig()
+    Component.onCompleted: {
+        page.readConfig()
+        holePlugin.restoreBackground()
+    }
 }

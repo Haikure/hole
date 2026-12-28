@@ -9,6 +9,7 @@ Item {
     property string identity: "先设置房间与设备"
     property bool connected: false
     property bool requested: false
+    property bool detached: false
     property bool busy: false
     property var snapshot: ({})
     property string errorText: ""
@@ -130,7 +131,7 @@ Item {
             id: powerButton
             objectName: "homePower"
             x: 10; y: parent.height - 36; width: parent.width - 20; height: 28
-            text: panel.requested ? "停止连接" : "启动连接"
+            text: panel.detached ? "重新接管" : panel.requested ? "停止连接" : "启动连接"
             iconName: "power"; variant: panel.requested ? "secondary" : "primary"
             enabled: !panel.busy
             onClicked: panel.toggleRequested()

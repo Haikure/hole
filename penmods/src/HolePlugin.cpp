@@ -1,15 +1,24 @@
 #include "HolePlugin.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonParseError>
+#include <QLocalSocket>
 #include <QProcessEnvironment>
 #include <QSaveFile>
+#include <QScopeGuard>
 
+#include <cerrno>
+#include <cstddef>
+#include <cstring>
 #include <dlfcn.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 namespace {
 QString pluginDirectoryFromAddress(void* address) {
@@ -41,9 +50,16 @@ QString mappingFailureText(const QJsonObject& event) {
 
 HolePlugin::HolePlugin(QObject* parent) : QObject(parent) {
     m_pluginDirectory = pluginDirectoryFromAddress(reinterpret_cast<void*>(&init_plugin));
+    m_connectTimer.setInterval(75);
+    connect(&m_connectTimer, &QTimer::timeout, this, &HolePlugin::tryAttachBackground);
     m_reloadTimer.setSingleShot(true);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {
-        if (m_reloadStopping) {
+        if (m_state == QStringLiteral("attaching")) {
+            failReload(QStringLiteral("接管后台核心超时，请重新接管"), true);
+        } else if (m_socket || m_connectTimer.isActive()) {
+            failReload(m_reloadStopping ? QStringLiteral("后台核心未确认退出，请重新接管后重试")
+                                        : QStringLiteral("后台核心连接超时，请检查核心版本和执行权限"));
+        } else if (m_reloadStopping) {
             if (m_process) m_process->kill();
         } else if (m_reloading) {
             failReload(QStringLiteral("新核心握手超时，请检查核心文件后重试"));
@@ -68,10 +84,22 @@ HolePlugin::HolePlugin(QObject* parent) : QObject(parent) {
 }
 
 HolePlugin::~HolePlugin() {
+    m_connectTimer.stop();
     m_reloadTimer.stop();
     m_natPunchProcessTimer.stop();
     m_natPunchExportTimer.stop();
     m_reloading = m_reloadStopping = m_resumeAfterReload = false;
+    if (m_socket) {
+        // PenMods writes .disabled before disabling or uninstalling a plugin.
+        // A normal host exit only releases the control connection.
+        disconnect(m_socket, nullptr, this, nullptr);
+        if (QFileInfo::exists(QDir(m_pluginDirectory).filePath(QStringLiteral(".disabled"))))
+            sendRequest(QStringLiteral("shutdown"));
+        m_socket->flush();
+        if (m_socket->bytesToWrite()) m_socket->waitForBytesWritten(200);
+        delete m_socket;
+        m_socket = nullptr;
+    }
     if (!m_process) return;
     // Teardown must never dispatch finished() into the reload path.
     disconnect(m_process, nullptr, this, nullptr);
@@ -178,6 +206,7 @@ bool HolePlugin::saveConfig() {
     }
 
     QJsonObject root;
+    root.insert(QStringLiteral("background_enabled"), m_backgroundEnabled);
     root.insert(QStringLiteral("server_url"), m_serverUrl);
     root.insert(QStringLiteral("config"), config.object());
     if (!m_mappingStateJson.trimmed().isEmpty()) {
@@ -198,6 +227,10 @@ bool HolePlugin::saveConfig() {
         }
         root.insert(QStringLiteral("turn_state"), turnState.object());
     }
+    return writeConfigFile(root);
+}
+
+bool HolePlugin::writeConfigFile(const QJsonObject& root) {
     QSaveFile file(configPath());
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
         setError(QStringLiteral("无法保存插件配置"));
@@ -206,7 +239,7 @@ bool HolePlugin::saveConfig() {
     return true;
 }
 
-bool HolePlugin::loadConfig() {
+bool HolePlugin::readConfigFile(QJsonObject& root) {
     QFile file(configPath());
     if (!file.exists()) return true;
     if (!file.open(QIODevice::ReadOnly)) {
@@ -220,15 +253,21 @@ bool HolePlugin::loadConfig() {
         setError(QStringLiteral("插件配置格式无效"));
         return false;
     }
-    const QJsonObject root = document.object();
-    const QJsonValue serverUrl = root.value(QStringLiteral("server_url"));
-    const QJsonValue config = root.value(QStringLiteral("config"));
-    if (!serverUrl.isString() || !config.isObject()) {
+    root = document.object();
+    if (!root.value(QStringLiteral("server_url")).isString() || !root.value(QStringLiteral("config")).isObject()) {
         setError(QStringLiteral("插件配置缺少必要字段"));
         return false;
     }
-    m_serverUrl = serverUrl.toString();
-    QJsonObject runtimeConfig = config.toObject();
+    return true;
+}
+
+bool HolePlugin::loadConfig() {
+    QJsonObject root;
+    if (!readConfigFile(root)) return false;
+    if (root.isEmpty()) return true;
+    m_serverUrl = root.value(QStringLiteral("server_url")).toString();
+    m_backgroundEnabled = root.value(QStringLiteral("background_enabled")).toBool();
+    QJsonObject runtimeConfig = root.value(QStringLiteral("config")).toObject();
     QJsonObject transport = runtimeConfig.value(QStringLiteral("transport")).toObject();
     const bool hasPreferred = transport.contains(QStringLiteral("preferred"));
     if (hasPreferred) {
@@ -261,9 +300,138 @@ QJsonObject HolePlugin::requestObject() const {
     return request;
 }
 
+QIODevice* HolePlugin::channel() const {
+    if (m_socket) return m_socket;
+    return m_process && m_process->state() != QProcess::NotRunning ? m_process : nullptr;
+}
+
+bool HolePlugin::setBackgroundEnabled(bool enabled) {
+    if (m_backgroundEnabled == enabled) return true;
+    if (m_state == QStringLiteral("detached")) {
+        setError(QStringLiteral("请先重新接管后台核心并停止连接"));
+        return false;
+    }
+    if (m_running || m_reloading || m_connectTimer.isActive() || !m_pendingMethod.isEmpty()
+        || m_state == QStringLiteral("attaching") || m_state == QStringLiteral("stopping")
+        || m_state == QStringLiteral("starting")) {
+        setError(QStringLiteral("请先停止连接再切换后台运行"));
+        return false;
+    }
+    // If the page has not restored the background session yet, check before
+    // giving up its address. Only ECONNREFUSED confirms there is no listener.
+    if (!enabled && !channel() && tryAttachBackground()) {
+        if (m_socket) setError(QStringLiteral("正在确认后台核心状态，请稍后重试"));
+        return false;
+    }
+    // An idle core may already be serving diagnostics. Do not save a mode
+    // that disagrees with its transport if it cannot be replaced.
+    if (channel() && !canReloadCore()) return false;
+    // The form may hold an unsaved draft. Change only the persisted preference.
+    QJsonObject root;
+    if (!readConfigFile(root)) return false;
+    if (root.isEmpty()) {
+        root.insert(QStringLiteral("server_url"), QStringLiteral(""));
+        root.insert(QStringLiteral("config"), QJsonObject{});
+    }
+    root.insert(QStringLiteral("background_enabled"), enabled);
+    if (!writeConfigFile(root)) return false;
+    m_backgroundEnabled = enabled;
+    emit configChanged();
+    if (channel()) reloadCore();
+    return true;
+}
+
+QByteArray HolePlugin::backgroundId() const {
+    const auto path = QFile::encodeName(QDir(m_pluginDirectory).canonicalPath());
+    return QCryptographicHash::hash(path, QCryptographicHash::Sha256).toHex().left(16);
+}
+
+void HolePlugin::restoreBackground() {
+    if (!m_backgroundEnabled || m_pluginDirectory.isEmpty() || channel() || m_connectTimer.isActive() || m_reloading) return;
+    // Opening the page may reattach, but must never start a connection.
+    if (!tryAttachBackground() && (m_state == QStringLiteral("attaching") || m_state == QStringLiteral("detached"))) {
+        // ECONNREFUSED confirms that the previous listener is gone.
+        m_reloadTimer.stop();
+        m_reloadAfterAttach = false;
+        setError({});
+        setState(QStringLiteral("stopped"));
+    }
+}
+
+// Qt 5 has no abstract-namespace connectToServer. Adopt the connected Unix
+// descriptor only after verifying its peer, before sending any configuration.
+bool HolePlugin::tryAttachBackground() {
+    const QByteArray name = "hole-core-" + QByteArray::number(geteuid()) + "-" + backgroundId();
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path + 1, name.constData(), name.size());
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    auto closeFd = qScopeGuard([fd] { if (fd >= 0) ::close(fd); });
+    if (fd < 0 || ::connect(fd, reinterpret_cast<sockaddr*>(&address), offsetof(sockaddr_un, sun_path) + 1 + name.size()) != 0) {
+        if (fd >= 0 && errno == ECONNREFUSED) return false; // No listener. Launch is safe.
+        failReload(QStringLiteral("无法连接后台核心"), true);
+        return true;
+    }
+    ucred peer{};
+    socklen_t length = sizeof(peer);
+    if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 || peer.uid != geteuid()) {
+        failReload(QStringLiteral("无法验证后台核心所属用户"), true);
+        return true;
+    }
+    auto socket = new QLocalSocket(this);
+    if (!socket->setSocketDescriptor(fd)) {
+        delete socket;
+        failReload(QStringLiteral("无法接管后台核心"), true);
+        return true;
+    }
+    closeFd.dismiss();
+    const bool existing = !m_connectTimer.isActive() && !m_reloading;
+    m_connectTimer.stop();
+    m_socket = socket;
+    connect(socket, &QLocalSocket::readyRead, this, &HolePlugin::readStandardOutput);
+    connect(socket, &QLocalSocket::disconnected, this, &HolePlugin::onBackgroundDisconnected);
+    if (existing) {
+        setState(QStringLiteral("attaching"));
+        setError({});
+    }
+    if (!m_reloadTimer.isActive()) m_reloadTimer.start(10000);
+    onProcessStarted();
+    return true;
+}
+
+void HolePlugin::onBackgroundDisconnected() {
+    closeBackgroundSocket();
+    if (m_reloadStopping) {
+        // shutdown closes the listener before closing this socket. If it is
+        // still there, repeat shutdown within the original reload deadline.
+        if (!tryAttachBackground()) onProcessFinished(0, QProcess::NormalExit);
+        return;
+    }
+    if (m_reloading) {
+        failReload(QStringLiteral("新核心在握手完成前断开，请重新接管"), true);
+        return;
+    }
+    // A dropped control stream does not terminate a running engine. Never
+    // launch a second one or replay a pending start while recovering it.
+    setState(QStringLiteral("attaching"));
+    if (m_running) { m_running = false; emit runningChanged(); }
+    clearProcessState();
+    if (!m_reloadTimer.isActive()) m_reloadTimer.start(10000);
+    QTimer::singleShot(75, this, [this] {
+        if (m_state == QStringLiteral("attaching")) restoreBackground();
+    });
+}
+
+void HolePlugin::closeBackgroundSocket() {
+    if (!m_socket) return;
+    disconnect(m_socket, nullptr, this, nullptr);
+    m_socket->abort();
+    m_socket->deleteLater();
+    m_socket = nullptr;
+}
+
 void HolePlugin::ensureProcess() {
-    if (m_reloadStopping) return;
-    if (m_process && m_process->state() != QProcess::NotRunning) return;
+    if (m_reloadStopping || channel() || m_connectTimer.isActive()) return;
     if (m_pluginDirectory.isEmpty()) {
         setError(QStringLiteral("无法确定插件目录"));
         return;
@@ -272,12 +440,32 @@ void HolePlugin::ensureProcess() {
     if (m_process) {
         disconnect(m_process, nullptr, this, nullptr);
         m_process->deleteLater();
+        m_process = nullptr;
+    }
+    if (m_backgroundEnabled && tryAttachBackground()) return;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("HOLE_NAT_CACHE_DIR"), QDir(m_pluginDirectory).filePath(QStringLiteral(".state")));
+    const QString program = QDir(m_pluginDirectory).filePath(QStringLiteral("hole-core"));
+    if (m_backgroundEnabled) {
+        QProcess launcher;
+        launcher.setProcessEnvironment(env);
+        launcher.setProgram(program);
+        launcher.setArguments({QStringLiteral("--background"), QString::fromLatin1(backgroundId())});
+        launcher.setWorkingDirectory(m_pluginDirectory);
+        launcher.setStandardInputFile(QProcess::nullDevice());
+        launcher.setStandardOutputFile(QProcess::nullDevice());
+        launcher.setStandardErrorFile(QProcess::nullDevice());
+        if (!launcher.startDetached()) {
+            failReload(QStringLiteral("无法启动后台核心，请检查文件和执行权限"));
+            return;
+        }
+        m_connectTimer.start();
+        m_reloadTimer.start(10000);
+        return;
     }
     m_process = new QProcess(this);
-    auto env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("HOLE_NAT_CACHE_DIR"), QStringLiteral("/userdisk/PenMods/plugins/hole_plugin/.state"));
     m_process->setProcessEnvironment(env);
-    m_process->setProgram(QDir(m_pluginDirectory).filePath(QStringLiteral("hole-core")));
+    m_process->setProgram(program);
     m_process->setWorkingDirectory(m_pluginDirectory);
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
     connect(m_process, &QProcess::started, this, &HolePlugin::onProcessStarted);
@@ -302,6 +490,14 @@ void HolePlugin::sendHello() {
     sendRequest(QStringLiteral("hello"));
 }
 
+void HolePlugin::sendPendingRequests() {
+    if (!m_pendingMethod.isEmpty()) sendStart(m_pendingMethod);
+    if (m_probePending) {
+        m_probePending = false;
+        sendRequest(QStringLiteral("start_nat_probe"), m_probeOptions);
+    }
+}
+
 void HolePlugin::sendStart(const QString& method) {
     const QJsonObject request = requestObject();
     if (request.isEmpty()) {
@@ -313,7 +509,8 @@ void HolePlugin::sendStart(const QString& method) {
 
 QString HolePlugin::sendRequest(const QString& method, const QJsonObject& params) {
     if (m_reloading && method != QStringLiteral("hello") && method != QStringLiteral("shutdown")) return {};
-    if (!m_process || m_process->state() == QProcess::NotRunning) return {};
+    QIODevice* device = channel();
+    if (!device) return {};
     QJsonObject request;
     const QString id = QStringLiteral("p%1").arg(++m_requestId);
     if (method == QStringLiteral("start") || method == QStringLiteral("apply_config")) m_pendingRequestId = id;
@@ -324,42 +521,46 @@ QString HolePlugin::sendRequest(const QString& method, const QJsonObject& params
     request.insert(QStringLiteral("id"), id);
     request.insert(QStringLiteral("method"), method);
     if (!params.isEmpty()) request.insert(QStringLiteral("params"), params);
-    m_process->write(QJsonDocument(request).toJson(QJsonDocument::Compact));
-    m_process->write("\n");
+    device->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    if (m_socket) m_socket->flush();
     return id;
 }
 
 void HolePlugin::start() {
-    if (m_running || m_reloading) return;
+    if (m_state == QStringLiteral("detached")) { restoreBackground(); return; }
+    if (m_running || m_reloading || m_state == QStringLiteral("attaching")) return;
     if (!saveConfig()) return;
     m_pendingMethod = QStringLiteral("start");
+    setState(QStringLiteral("starting"));
     ensureProcess();
-    if (m_process && m_helloReceived) {
+    if (m_helloReceived) {
         sendStart(m_pendingMethod);
     }
-    setState(QStringLiteral("starting"));
 }
 
 void HolePlugin::stop() {
+    if (m_state == QStringLiteral("detached") || m_state == QStringLiteral("attaching")) return;
     if (m_reloading) {
         m_resumeAfterReload = false;
         m_pendingMethod.clear();
         if (m_running) { m_running = false; emit runningChanged(); }
         return;
     }
-    if (!m_process || m_process->state() == QProcess::NotRunning) {
+    m_pendingMethod.clear();
+    if (!channel()) {
         setState(QStringLiteral("stopped"));
         return;
     }
-    sendRequest(QStringLiteral("stop"));
-    m_pendingMethod.clear();
     setState(QStringLiteral("stopping"));
+    sendRequest(QStringLiteral("stop"));
+    refresh();
 }
 
 bool HolePlugin::applyConfig() {
     if (!saveConfig()) return false;
+    if (m_state == QStringLiteral("detached") || m_state == QStringLiteral("attaching")) return false;
     if (m_reloading) return true; // The new hello will use the latest config.
-    if (!m_process || m_process->state() == QProcess::NotRunning) {
+    if (!channel() && !m_connectTimer.isActive()) {
         start();
         return true;
     }
@@ -381,7 +582,10 @@ bool HolePlugin::applyConfig() {
 
 void HolePlugin::refresh() {
     if (m_reloading) return;
-    if (!m_process || m_process->state() == QProcess::NotRunning) {
+    if (m_state == QStringLiteral("detached")) { restoreBackground(); return; }
+    // Attachment owns one outstanding snapshot until it has reliable state.
+    if (m_state == QStringLiteral("attaching")) return;
+    if (!channel()) {
         ensureProcess();
         return;
     }
@@ -389,15 +593,15 @@ void HolePlugin::refresh() {
 }
 
 void HolePlugin::networkChanged() {
-    if (m_process && m_process->state() != QProcess::NotRunning) sendRequest(QStringLiteral("network_changed"));
+    sendRequest(QStringLiteral("network_changed"));
 }
 
 void HolePlugin::renominateTransports() {
-    if (m_process && m_process->state() != QProcess::NotRunning) sendRequest(QStringLiteral("renominate_transports"));
+    sendRequest(QStringLiteral("renominate_transports"));
 }
 
 void HolePlugin::startNATProbe(const QString& optionsJson) {
-    if (m_reloading) return;
+    if (m_reloading || m_state == QStringLiteral("attaching") || m_state == QStringLiteral("detached")) return;
     QJsonParseError error{};
     const auto document = QJsonDocument::fromJson(optionsJson.toUtf8(), &error);
     if (optionsJson.size() > 16384 || error.error != QJsonParseError::NoError || !document.isObject()) {
@@ -459,7 +663,7 @@ void HolePlugin::clearError() {
 }
 
 void HolePlugin::readStandardOutput() {
-    m_outputBuffer.append(m_process->readAllStandardOutput());
+    m_outputBuffer.append(m_socket ? m_socket->readAll() : m_process->readAllStandardOutput());
     while (true) {
         const qsizetype newline = m_outputBuffer.indexOf('\n');
         if (newline < 0) break;
@@ -479,12 +683,18 @@ void HolePlugin::handleLine(const QByteArray& line) {
     const QJsonDocument document = QJsonDocument::fromJson(line, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) return;
     const QJsonObject object = document.object();
+    const bool attaching = m_state == QStringLiteral("attaching");
 
     if (object.value(QStringLiteral("method")).toString() == QStringLiteral("event")) {
         if (m_reloading) return; // Wait for the replacement core's hello first.
         const QJsonObject event = object.value(QStringLiteral("params")).toObject();
         const QString kind = event.value(QStringLiteral("kind")).toString();
         const QString state = event.value(QStringLiteral("state")).toString();
+        if (attaching && (kind == QStringLiteral("engine") || kind == QStringLiteral("config"))) {
+            // Only the snapshot tells us whether this engine still owns a run.
+            m_stateRequestId = m_requestId;
+            return;
+        }
         if (kind == QStringLiteral("engine") && !state.isEmpty()) {
             m_stateRequestId = m_requestId;
             setState(state);
@@ -558,6 +768,10 @@ void HolePlugin::handleLine(const QByteArray& line) {
     }
     if (!errorObject.isEmpty()) {
         const QJsonObject data = errorObject.value(QStringLiteral("data")).toObject();
+        if (attaching) {
+            failReload(data.value(QStringLiteral("message")).toString(QStringLiteral("接管后台核心失败")), true);
+            return;
+        }
         if (m_reloading) {
             failReload(data.value(QStringLiteral("message")).toString(QStringLiteral("新核心握手失败")));
             if (m_process) m_process->kill();
@@ -580,11 +794,15 @@ void HolePlugin::handleLine(const QByteArray& line) {
         // operation alive until its own reply arrives; otherwise the first
         // start request is lost and the UI gets a false running state.
         m_helloReceived = true;
+        if (!attaching) m_reloadTimer.stop();
         m_natPunchProcessAvailable = result.value(QStringLiteral("methods")).toArray().contains(QJsonValue(QStringLiteral("nat_punch_process")));
         m_natPunchProcessExportAvailable = result.value(QStringLiteral("methods")).toArray().contains(QJsonValue(QStringLiteral("export_nat_punch_process")));
+        if (attaching) {
+            sendRequest(QStringLiteral("snapshot"));
+            return;
+        }
         emit capabilitiesChanged();
         if (m_reloading) {
-            m_reloadTimer.stop();
             m_reloading = false;
             const bool resume = m_resumeAfterReload;
             m_resumeAfterReload = false;
@@ -592,8 +810,7 @@ void HolePlugin::handleLine(const QByteArray& line) {
             if (m_running) { m_running = false; emit runningChanged(); }
             setState(resume ? QStringLiteral("starting") : QStringLiteral("stopped"));
         }
-        if (!m_pendingMethod.isEmpty()) sendStart(m_pendingMethod);
-        if (m_probePending) { m_probePending = false; sendRequest(QStringLiteral("start_nat_probe"), m_probeOptions); }
+        sendPendingRequests();
         refresh();
         return;
     }
@@ -612,10 +829,20 @@ void HolePlugin::handleLine(const QByteArray& line) {
         // Ignore snapshots requested before a command or newer state event;
         // their replies can still be queued in the bridge output.
         const quint64 requestId = object.value(QStringLiteral("id")).toString().mid(1).toULongLong();
-        if (requestId <= m_stateRequestId) return;
-        m_stateRequestId = requestId;
+        if (requestId <= m_stateRequestId) {
+            if (attaching) sendRequest(QStringLiteral("snapshot"));
+            return;
+        }
         const QJsonObject snapshot = result.value(QStringLiteral("snapshot")).toObject();
         const QString state = snapshot.value(QStringLiteral("engine_state")).toString();
+        if (attaching) {
+            if (!m_helloReceived || state.isEmpty() || !snapshot.value(QStringLiteral("run_requested")).isBool()) {
+                failReload(QStringLiteral("后台核心状态无效，请重新接管"), true);
+                return;
+            }
+            m_reloadTimer.stop();
+        }
+        m_stateRequestId = requestId;
         if (!state.isEmpty()) setState(state);
         if (snapshot.contains(QStringLiteral("run_requested"))) {
             const bool active = snapshot.value(QStringLiteral("run_requested")).toBool();
@@ -629,6 +856,19 @@ void HolePlugin::handleLine(const QByteArray& line) {
         else updateMappingError(snapshot);
         m_snapshotJson = QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
         emit snapshotChanged();
+        if (attaching) {
+            emit capabilitiesChanged();
+            if (m_reloadAfterAttach) {
+                m_reloadAfterAttach = false;
+                reloadCore();
+                return;
+            }
+            if (m_pendingMethod == QStringLiteral("start")) {
+                if (m_running) m_pendingMethod.clear();
+                else setState(QStringLiteral("starting"));
+            }
+            sendPendingRequests();
+        }
     }
 }
 
@@ -641,12 +881,12 @@ void HolePlugin::clearProcessState() {
     const QString processRequest = m_natPunchProcessRequestId;
     m_natPunchProcessRequestId.clear();
     m_natPunchProcessRequests.clear();
-    if (!processRequest.isEmpty()) emit natPunchProcessFailed(processRequest, QStringLiteral("核心进程已结束"));
+    if (!processRequest.isEmpty()) emit natPunchProcessFailed(processRequest, QStringLiteral("核心控制连接已断开"));
     m_natPunchExportTimer.stop();
     const QString exportRequest = m_natPunchExportRequestId;
     m_natPunchExportRequestId.clear();
     m_natPunchExportRequests.clear();
-    if (!exportRequest.isEmpty()) emit natPunchProcessExportFailed(exportRequest, QStringLiteral("核心进程已结束，打洞过程导出未完成"));
+    if (!exportRequest.isEmpty()) emit natPunchProcessExportFailed(exportRequest, QStringLiteral("核心控制连接已断开，打洞过程导出未完成"));
     emit capabilitiesChanged();
     m_outputBuffer.clear();
     m_pendingMethod.clear();
@@ -658,39 +898,52 @@ void HolePlugin::clearProcessState() {
     emit snapshotChanged();
 }
 
-void HolePlugin::failReload(const QString& message) {
+void HolePlugin::failReload(const QString& message, bool detached) {
+    const bool unknown = m_backgroundEnabled && (detached || m_socket);
+    m_connectTimer.stop();
+    closeBackgroundSocket();
     m_reloadTimer.stop();
-    m_reloading = m_reloadStopping = m_resumeAfterReload = false;
+    m_reloading = m_reloadStopping = m_resumeAfterReload = m_reloadAfterAttach = false;
     if (m_running) {
         m_running = false;
         emit runningChanged();
     }
     setError(message);
-    setState(QStringLiteral("error"));
+    setState(unknown ? QStringLiteral("detached") : QStringLiteral("error"));
     clearProcessState();
 }
 
-void HolePlugin::reloadCore() {
-    if (m_reloading) return;
+bool HolePlugin::canReloadCore() {
     if (m_pluginDirectory.isEmpty()) {
         setError(QStringLiteral("无法确定插件目录"));
-        return;
+        return false;
     }
     const QFileInfo core(QDir(m_pluginDirectory).filePath(QStringLiteral("hole-core")));
     if (!core.isFile() || !core.isExecutable()) {
         setError(QStringLiteral("核心文件不存在或没有执行权限，无法重载"));
-        return;
+        return false;
+    }
+    return true;
+}
+
+void HolePlugin::reloadCore() {
+    if (m_reloading || m_connectTimer.isActive() || m_state == QStringLiteral("attaching") || !canReloadCore()) return;
+    if (m_backgroundEnabled && !channel()) {
+        // A lost control connection may still have a live engine to retire.
+        m_reloadAfterAttach = true;
+        if (tryAttachBackground()) return;
+        m_reloadAfterAttach = false;
     }
     m_resumeAfterReload = m_state != QStringLiteral("stopping")
         && (m_running || m_pendingMethod == QStringLiteral("start") || m_pendingMethod == QStringLiteral("apply_config"));
     m_reloading = true;
-    m_reloadStopping = m_process && m_process->state() != QProcess::NotRunning;
+    m_reloadStopping = channel() != nullptr;
     setError({});
     setState(QStringLiteral("reloading"));
     clearProcessState();
     if (m_reloadStopping) {
-        m_reloadTimer.start(2000);
-        if (m_process->state() == QProcess::Running) sendRequest(QStringLiteral("shutdown"));
+        m_reloadTimer.start(m_socket ? 10000 : 2000);
+        if (m_socket || m_process->state() == QProcess::Running) sendRequest(QStringLiteral("shutdown"));
     } else {
         m_pendingMethod = m_resumeAfterReload ? QStringLiteral("start") : QString();
         m_reloadTimer.start(10000);
@@ -699,6 +952,7 @@ void HolePlugin::reloadCore() {
 }
 
 void HolePlugin::onProcessFinished(int, QProcess::ExitStatus) {
+    m_reloadTimer.stop();
     clearProcessState();
     if (m_reloadStopping) {
         m_reloadStopping = false;

@@ -14,6 +14,7 @@ extern "C" void init_plugin() {
 extern "C" void attach_engine(QQmlEngine* engine) {
     if (!engine) return;
     if (!g_plugin) g_plugin = new HolePlugin();
+    g_plugin->restoreBackground();
     engine->rootContext()->setContextProperty(QStringLiteral("holePlugin"), g_plugin);
 }
 

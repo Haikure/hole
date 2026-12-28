@@ -50,6 +50,24 @@ PluginPage {
                 subtitle: "房间与信令"
                 iconName: "network"
 
+                SwitchRow {
+                    Layout.fillWidth: true
+                    title: "后台运行核心"
+                    checked: holePlugin.backgroundEnabled
+                    enabled: settingsPage.form && !settingsPage.form.runRequested && !holePlugin.reloading
+                             && holePlugin.state !== "stopping" && holePlugin.state !== "attaching"
+                             && holePlugin.state !== "detached"
+                    opacity: enabled ? 1 : 0.65
+                    summary: enabled ? "主程序退出后保持连接，重新打开可接管"
+                             : holePlugin.state === "detached" ? "请先在首页重新接管" : "请先停止连接再切换"
+                    onToggled: function(nextValue) {
+                        if (!holePlugin.setBackgroundEnabled(nextValue))
+                            settingsPage.form.saveState = holePlugin.lastError
+                        else if (settingsPage.form.serverUrl.trim().length > 0)
+                            settingsPage.form.saveState = "后台设置已保存"
+                    }
+                }
+
                 Field {
                     Layout.fillWidth: true
                     hostKeyboard: settingsPage.hostKeyboard

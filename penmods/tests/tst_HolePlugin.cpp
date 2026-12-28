@@ -5,11 +5,13 @@
 #include <QFile>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QLocalSocket>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <memory>
+#include <sys/socket.h>
 
 // The bridge tests do not attach a host QML engine. Keep dladdr's entry point
 // inside this test executable so configuration lookup stays in the test cache.
@@ -117,6 +119,107 @@ private slots:
         plugin->m_process->kill();
         plugin->m_process->waitForFinished();
         plugin.reset();
+    }
+
+    void backgroundCoreLifecycle() {
+        const auto corePid = [](HolePlugin& bridge) {
+            ucred peer{};
+            socklen_t length = sizeof(peer);
+            if (!bridge.m_socket || getsockopt(bridge.m_socket->socketDescriptor(), SOL_SOCKET,
+                                               SO_PEERCRED, &peer, &length) != 0) return -1;
+            return peer.pid;
+        };
+        const QString childDir = qEnvironmentVariable("HOLE_TEST_PLUGIN_DIR");
+        if (!childDir.isEmpty()) {
+            HolePlugin host;
+            host.m_pluginDirectory = childDir;
+            QVERIFY(!host.backgroundEnabled());
+            QVERIFY(host.setBackgroundEnabled(true));
+            host.setServerUrl("wss://127.0.0.1:1/ws");
+            host.setConfigJson(R"({"room":"test","password":"test","token":"test","device_name":"pen","ice":{"stun_urls":[]},"turn":{"mode":"off"}})");
+            QVERIFY(!host.requestObject().value("config").toObject().contains("background_enabled"));
+            host.start();
+            QTRY_VERIFY_WITH_TIMEOUT((host.running() && !host.snapshotJson().isEmpty()) || host.state() == "error", 3000);
+            QVERIFY2(host.running(), qPrintable(host.lastError()));
+            QVERIFY(corePid(host) > 0);
+            QFile ready(childDir + "/ready");
+            QVERIFY(ready.open(QIODevice::WriteOnly));
+            ready.write(QByteArray::number(corePid(host)));
+            ready.close();
+            QTest::qWait(10000); // The parent terminates the UI without running destructors.
+            host.stop();
+            QFAIL("test host was not terminated");
+        }
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // Let QtTest select the case, including when only logging options were passed.
+        QCOMPARE(QProcess::execute("go", {"build", "-C", qEnvironmentVariable("HOLE_TEST_ROOT", QDir::currentPath()),
+                                          "-o", dir.filePath("hole-core"), "./cmd/hole-core"}), 0);
+        QProcess ui;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("HOLE_TEST_PLUGIN_DIR", dir.path());
+        ui.setProcessEnvironment(env);
+        ui.start(QCoreApplication::applicationFilePath(), {"backgroundCoreLifecycle"});
+        QVERIFY(ui.waitForStarted());
+        const auto cleanup = qScopeGuard([&] {
+            if (ui.state() != QProcess::NotRunning) { ui.kill(); ui.waitForFinished(); }
+            QFile(dir.filePath(".disabled")).open(QIODevice::WriteOnly);
+            HolePlugin bridge;
+            bridge.m_pluginDirectory = dir.path();
+            bridge.loadConfig();
+            bridge.restoreBackground();
+        });
+        QFile ready(dir.filePath("ready"));
+        QTRY_VERIFY_WITH_TIMEOUT(ready.size() > 0 || ui.state() == QProcess::NotRunning, 5000);
+        QVERIFY2(ready.open(QIODevice::ReadOnly), ui.readAllStandardOutput().constData());
+        const int pid = ready.readAll().toInt();
+        ui.kill();
+        QVERIFY(ui.waitForFinished());
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            HolePlugin bridge;
+            bridge.m_pluginDirectory = dir.path();
+            QVERIFY(bridge.loadConfig());
+            QVERIFY(bridge.backgroundEnabled());
+            bridge.restoreBackground();
+            QVERIFY(bridge.m_socket);
+            // Invalidate the first snapshot between hello and its reply.
+            if (attempt == 0) {
+                connect(bridge.m_socket, &QLocalSocket::readyRead, &bridge, [&bridge, sentFault = false]() mutable {
+                    if (sentFault || !bridge.m_helloReceived) return;
+                    sentFault = true;
+                    bridge.handleLine(R"({"method":"event","params":{"kind":"session","state":"error","error":{"code":"service_refused"}}})");
+                });
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(bridge.running(), 2000);
+            QCOMPARE(corePid(bridge), pid);
+            QVERIFY(!bridge.setBackgroundEnabled(false));
+            if (attempt == 0) {
+                bridge.m_socket->abort();
+                QVERIFY(!bridge.setBackgroundEnabled(false));
+                QTRY_VERIFY_WITH_TIMEOUT(bridge.running() && !bridge.snapshotJson().isEmpty(), 2000);
+                QCOMPARE(corePid(bridge), pid);
+                continue; // A normal plugin teardown must also preserve the engine.
+            }
+            bridge.reloadCore();
+            QTRY_VERIFY_WITH_TIMEOUT(!bridge.reloading() && bridge.running(), 3000);
+            QVERIFY(corePid(bridge) > 0 && corePid(bridge) != pid);
+            bridge.stop();
+            QTRY_COMPARE_WITH_TIMEOUT(bridge.state(), QStringLiteral("stopped"), 2000);
+            QVERIFY(!bridge.running());
+            QVERIFY(QFile::rename(dir.filePath("hole-core"), dir.filePath("core.new")));
+            QVERIFY(!bridge.setBackgroundEnabled(false));
+            QVERIFY(bridge.backgroundEnabled() && bridge.coreReady());
+            QVERIFY(QFile::rename(dir.filePath("core.new"), dir.filePath("hole-core")));
+            const auto savedUrl = bridge.serverUrl();
+            bridge.setServerUrl({}); // An unsaved edit must not replace the persisted URL.
+            QVERIFY(bridge.setBackgroundEnabled(false));
+            QTRY_VERIFY_WITH_TIMEOUT(!bridge.reloading() && bridge.coreReady(), 3000);
+            QVERIFY(!bridge.m_socket && bridge.m_process);
+            QVERIFY(bridge.loadConfig());
+            QCOMPARE(bridge.serverUrl(), savedUrl);
+            QVERIFY(!bridge.backgroundEnabled());
+        }
     }
 
     void sessionFailurePreservesContextUntilRecovery() {

@@ -8,12 +8,14 @@
 #include <QTimer>
 
 class QQmlEngine;
+class QLocalSocket;
 
 class HolePlugin final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool reloading READ reloading NOTIFY stateChanged)
+    Q_PROPERTY(bool backgroundEnabled READ backgroundEnabled NOTIFY configChanged)
     Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY configChanged)
     Q_PROPERTY(QString configJson READ configJson WRITE setConfigJson NOTIFY configChanged)
     Q_PROPERTY(QString mappingStateJson READ mappingStateJson WRITE setMappingStateJson NOTIFY configChanged)
@@ -32,6 +34,7 @@ public:
     QString state() const { return m_state; }
     bool running() const { return m_running; }
     bool reloading() const { return m_reloading; }
+    bool backgroundEnabled() const { return m_backgroundEnabled; }
     QString serverUrl() const { return m_serverUrl; }
     QString configJson() const { return m_configJson; }
     QString mappingStateJson() const { return m_mappingStateJson; }
@@ -39,9 +42,9 @@ public:
     QString lastError() const { return m_lastError; }
     QString snapshotJson() const { return m_snapshotJson; }
     QString pluginDirectory() const { return m_pluginDirectory; }
-    bool coreReady() const { return m_helloReceived; }
-    bool natPunchProcessAvailable() const { return m_helloReceived && m_natPunchProcessAvailable; }
-    bool natPunchProcessExportAvailable() const { return m_helloReceived && m_natPunchProcessExportAvailable; }
+    bool coreReady() const { return m_helloReceived && m_state != QStringLiteral("attaching"); }
+    bool natPunchProcessAvailable() const { return coreReady() && m_natPunchProcessAvailable; }
+    bool natPunchProcessExportAvailable() const { return coreReady() && m_natPunchProcessExportAvailable; }
 
     void setServerUrl(const QString& value);
     void setConfigJson(const QString& value);
@@ -50,6 +53,8 @@ public:
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
+    Q_INVOKABLE bool setBackgroundEnabled(bool enabled);
+    Q_INVOKABLE void restoreBackground();
     Q_INVOKABLE void reloadCore();
     Q_INVOKABLE bool applyConfig();
     Q_INVOKABLE void refresh();
@@ -86,10 +91,19 @@ private slots:
 
 private:
     friend class HolePluginTest;
+    bool readConfigFile(QJsonObject& root);
+    bool writeConfigFile(const QJsonObject& root);
+    QIODevice* channel() const;
     void ensureProcess();
+    QByteArray backgroundId() const;
+    bool tryAttachBackground();
+    void onBackgroundDisconnected();
+    void closeBackgroundSocket();
     void clearProcessState();
-    void failReload(const QString& message);
+    bool canReloadCore();
+    void failReload(const QString& message, bool detached = false);
     void sendHello();
+    void sendPendingRequests();
     void sendStart(const QString& method);
     QString sendRequest(const QString& method, const QJsonObject& params = {});
     void handleLine(const QByteArray& line);
@@ -101,6 +115,10 @@ private:
     QString configPath() const;
 
     QProcess* m_process = nullptr;
+    QLocalSocket* m_socket = nullptr;
+    QTimer m_connectTimer;
+    bool m_backgroundEnabled = false;
+    bool m_reloadAfterAttach = false;
     QTimer m_reloadTimer;
     bool m_reloading = false;
     bool m_reloadStopping = false;

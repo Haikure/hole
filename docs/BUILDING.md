@@ -242,7 +242,7 @@ Minecraft 的真实核心进程用例需先完成核心资源构建。
 
 ### PenMods
 
-桥接测试需 C++ 编译器、Qt 5 Core / Test；QML 测试还需 QtQuick、Layouts、QtTest 和 `qmltestrunner`。
+桥接测试需 C++ 编译器和 Qt 5 Core / Network / Test。`backgroundCoreLifecycle` 用例会编译本机 Go 核心，需要 Linux 抽象 Unix 套接字。QML 测试还需 QtQuick、Layouts、QtTest 和 `qmltestrunner`。
 
 ```bash
 source scripts/build-env.sh
