@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -230,7 +231,7 @@ fun ReleaseUpdateScreen(onBack: () -> Unit) {
         }
     }
 
-    HoleScaffold(title = "应用更新", navigationIcon = { HoleBackButton(onBack) }) { insets ->
+    HoleScaffold(title = "应用更新", titleIcon = R.drawable.ic_update, navigationIcon = { HoleBackButton(onBack) }) { insets ->
         HoleScrollColumn(
             Modifier.fillMaxWidth().padding(insets), state = scrollState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -263,7 +264,7 @@ fun ReleaseUpdateScreen(onBack: () -> Unit) {
                 }
             }
 
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            error?.let { ErrorNotice(it, MaterialTheme.typography.bodyMedium) }
 
             HoleSettingsGroup("GitHub 加速服务") {
                 Column(Modifier.selectableGroup()) {
@@ -367,7 +368,7 @@ internal fun ReleaseApkActions(
                 HoleButton(if (comparison == 0) "重新安装" else "安装更新", onInstall, enabled = !busy)
                 if (onDownload != null) HoleTextButton("重新下载 APK", onDownload, enabled = !busy)
             } else {
-                if (status?.status == DownloadManager.STATUS_FAILED) Text("下载失败，请重新下载或切换线路。", color = MaterialTheme.colorScheme.error)
+                if (status?.status == DownloadManager.STATUS_FAILED) ErrorNotice("下载失败，请重新下载或切换线路。")
                 if (onDownload != null) {
                     HoleButton(if (busy) "正在创建下载…" else if (comparison == 0 || hasDownload) "重新下载 APK" else "下载 APK",
                         onDownload, enabled = !busy)

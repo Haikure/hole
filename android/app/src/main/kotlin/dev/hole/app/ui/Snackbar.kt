@@ -1,5 +1,14 @@
 package dev.hole.app.ui
 
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import dev.hole.app.R
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -13,6 +22,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+
+internal data class ErrorSnackbar(override val message: String) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+@Composable
+private fun SnackbarErrorMessage(message: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(pageIcon(R.drawable.ic_alert), null, Modifier.size(18.dp))
+        Text(message)
+    }
+}
 
 internal suspend fun SnackbarHostState.showUndoSnackbar(message: String): SnackbarResult =
     showSnackbar(
@@ -28,7 +51,7 @@ fun HoleSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
         if (isWearUi()) {
             WearDialog({ data.dismiss() }) {
                 HoleScrollColumn {
-                    androidx.compose.material3.Text(data.visuals.message)
+                    if (data.visuals is ErrorSnackbar) SnackbarErrorMessage(data.visuals.message) else Text(data.visuals.message)
                     data.visuals.actionLabel?.let { label -> HoleButton(label, { data.performAction() }) }
                     HoleTextButton("关闭提示", { data.dismiss() })
                 }
@@ -42,7 +65,9 @@ fun HoleSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
                 backgroundContent = {},
                 onDismiss = { data.dismiss() },
             ) {
-                Snackbar(data, shape = MaterialTheme.shapes.large)
+                if (data.visuals is ErrorSnackbar) {
+                    Snackbar(shape = MaterialTheme.shapes.large) { SnackbarErrorMessage(data.visuals.message) }
+                } else Snackbar(data, shape = MaterialTheme.shapes.large)
             }
         }
     }

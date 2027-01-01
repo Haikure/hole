@@ -52,11 +52,9 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -100,6 +98,7 @@ internal fun screenSpacing(phone: Dp): Dp = if (isWearUi()) 8.dp else phone
 
 internal data class WearPageChrome(
     val title: String,
+    @androidx.annotation.DrawableRes val titleIcon: Int,
     val navigation: @Composable () -> Unit,
     val actions: @Composable RowScope.() -> Unit,
     val footer: @Composable RowScope.() -> Unit,
@@ -139,8 +138,7 @@ private fun WearPageHeader() {
     LocalWearPageChrome.current?.let { chrome ->
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             chrome.navigation()
-            Text(chrome.title, Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            PageHeading(chrome.title, chrome.titleIcon, Modifier.weight(1f), MaterialTheme.typography.titleMedium)
             chrome.actions(this)
         }
     }

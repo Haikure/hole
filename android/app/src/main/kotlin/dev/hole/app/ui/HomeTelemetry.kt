@@ -78,7 +78,7 @@ internal class HomeTelemetrySampler {
             latency.getOrPut(peerMetricKey(peer)) { ArrayDeque() }.addLast(HomeLatencySample(nowMillis, rtt))
         }
         for (history in latency.values) {
-            while (history.isNotEmpty() && nowMillis - history.first().atMillis > LATENCY_WINDOW_MILLIS) history.removeFirst()
+            while (history.isNotEmpty() && nowMillis - history.first().atMillis > LATENCY_WINDOW_MILLIS + LATENCY_BUCKET_MILLIS) history.removeFirst()
         }
         while (traffic.isNotEmpty() && nowMillis - traffic.first().endMillis > TRAFFIC_WINDOW_MILLIS + TRAFFIC_BUCKET_MILLIS) {
             traffic.removeFirst()
@@ -96,9 +96,11 @@ internal class HomeTelemetrySampler {
 
     companion object {
         const val TRAFFIC_WINDOW_MILLIS = 90_000L
-        const val TRAFFIC_BUCKET_COUNT = 10
+        const val TRAFFIC_BUCKET_COUNT = 30
         const val TRAFFIC_BUCKET_MILLIS = TRAFFIC_WINDOW_MILLIS / TRAFFIC_BUCKET_COUNT
         const val LATENCY_WINDOW_MILLIS = 30_000L
+        const val LATENCY_BUCKET_COUNT = 20
+        const val LATENCY_BUCKET_MILLIS = LATENCY_WINDOW_MILLIS / LATENCY_BUCKET_COUNT
         // A foreground read is scheduled every 1.5 s. A suspended reader leaves a gap.
         private const val MAX_SAMPLE_MILLIS = 5_000L
     }
@@ -119,7 +121,7 @@ internal data class HomeTrafficBucket(val rate: HomeTrafficRate, val coveredMill
 
 internal fun homeTrafficBuckets(samples: List<HomeTrafficSample>, nowMillis: Long): List<HomeTrafficBucket> {
     val step = HomeTelemetrySampler.TRAFFIC_BUCKET_MILLIS
-    val end = ((nowMillis + step - 1) / step) * step
+    val end = nowMillis / step * step
     val start = end - HomeTelemetrySampler.TRAFFIC_WINDOW_MILLIS
     return List(HomeTelemetrySampler.TRAFFIC_BUCKET_COUNT) { index ->
         val bucketStart = start + index * step
@@ -142,13 +144,13 @@ internal fun homeTrafficBuckets(samples: List<HomeTrafficSample>, nowMillis: Lon
 }
 
 internal fun homeLatencyBuckets(samples: List<HomeLatencySample>, nowMillis: Long): List<Long?> {
-    val count = HomeTelemetrySampler.TRAFFIC_BUCKET_COUNT
-    val step = HomeTelemetrySampler.LATENCY_WINDOW_MILLIS / count
-    val end = ((nowMillis + step - 1) / step) * step
+    val count = HomeTelemetrySampler.LATENCY_BUCKET_COUNT
+    val step = HomeTelemetrySampler.LATENCY_BUCKET_MILLIS
+    val end = nowMillis / step * step
     val start = end - HomeTelemetrySampler.LATENCY_WINDOW_MILLIS
     val values = MutableList<HomeLatencySample?>(count) { null }
     for (sample in samples) {
-        if (sample.atMillis <= start || sample.atMillis > nowMillis) continue
+        if (sample.atMillis <= start || sample.atMillis > end) continue
         // A reading at the right edge completes this bucket, even as the window scrolls.
         val index = ((sample.atMillis - start - 1) / step).toInt()
         val before = values[index]
@@ -157,15 +159,13 @@ internal fun homeLatencyBuckets(samples: List<HomeLatencySample>, nowMillis: Lon
     return values.map { it?.rttMillis }
 }
 
-internal fun niceChartCeiling(value: Double, minimum: Double): Double {
-    val target = maxOf(value, minimum)
-    val power = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(target)))
-    val fraction = target / power
-    val step = when {
-        fraction <= 1.0 -> 1.0
-        fraction <= 2.0 -> 2.0
-        fraction <= 5.0 -> 5.0
-        else -> 10.0
-    }
-    return step * power
+private val chartScaleSteps = intArrayOf(1, 2, 4, 6, 8, 10)
+
+internal fun homeChartCeiling(peak: Double, minimum: Double, previous: Double): Double {
+    // Keep the scale through small fluctuations. After a change, leave room for the next peak.
+    if (peak >= previous * .30 && peak <= previous * .80) return previous
+    val target = peak / .70
+    var decade = minimum
+    while (decade * 10 < target) decade *= 10
+    return decade * chartScaleSteps.first { decade * it >= target }
 }

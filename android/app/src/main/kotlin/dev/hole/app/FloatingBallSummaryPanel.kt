@@ -25,6 +25,7 @@ import dev.hole.app.ui.engineLabel
 import dev.hole.app.ui.formatBytes
 import dev.hole.app.ui.holeColorScheme
 import dev.hole.app.ui.isFixedPeer
+import dev.hole.app.ui.latencyColor
 import dev.hole.app.ui.panelHighlight
 import dev.hole.app.ui.peerPathLabel
 import dev.hole.app.ui.rubberBand
@@ -145,6 +146,7 @@ internal class FloatingBallSummaryPanel(
                 peerNames[index].setLabel(peer.peerId.ifBlank { "未命名设备" })
                 peerPaths[index].setLabel(floatingBallPathLabel(peer))
                 peerLatencies[index].setLabel(floatingBallRttLabel(peer))
+                peerLatencies[index].setTextColor(latencyColor(peer.rttMs.toLongOrNull(), dark, Color(signal.currentTextColor)).toArgb())
             }
         }
         val remaining = next.peers.size - activePeers.size
@@ -173,7 +175,9 @@ internal class FloatingBallSummaryPanel(
         secondaryLabels.forEach { it.setTextColor(colors.onSurfaceVariant.toArgb()) }
         (metricValues + peerNames).forEach { it.setTextColor(colors.onSurface.toArgb()) }
         metricCards.forEach { it.background = roundBackground(colors.surfaceContainerHigh, radius = 16) }
-        peerLatencies.forEach { it.setTextColor(colors.primary.toArgb()) }
+        floatingBallActivePeers(snapshot).forEachIndexed { index, peer ->
+            peerLatencies[index].setTextColor(latencyColor(peer.rttMs.toLongOrNull(), dark, colors.onSurfaceVariant).toArgb())
+        }
         setActionColors(runButton, colors.primary, colors.onPrimary)
         setActionColors(detailsButton, colors.secondaryContainer, colors.onSecondaryContainer)
         setActionIcon(detailsButton, R.drawable.ic_open_in_new)

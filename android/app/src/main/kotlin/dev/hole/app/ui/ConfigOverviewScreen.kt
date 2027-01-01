@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,7 +46,7 @@ fun ConfigOverviewScreen(
     val enabled = configState.config.provide.count { it.enabled } + configState.config.consume.count { it.enabled }
     val floatingInset = LocalFloatingInset.current
     HoleScaffold(
-        title = "服务",
+        title = "服务", titleIcon = R.drawable.ic_services,
         largeTitle = false,
         snackbarHost = { snackbarHostState?.let { HoleSnackbarHost(it) } },
     ) { insets ->
@@ -57,7 +58,7 @@ fun ConfigOverviewScreen(
                 HoleHelp("$enabled / $total 项已启用", "提供服务供房间成员访问；使用服务在本机创建监听地址。")
             }
             item {
-                SectionHeader("提供服务", "房间成员可以访问本机的服务", "新增提供项", onAddProvide)
+                SectionHeader("提供服务", "房间成员可以访问本机的服务", "新增提供项", onAddProvide, icon = R.drawable.ic_provide)
             }
             if (configState.config.provide.isEmpty()) {
                 item { HoleEmptyCard("暂无提供服务") }
@@ -70,7 +71,7 @@ fun ConfigOverviewScreen(
                 }
             }
             item {
-                SectionHeader("使用服务", "本机监听并连接对端提供的服务", "新增使用项", onAddConsume)
+                SectionHeader("使用服务", "本机监听并连接对端提供的服务", "新增使用项", onAddConsume, icon = R.drawable.ic_consume)
             }
             if (configState.config.consume.isEmpty()) {
                 item { HoleEmptyCard("暂无使用服务") }

@@ -1,8 +1,9 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ fun ProvideEditScreen(
 
     EditScaffold(
         title = if (existing == null) "新增提供服务" else "编辑提供服务",
+        titleIcon = R.drawable.ic_provide,
         onBack = onBack,
         attempted = attempted,
         hasErrors = idError != null || hostError != null || portError != null || conflict != null,
@@ -104,7 +106,7 @@ fun ProvideEditScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             conflict?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                ErrorNotice(it, MaterialTheme.typography.bodySmall)
             }
             EnabledRow(enabled) { enabled = it }
         },
@@ -153,6 +155,7 @@ fun ConsumeEditScreen(
 
     EditScaffold(
         title = if (existing == null) "新增使用服务" else "编辑使用服务",
+        titleIcon = R.drawable.ic_consume,
         onBack = onBack,
         attempted = attempted,
         hasErrors = idError != null || hostError != null || portError != null || conflict != null,
@@ -201,7 +204,7 @@ fun ConsumeEditScreen(
             )
             HoleHelp("服务协议", "由匹配的远端提供服务决定。")
             conflict?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                ErrorNotice(it, MaterialTheme.typography.bodySmall)
             }
             EnabledRow(enabled) { enabled = it }
         },
@@ -233,6 +236,7 @@ private fun EnabledRow(enabled: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun EditScaffold(
     title: String,
+    @DrawableRes titleIcon: Int,
     onBack: () -> Unit,
     attempted: Boolean,
     hasErrors: Boolean,
@@ -242,7 +246,7 @@ private fun EditScaffold(
 ) {
     val scrollState = rememberScrollState()
     HoleScaffold(
-        title = title,
+        title = title, titleIcon = titleIcon,
         navigationIcon = {
             HoleBackButton(onClick = onBack)
         },

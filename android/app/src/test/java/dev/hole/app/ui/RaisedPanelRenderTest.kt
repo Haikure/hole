@@ -17,17 +17,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import kotlin.test.assertTrue
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.hole.app.config.ThemeMode
-import kotlin.test.assertContentEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,36 +39,27 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 class RaisedPanelRenderTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun cachedPanelMatchesOriginalPixelsIncludingShadowAndThemeChanges() {
-        var cached by mutableStateOf(false)
+    @Test fun panelUsesItsThemeSurfaceAcrossTheCard() {
         var mode by mutableStateOf(ThemeMode.LIGHT)
+        var expected = 0
+        var bounds = Rect.Zero
         compose.setContent {
             HoleTheme(mode, dynamic = false) {
+                val fill = MaterialTheme.colorScheme.surfaceContainerLow
+                androidx.compose.runtime.SideEffect { expected = fill.toArgb() }
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
-                    val content: @Composable ColumnScope.() -> Unit = {
-                        Text("NAT 检测", Modifier.padding(18.dp))
-                    }
-                    if (cached) RaisedPanel(Modifier.width(280.dp), content = content) else {
-                        // Original renderer, before adding the display-list boundary.
-                        val color = MaterialTheme.colorScheme.surfaceContainerLow
-                        val dark = mode == ThemeMode.DARK
-                        val shape = MaterialTheme.shapes.extraLarge
-                        Column(Modifier.width(280.dp)
-                            .dropShadow(shape, Shadow(radius = 10.dp,
-                                color = Color(0xFF071B3C).copy(alpha = if (dark) .28f else .08f),
-                                offset = DpOffset(0.dp, 4.dp)))
-                            .clip(shape).background(Brush.linearGradient(listOf(
-                                if (dark) lerp(color, Color.White, .045f) else lerp(color, Color.White, .70f), color,
-                            ))), content = content)
-                    }
+                    RaisedPanel(Modifier.size(240.dp, 88.dp).onGloballyPositioned { bounds = it.boundsInWindow() }) {}
                 }
             }
         }
-        for (appearance in listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT)) {
-            compose.runOnIdle { mode = appearance; cached = false }
-            val original = pixels()
-            compose.runOnIdle { cached = true }
-            assertContentEquals(original, pixels(), "$appearance 的渐变、圆角、阴影应与原版完全一致")
+        for (appearance in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            compose.runOnIdle { mode = appearance }
+            val image = pixels()
+            val width = compose.activity.window.decorView.width
+            for (fraction in listOf(.25f, .75f)) {
+                val x = (bounds.left + bounds.width * fraction).toInt()
+                kotlin.test.assertEquals(expected, image[bounds.center.y.toInt() * width + x])
+            }
         }
     }
 

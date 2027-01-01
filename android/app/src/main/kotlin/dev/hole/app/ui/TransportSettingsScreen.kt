@@ -1,7 +1,7 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.material.icons.rounded.Check
-
 import dev.hole.app.ui.PlatformBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +76,7 @@ fun TransportSettingsScreen(
                 if (error == null) scope.launch { busy = true; error = onSave(ice, turn, credential, insecure, holeRelay); busy = false; if (error == null) onBack() }
     }
     BackHandler(handleBack) { back() }
-    HoleScaffold(title = "连接方式", navigationIcon = { HoleBackButton { back() } },
+    HoleScaffold(title = "连接方式", titleIcon = R.drawable.ic_transport, navigationIcon = { HoleBackButton { back() } },
         floatingActions = { FloatingIconAction(androidx.compose.material.icons.Icons.Rounded.Check, "保存连接方式", saveTransport, enabled = configState.loaded && !busy) }) { insets ->
         HoleScrollColumn(Modifier.fillMaxWidth().padding(insets), enabled = !turnOrderDragging, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HoleSettingsGroup("直连探测") {
@@ -113,7 +113,7 @@ fun TransportSettingsScreen(
                 WearStackedRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     HoleTextButton("恢复默认顺序", { relayOrderText = ""; relayOrderEdited = true })
                 }
-                holeRelayOrderError(relayOrder)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                holeRelayOrderError(relayOrder)?.let { ErrorNotice(it, MaterialTheme.typography.bodySmall) }
             }
             HoleTextButton(if (advanced) "收起高级参数" else "高级连接参数", { advanced = !advanced }, onHorizontalRelease = { advanced = it })
             AnimatedVisibility(advanced) {
@@ -130,7 +130,7 @@ fun TransportSettingsScreen(
                     HoleSwitchPreference("允许本地 ws 测试", "仅本地测试使用 ws://；生产环境请用 wss://。", checked = insecure, onCheckedChange = { insecure = it })
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { ErrorNotice(it) }
             androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = if (isWearUi()) 0.dp else 96.dp))
         }
     }

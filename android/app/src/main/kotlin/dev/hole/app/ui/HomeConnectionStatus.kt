@@ -50,7 +50,7 @@ internal fun homeConnectionPhase(snapshot: CoreSnapshot): HomeConnectionPhase = 
 }
 
 @Composable
-fun HomeConnectionStatus(snapshot: CoreSnapshot, identity: (@Composable () -> Unit)? = null) {
+fun HomeConnectionStatus(snapshot: CoreSnapshot, network: (@Composable () -> Unit)? = null, identity: (@Composable () -> Unit)? = null) {
     val phase = homeConnectionPhase(snapshot)
     val tone = when {
         phase == HomeConnectionPhase.CONNECTED -> Color(0xFF17624F)
@@ -64,13 +64,9 @@ fun HomeConnectionStatus(snapshot: CoreSnapshot, identity: (@Composable () -> Un
         .semantics(mergeDescendants = true) { stateDescription = phase.title; liveRegion = LiveRegionMode.Polite }
         .dropShadow(shape, Shadow(14.dp, color.copy(alpha = .22f), offset = DpOffset(0.dp, 6.dp)))
         .clip(shape).background(Brush.linearGradient(listOf(lerp(color, Color.White, .06f), color)))) {
-        val stacked = (!isWearUi() && maxWidth < 300.dp) || LocalDensity.current.fontScale > 1.3f
+        val stacked = maxWidth.value < 300 * LocalDensity.current.fontScale || LocalDensity.current.fontScale > 1.3f
         Column {
-            identity?.invoke()
-            AnimatedContent(phase, transitionSpec = {
-                (fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 8 }) togetherWith
-                    (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 8 })
-            }, label = "connection status transition") { displayed ->
+            Crossfade(phase, animationSpec = tween(160), label = "connection status transition") { displayed ->
                 val detail = when {
                     displayed != HomeConnectionPhase.CONNECTED -> displayed.hint
                     snapshot.mappings.any { it.state == "active" } -> "已加入房间 · 服务通道可用"
@@ -81,24 +77,28 @@ fun HomeConnectionStatus(snapshot: CoreSnapshot, identity: (@Composable () -> Un
                 if (stacked) {
                     Column(body, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         ConnectionStatusGlyph(displayed)
-                        StatusText(displayed.title, detail)
+                        Text(displayed.title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                        identity?.invoke()
+                        Text(detail, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .88f))
+                        network?.invoke()
                     }
                 } else {
                     Row(body, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(screenSpacing(16.dp))) {
                         ConnectionStatusGlyph(displayed)
-                        Column(Modifier.weight(1f)) { StatusText(displayed.title, detail) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(displayed.title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                                identity?.invoke()
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(detail, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .88f))
+                                network?.invoke()
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun StatusText(title: String, detail: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
-        Text(detail, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .88f))
     }
 }
 

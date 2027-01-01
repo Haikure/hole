@@ -1,5 +1,8 @@
 package dev.hole.app.ui
 
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,11 +44,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.ui.res.painterResource
 import dev.hole.app.R
-import androidx.compose.material.icons.rounded.Info
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,10 +54,11 @@ fun HoleScaffold(
     title: String, modifier: Modifier = Modifier, largeTitle: Boolean = false,
     navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit = {},
     floatingActions: @Composable RowScope.() -> Unit = {}, snackbarHost: @Composable () -> Unit = {},
+    @DrawableRes titleIcon: Int = R.drawable.ic_info,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     if (isWearUi()) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalWearPageChrome provides WearPageChrome(title, navigationIcon, actions, floatingActions)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalWearPageChrome provides WearPageChrome(title, titleIcon, navigationIcon, actions, floatingActions)) {
             Box(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.background)) {
                 content(PaddingValues(0.dp))
                 snackbarHost()
@@ -71,7 +72,7 @@ fun HoleScaffold(
         topBar = {
             if (largeTitle) {
                 LargeTopAppBar(
-                    title = { Text(title) },
+                    title = { PageHeading(title, titleIcon) },
                     navigationIcon = navigationIcon,
                     actions = actions,
                     scrollBehavior = scrollBehavior,
@@ -79,7 +80,7 @@ fun HoleScaffold(
                 )
             } else {
                 TopAppBar(
-                    title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+                    title = { PageHeading(title, titleIcon, style = MaterialTheme.typography.titleLarge) },
                     navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
@@ -92,8 +93,16 @@ fun HoleScaffold(
     )
 }
 
-@Composable fun HoleBackButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-@Composable fun HoleSettingsButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(painterResource(R.drawable.ic_settings), "设置") }
+@Composable
+internal fun PageHeading(title: String, @DrawableRes icon: Int, modifier: Modifier = Modifier, style: TextStyle = LocalTextStyle.current) {
+    Row(modifier.semantics { heading() }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isWearUi()) 4.dp else 8.dp, Alignment.CenterHorizontally)) {
+        Icon(pageIcon(icon), null, Modifier.size(if (isWearUi()) 16.dp else 22.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(title, style = style, maxLines = if (isWearUi()) 2 else 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable fun HoleBackButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(pageIcon(R.drawable.ic_back), "返回") }
 @Composable fun HoleAddButton(label: String, onClick: () -> Unit) = HoleIconButton(onClick, tonal = true) { Icon(Icons.Rounded.Add, label) }
 @Composable fun HoleSectionTitle(text: String) = Text(
     text,
@@ -201,8 +210,9 @@ fun HoleTextField(value: String, onValueChange: (String) -> Unit, label: String,
     trailingIcon: @Composable (() -> Unit)? = null) {
     OutlinedTextField(value, onValueChange, modifier.then(if (isWearUi()) Modifier.semantics { contentDescription = label } else Modifier), label = { Text(label) }, supportingText = if (isError) supportingText else null,
         isError = isError, singleLine = singleLine, visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions, trailingIcon = if (trailingIcon != null || (supportingText != null && !isError)) ({
+        keyboardOptions = keyboardOptions, trailingIcon = if (trailingIcon != null || supportingText != null || isError) ({
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isError) Icon(pageIcon(R.drawable.ic_alert), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                 if (supportingText != null && !isError) HoleInfoButton(label, supportingText)
                 trailingIcon?.invoke()
             }
@@ -213,7 +223,7 @@ fun HoleTextField(value: String, onValueChange: (String) -> Unit, label: String,
 fun HoleInfoButton(title: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     HoleIconButton(onClick = { open = true }, modifier = if (isWearUi()) Modifier.size(32.dp) else Modifier) {
-        Icon(Icons.Rounded.Info, contentDescription = "$title 说明", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(pageIcon(R.drawable.ic_info), contentDescription = "$title 说明", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open && isWearUi()) {
         WearDialog({ open = false }) {
@@ -225,7 +235,7 @@ fun HoleInfoButton(title: String, content: @Composable () -> Unit) {
         }
     } else if (open) AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text(title) },
+        title = { PageHeading(title, R.drawable.ic_info) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { content() } },
         confirmButton = { HoleTextButton("知道了", { open = false }) },
     )

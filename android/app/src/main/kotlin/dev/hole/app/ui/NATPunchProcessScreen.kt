@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,14 +52,14 @@ import java.util.Locale
 
 @Composable
 fun NATPunchProcessEntry(onClick: () -> Unit) {
-    RaisedPanel(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primaryContainer, onClick = onClick) {
+    RaisedPanel(Modifier.fillMaxWidth().clickable(onClick = onClick), color = MaterialTheme.colorScheme.primaryContainer) {
         Row(Modifier.padding(screenSpacing(18.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ProcessIcon(Icons.Rounded.Route)
+            ProcessIcon(Icons.Default.Route)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("打洞过程", style = MaterialTheme.typography.titleMedium)
                 Text("实时步骤、端口矩阵与逐条报文", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看打洞过程", Modifier.size(20.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, "查看打洞过程", Modifier.size(20.dp))
         }
     }
 }
@@ -190,7 +190,7 @@ fun NATPunchProcessScreen(
 
     HoleScaffold(title = "打洞过程", navigationIcon = { HoleBackButton(onBack) }, actions = {
         HoleIconButton({ if (frozen == null) pause() else resumeLive() }) {
-            Icon(if (frozen == null) Icons.Rounded.Pause else Icons.Rounded.Sensors, if (frozen == null) "暂停浏览" else "回到实时")
+            Icon(if (frozen == null) Icons.Default.Pause else Icons.Default.Sensors, if (frozen == null) "暂停浏览" else "回到实时")
         }
     }) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
@@ -206,9 +206,9 @@ fun NATPunchProcessScreen(
                         ProcessNetworkCard(run?.network ?: snapshot.network, Modifier.weight(1f))
                     } else ActivityCard(peer?.peerId ?: source.peerId, run, round, activity, frozen != null)
                 }
-                if (error != null) item { ProcessNotice(Icons.Rounded.CloudOff, error.orEmpty(), error = true) }
+                if (error != null) item { ProcessNotice(Icons.Default.CloudOff, error.orEmpty(), error = true) }
                 if (run == null) item {
-                    ProcessCard("等待过程记录", Icons.Rounded.HourglassEmpty) {
+                    ProcessCard("等待过程记录", Icons.Default.HourglassEmpty) {
                         Text(if (!loaded) "正在读取这台设备的连接过程…" else "当前连接尚无过程记录。", style = MaterialTheme.typography.bodyMedium)
                         Text("新的连接尝试会在此显示实时端点、算法步骤和报文。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -219,35 +219,35 @@ fun NATPunchProcessScreen(
                             FilterChip(selected = generation == attempt.generation, onClick = {
                                 selectedGeneration = attempt.generation; selectedRound = -1; selectedTrial = -1; selectedSocket = ""; selectedTarget = ""
                                 playing = false; replayFraction = 1f; replayCursor = null; replaySequence = null; follow = false
-                            }, modifier = Modifier.pressDragFeedback(), label = { Text(processPhase(attempt.phase) + " · " + attempt.generation) },
+                            }, label = { Text(processPhase(attempt.phase) + " · " + attempt.generation) },
                                 leadingIcon = { Icon(processStageIcon(attempt.phase), null, Modifier.size(16.dp)) }, shape = CircleShape)
                         }
                     }
                 }
                 if (run != null) item {
                     ProcessMetrics(listOf(
-                        Triple(Icons.Rounded.NorthEast, "PROBE 已发", sockets.sumOf { it.probesSent }.toString()),
-                        Triple(Icons.Rounded.DoneAll, "ACK 收到", sockets.sumOf { it.acksReceived }.toString()),
-                        Triple(Icons.Rounded.Hub, "参与 socket", sockets.size.toString()),
-                        Triple(Icons.Rounded.FilterCenterFocus, "目标端口", round?.targets?.size?.toString() ?: "—"),
+                        Triple(Icons.Default.NorthEast, "PROBE 已发", sockets.sumOf { it.probesSent }.toString()),
+                        Triple(Icons.Default.DoneAll, "ACK 收到", sockets.sumOf { it.acksReceived }.toString()),
+                        Triple(Icons.Default.Hub, "参与 socket", sockets.size.toString()),
+                        Triple(Icons.Default.FilterCenterFocus, "目标端口", round?.targets?.size?.toString() ?: "—"),
                     ))
                 }
                 item {
-                    ProcessCard(if (frozen == null) "实时过程" else "过程回放", Icons.Rounded.Timeline) {
+                    ProcessCard(if (frozen == null) "实时过程" else "过程回放", Icons.Default.Timeline) {
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ProcessPill(if (frozen == null) "实时" else "已暂停", if (frozen == null) Icons.Rounded.Sensors else Icons.Rounded.Pause)
+                            ProcessPill(if (frozen == null) "实时" else "已暂停", if (frozen == null) Icons.Default.Sensors else Icons.Default.Pause)
                             Text(processTime(cursor), style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
                             if (replaySequence != null) Text("#" + replaySequence, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            HoleIconButton({ step(false) }) { Icon(Icons.Rounded.SkipPrevious, "上一条记录") }
+                            HoleIconButton({ step(false) }) { Icon(Icons.Default.SkipPrevious, "上一条记录") }
                             HoleIconButton({
                                 if (frozen == null) { frozen = live; replayFraction = 0f; follow = false }
                                 if (replayFraction >= 1f) replayFraction = 0f
                                 replayCursor = null; replaySequence = null
                                 playing = !playing
-                            }) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "暂停回放" else "播放回放") }
-                            HoleIconButton({ step(true) }) { Icon(Icons.Rounded.SkipNext, "下一条记录") }
+                            }) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "暂停回放" else "播放回放") }
+                            HoleIconButton({ step(true) }) { Icon(Icons.Default.SkipNext, "下一条记录") }
                         }
                         Slider(value = if (frozen == null) 1f else replayFraction, onValueChange = {
                             if (frozen == null) frozen = live
@@ -267,34 +267,34 @@ fun NATPunchProcessScreen(
                 item { HoleSingleChoice(listOf("timeline" to "过程", "ports" to "端口", "packets" to "报文"), tab, { tab = it; samplePackets = false; follow = false }) }
                 if (run?.rounds?.any { it.round > 0 } == true && !(tab == "packets" && samplePackets)) item {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selectedRound < 0, { selectedRound = -1; selectedTrial = -1; selectedSocket = ""; selectedTarget = "" }, modifier = Modifier.pressDragFeedback(), label = { Text("全过程") }, shape = CircleShape)
+                        FilterChip(selectedRound < 0, { selectedRound = -1; selectedTrial = -1; selectedSocket = ""; selectedTarget = "" }, label = { Text("全过程") }, shape = CircleShape)
                         run.rounds.filter { it.round > 0 }.forEach { r ->
-                            FilterChip(selectedRound == r.round, { selectedRound = r.round; selectedTrial = -1; selectedSocket = ""; selectedTarget = "" }, modifier = Modifier.pressDragFeedback(),
-                                label = { Text("第 " + r.round + " 轮") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp)) }, shape = CircleShape)
+                            FilterChip(selectedRound == r.round, { selectedRound = r.round; selectedTrial = -1; selectedSocket = ""; selectedTarget = "" },
+                                label = { Text("第 " + r.round + " 轮") }, leadingIcon = { Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)) }, shape = CircleShape)
                         }
                     }
                 }
                 val trials = history.filter { selectedRound < 0 || it.round == selectedRound }.map { it.trial }.filter { it > 0 }.distinct().sorted()
                 if (trials.size > 1 && !(tab == "packets" && samplePackets)) item {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selectedTrial < 0, { selectedTrial = -1 }, modifier = Modifier.pressDragFeedback(), label = { Text("全部校准") }, shape = CircleShape)
-                        trials.forEach { trial -> FilterChip(selectedTrial == trial, { selectedTrial = trial }, modifier = Modifier.pressDragFeedback(), label = { Text("校准 " + trial) }, shape = CircleShape) }
+                        FilterChip(selectedTrial < 0, { selectedTrial = -1 }, label = { Text("全部校准") }, shape = CircleShape)
+                        trials.forEach { trial -> FilterChip(selectedTrial == trial, { selectedTrial = trial }, label = { Text("校准 " + trial) }, shape = CircleShape) }
                     }
                 }
                 if (selectedSocket.isNotBlank()) item {
-                    InputChip(true, { selectedSocket = "" }, modifier = Modifier.pressDragFeedback(), label = { Text("正在跟踪 " + processSocketLabel(selectedSocket)) },
-                        trailingIcon = { Icon(Icons.Rounded.Close, "清除 socket 筛选", Modifier.size(16.dp)) })
+                    InputChip(true, { selectedSocket = "" }, label = { Text("正在跟踪 " + processSocketLabel(selectedSocket)) },
+                        trailingIcon = { Icon(Icons.Default.Close, "清除 socket 筛选", Modifier.size(16.dp)) })
                 }
                 if (selectedTarget.isNotBlank()) item {
-                    InputChip(true, { selectedTarget = "" }, modifier = Modifier.pressDragFeedback(), label = { Text(selectedTarget, fontFamily = FontFamily.Monospace) },
-                        leadingIcon = { Icon(Icons.Rounded.FilterCenterFocus, null, Modifier.size(16.dp)) }, trailingIcon = { Icon(Icons.Rounded.Close, "清除目标筛选", Modifier.size(16.dp)) })
+                    InputChip(true, { selectedTarget = "" }, label = { Text(selectedTarget, fontFamily = FontFamily.Monospace) },
+                        leadingIcon = { Icon(Icons.Default.FilterCenterFocus, null, Modifier.size(16.dp)) }, trailingIcon = { Icon(Icons.Default.Close, "清除目标筛选", Modifier.size(16.dp)) })
                 }
                 when (tab) {
                     "timeline" -> {
                         item {
                             ProcessPair(
-                                { ProcessModelCard("本机 NAT", model, Icons.Rounded.PhoneAndroid) },
-                                { ProcessModelCard("对端 NAT", round?.peerModel ?: NATPunchModel(nat = if (frozen == null) peer?.peerNAT ?: NATSnapshot() else NATSnapshot()), Icons.Rounded.DevicesOther) },
+                                { ProcessModelCard("本机 NAT", model, Icons.Default.PhoneAndroid) },
+                                { ProcessModelCard("对端 NAT", round?.peerModel ?: NATPunchModel(nat = if (frozen == null) peer?.peerNAT ?: NATSnapshot() else NATSnapshot()), Icons.Default.DevicesOther) },
                             )
                         }
                         if (round?.peerPlan != null) item { ProcessPlanCard(round) }
@@ -312,7 +312,7 @@ fun NATPunchProcessScreen(
                     "ports" -> {
                         if (!wide) item { ProcessNetworkCard(run?.network ?: snapshot.network) }
                         if (round?.peerPlan != null) item { ProcessPlanCard(round) }
-                        if (sockets.isEmpty()) item { ProcessNotice(Icons.Rounded.Hub, "业务 socket 尚未创建。") }
+                        if (sockets.isEmpty()) item { ProcessNotice(Icons.Default.Hub, "业务 socket 尚未创建。") }
                         if (round != null && round.targets.isNotEmpty()) item {
                             ProcessPortMatrix(sockets.filter { it.role == "business" && it.round == round.round }, round.targets, history.filter { it.round == round.round }) { socket, target ->
                                 selectedSocket = socket; selectedTarget = target; selectedTrial = -1; samplePackets = false; follow = false; tab = "packets"
@@ -325,34 +325,34 @@ fun NATPunchProcessScreen(
                     "packets" -> {
                         if (discovery != null) item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(!samplePackets, { samplePackets = false }, modifier = Modifier.pressDragFeedback(), label = { Text("连接收发") }, shape = CircleShape)
-                                FilterChip(samplePackets, { samplePackets = true; selectedTrial = -1; selectedSocket = ""; selectedTarget = ""; packetKind = "all" }, modifier = Modifier.pressDragFeedback(), label = { Text("模型采样") },
-                                    leadingIcon = { Icon(Icons.Rounded.Dns, null, Modifier.size(16.dp)) }, shape = CircleShape)
+                                FilterChip(!samplePackets, { samplePackets = false }, label = { Text("连接收发") }, shape = CircleShape)
+                                FilterChip(samplePackets, { samplePackets = true; selectedTrial = -1; selectedSocket = ""; selectedTarget = ""; packetKind = "all" }, label = { Text("模型采样") },
+                                    leadingIcon = { Icon(Icons.Default.Dns, null, Modifier.size(16.dp)) }, shape = CircleShape)
                             }
                         }
                         item {
-                            ProcessCard("报文筛选", Icons.Rounded.FilterList) {
+                            ProcessCard("报文筛选", Icons.Default.FilterList) {
                                 HoleTextField(packetQuery, { packetQuery = it }, "搜索端点、事务或记录编号", Modifier.fillMaxWidth(), singleLine = true)
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("all" to "全部", "PROBE" to "PROBE", "ACK" to "ACK", "STUN" to "STUN", "signal" to "信令", "rejected" to "未通过").forEach { (value, label) ->
-                                        FilterChip(packetKind == value, { packetKind = value }, modifier = Modifier.pressDragFeedback(), label = { Text(label) }, shape = CircleShape)
+                                        FilterChip(packetKind == value, { packetKind = value }, label = { Text(label) }, shape = CircleShape)
                                     }
                                 }
                                 HoleSingleChoice(listOf("all" to "双向", "out" to "发送", "in" to "接收"), packetDirection, { packetDirection = it })
                             }
                         }
-                        item { ProcessNotice(Icons.Rounded.SwapHoriz, "保留 " + packets.size + " 条收发记录 · 点击报文查看完整端点与认证状态") }
+                        item { ProcessNotice(Icons.Default.SwapHoriz, "保留 " + packets.size + " 条收发记录 · 点击报文查看完整端点与认证状态") }
                         items(packets.chunked(if (wide) 2 else 1), key = { (if (samplePackets) "sample/" else "live/") + it.first().sequence }) { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 row.forEach { event -> ProcessPacketCard(event, Modifier.weight(1f)) { detail = event; sampleDetail = samplePackets } }
                                 if (wide && row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
-                        if (packets.isEmpty()) item { ProcessNotice(Icons.Rounded.HourglassEmpty, "当前筛选下暂无收发记录。") }
+                        if (packets.isEmpty()) item { ProcessNotice(Icons.Default.HourglassEmpty, "当前筛选下暂无收发记录。") }
                     }
                 }
                 if (source.eventsDropped > 0 || source.eventsEvicted > 0) item {
-                    ProcessNotice(Icons.Rounded.History, "较早事件已移出保留窗口 " + source.eventsEvicted + " 条 · 未记录事件 " + source.eventsDropped + " 条")
+                    ProcessNotice(Icons.Default.History, "较早事件已移出保留窗口 " + source.eventsEvicted + " 条 · 未记录事件 " + source.eventsDropped + " 条")
                 }
             }
         }
@@ -424,7 +424,7 @@ private fun ActivityCard(peerName: String, run: NATPunchRun?, round: NATPunchRou
     RaisedPanel(modifier.fillMaxWidth(), color = lerp(MaterialTheme.colorScheme.surfaceContainerLow, colors.surface, .65f)) {
         Column(Modifier.padding(screenSpacing(18.dp)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ProcessIcon(Icons.Rounded.Route, tone = colors.ink)
+                ProcessIcon(Icons.Default.Route, tone = colors.ink)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(peerName.ifBlank { "设备打洞过程" }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (round?.mode.isNullOrBlank()) processPhase(run?.phase.orEmpty()) else processMode(round?.mode.orEmpty()), style = MaterialTheme.typography.bodyMedium, color = colors.ink)
@@ -438,9 +438,9 @@ private fun ActivityCard(peerName: String, run: NATPunchRun?, round: NATPunchRou
             val remote = event?.remoteAddress.orEmpty().ifBlank { round?.targets?.firstOrNull().orEmpty() }
             ProcessPair(
                 { ProcessEndpoint(if (event?.kind == "ice_selected") "本机候选" else if (event?.localAddress.isNullOrBlank()) "绑定 UDP" else "本机 UDP", local,
-                    processSource(if (event?.kind == "ice_selected") "ice_candidate" else event?.localAddressSource?.ifBlank { event.addressSource }.orEmpty()), Icons.Rounded.PhoneAndroid) },
+                    processSource(if (event?.kind == "ice_selected") "ice_candidate" else event?.localAddressSource?.ifBlank { event.addressSource }.orEmpty()), Icons.Default.PhoneAndroid) },
                 { ProcessEndpoint(if (event?.direction == "in") "实际回包来源" else if (event?.isSTUN == true) "STUN 服务" else "打洞目标", remote,
-                    if (event == null) "算法预测" else if (event.isDatagram) "实际收发" else "选中线路", Icons.Rounded.FilterCenterFocus) },
+                    if (event == null) "算法预测" else if (event.isDatagram) "实际收发" else "选中线路", Icons.Default.FilterCenterFocus) },
             )
             ProcessPacketFlow(event, !replay && event?.isDatagram == true, colors.ink)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -449,10 +449,10 @@ private fun ActivityCard(peerName: String, run: NATPunchRun?, round: NATPunchRou
             }
             if (event != null) Text(event.title + " · +" + processTime(event.elapsedMs), style = MaterialTheme.typography.labelSmall, color = colors.ink)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (round != null && round.round > 0) ProcessPill("第 " + round.round + " 轮", Icons.Rounded.Refresh)
-                if (event?.socketId?.isNotBlank() == true) ProcessPill("S" + event.socketId.substringAfterLast('/').padStart(2, '0'), Icons.Rounded.Hub)
+                if (round != null && round.round > 0) ProcessPill("第 " + round.round + " 轮", Icons.Default.Refresh)
+                if (event?.socketId?.isNotBlank() == true) ProcessPill("S" + event.socketId.substringAfterLast('/').padStart(2, '0'), Icons.Default.Hub)
                 if ((event?.packetSequence ?: 0) > 0) ProcessPill("序号 " + event?.packetSequence)
-                if (round != null && round.targets.isNotEmpty()) ProcessPill("窗口 " + endpointPort(round.targets.first()) + "–" + endpointPort(round.targets.last()), Icons.Rounded.LinearScale)
+                if (round != null && round.targets.isNotEmpty()) ProcessPill("窗口 " + endpointPort(round.targets.first()) + "–" + endpointPort(round.targets.last()), Icons.Default.LinearScale)
             }
         }
     }
@@ -491,7 +491,7 @@ private fun ProcessEndpoint(title: String, endpoint: String, source: String, ico
                 Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                 if (endpoint.isNotBlank()) HoleIconButton({ clipboard.setText(AnnotatedString(endpoint)) }) {
-                    Icon(Icons.Rounded.ContentCopy, "复制端点", Modifier.size(14.dp))
+                    Icon(Icons.Default.ContentCopy, "复制端点", Modifier.size(14.dp))
                 }
             }
             SelectionContainer {
@@ -532,9 +532,9 @@ private fun ProcessMetrics(values: List<Triple<ImageVector, String, String>>) {
 
 @Composable
 private fun ProcessNetworkCard(network: NetworkSnapshot, modifier: Modifier = Modifier) {
-    ProcessCard("使用的网络", Icons.Rounded.Lan, modifier) {
+    ProcessCard("使用的网络", Icons.Default.Lan, modifier) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProcessPill(network.transport.ifBlank { "系统选择" }, Icons.Rounded.Wifi)
+            ProcessPill(network.transport.ifBlank { "系统选择" }, Icons.Default.Wifi)
             if (network.interfaceName.isNotBlank()) ProcessPill(network.interfaceName)
         }
         ProcessField("网络编号", network.handle)
@@ -593,10 +593,10 @@ private fun ProcessPlanCard(round: NATPunchRound) {
         plan.target >= plan.port -> plan.port.toString() + " + " + (plan.target - plan.port) + " = " + plan.target
         else -> plan.port.toString() + " − " + (plan.port - plan.target) + " = " + plan.target
     }
-    ProcessCard("本轮端口计划", Icons.Rounded.Calculate) {
+    ProcessCard("本轮端口计划", Icons.Default.Calculate) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProcessPill(processMode(round.mode), Icons.Rounded.Route)
-            ProcessPill(if (round.dialer) "本机拨号" else "本机监听", Icons.Rounded.SwapHoriz)
+            ProcessPill(processMode(round.mode), Icons.Default.Route)
+            ProcessPill(if (round.dialer) "本机拨号" else "本机监听", Icons.Default.SwapHoriz)
             if (round.trial > 0) ProcessPill("校准 " + round.trial)
         }
         SelectionContainer { Text(calculation, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary) }
@@ -644,20 +644,20 @@ private fun ProcessDiscoveryCard(discovery: NATPunchProcess, onEvent: (NATPunchE
     val ports = samples.mapNotNull { endpointPort(it.mappedAddress).toIntOrNull() }
     val ink = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f)
-    ProcessCard("模型生成时的 NAT 采样", Icons.AutoMirrored.Rounded.ShowChart) {
+    ProcessCard("模型生成时的 NAT 采样", Icons.AutoMirrored.Filled.ShowChart) {
         val probe = discovery.attempts.lastOrNull()
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProcessPill(processRunState(probe?.state.orEmpty()), Icons.Rounded.NetworkCheck)
+            ProcessPill(processRunState(probe?.state.orEmpty()), Icons.Default.NetworkCheck)
             Text(allMapped.size.toString() + " 个映射响应", style = MaterialTheme.typography.labelSmall)
             Text(processTime(probe?.elapsedMs ?: 0), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("base" to "基础映射", "validation" to "跨 socket", "filtering" to "过滤", "all" to "全部").forEach { (value, label) ->
-                FilterChip(sampleMode == value, { sampleMode = value; selectedIp = "" }, modifier = Modifier.pressDragFeedback(), label = { Text(label) }, shape = CircleShape)
+                FilterChip(sampleMode == value, { sampleMode = value; selectedIp = "" }, label = { Text(label) }, shape = CircleShape)
             }
         }
         if (ips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ips.forEach { value -> FilterChip(ip == value, { selectedIp = value }, modifier = Modifier.pressDragFeedback(), label = { Text(value, fontFamily = FontFamily.Monospace) }, shape = CircleShape) }
+            ips.forEach { value -> FilterChip(ip == value, { selectedIp = value }, label = { Text(value, fontFamily = FontFamily.Monospace) }, shape = CircleShape) }
         }
         if (ports.isNotEmpty()) {
             Canvas(Modifier.fillMaxWidth().height(if (isWearUi()) 80.dp else 120.dp)) {
@@ -681,7 +681,7 @@ private fun ProcessDiscoveryCard(discovery: NATPunchProcess, onEvent: (NATPunchE
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 samples.forEachIndexed { index, event ->
-                    Surface(onClick = { onEvent(event) }, modifier = Modifier.pressDragFeedback(), shape = RoundedCornerShape(12.dp), color = ink.copy(alpha = .08f)) {
+                    Surface(onClick = { onEvent(event) }, shape = RoundedCornerShape(12.dp), color = ink.copy(alpha = .08f)) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("样本 " + (index + 1), style = MaterialTheme.typography.labelSmall)
                             Text(endpointPort(event.mappedAddress), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace, color = ink)
@@ -694,12 +694,12 @@ private fun ProcessDiscoveryCard(discovery: NATPunchProcess, onEvent: (NATPunchE
             ProcessField(event.detail, event.remoteAddress)
         }
         val steps = discovery.events.filter { it.kind == "stage" }
-        Row(Modifier.fillMaxWidth().pressDragFeedback { showSteps = it }.clickable { showSteps = !showSteps }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable { showSteps = !showSteps }, verticalAlignment = Alignment.CenterVertically) {
             Text("采样步骤 · " + steps.size, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Icon(if (showSteps) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (showSteps) "收起采样步骤" else "展开采样步骤")
+            Icon(if (showSteps) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (showSteps) "收起采样步骤" else "展开采样步骤")
         }
         if (showSteps) steps.forEachIndexed { index, event ->
-            Row(Modifier.fillMaxWidth().pressDragFeedback().clickable { onEvent(event) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.fillMaxWidth().clickable { onEvent(event) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = ink)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(event.title, style = MaterialTheme.typography.bodySmall)
@@ -708,7 +708,7 @@ private fun ProcessDiscoveryCard(discovery: NATPunchProcess, onEvent: (NATPunchE
                 }
             }
         }
-        if (discovery.eventsDropped > 0 || discovery.eventsEvicted > 0) ProcessNotice(Icons.Rounded.History,
+        if (discovery.eventsDropped > 0 || discovery.eventsEvicted > 0) ProcessNotice(Icons.Default.History,
             "采样记录已移出 " + discovery.eventsEvicted + " 条 · 未记录 " + discovery.eventsDropped + " 条")
         HoleTextButton("查看采样请求、响应与过滤探测", onPackets, Modifier.fillMaxWidth())
     }
@@ -731,7 +731,7 @@ private fun ProcessTimelineCard(events: List<NATPunchEvent>, step: Int, current:
     val colors = natColors(if (current) "blue" else if (events.any { it.kind == "round_failed" }) "red" else "neutral")
     RaisedPanel(color = if (current) colors.surface else MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.animateContentSize()) {
-            Row(Modifier.fillMaxWidth().pressDragFeedback { expanded = it }.clickable { expanded = !expanded }.padding(screenSpacing(16.dp)),
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(screenSpacing(16.dp)),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(shape = CircleShape, color = colors.ink.copy(alpha = .1f)) {
                     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
@@ -744,12 +744,12 @@ private fun ProcessTimelineCard(events: List<NATPunchEvent>, step: Int, current:
                         if (first.round > 0) " · 第 " + first.round + " 轮" else "",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "收起步骤" else "展开步骤", Modifier.size(20.dp))
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (expanded) "收起步骤" else "展开步骤", Modifier.size(20.dp))
             }
             if (expanded) Column(Modifier.padding(start = screenSpacing(16.dp), end = screenSpacing(16.dp), bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f))
                 events.filterNot { it.isPacket }.forEach { event ->
-                    Row(Modifier.fillMaxWidth().pressDragFeedback().clickable { onEvent(event) }.padding(vertical = 4.dp),
+                    Row(Modifier.fillMaxWidth().clickable { onEvent(event) }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(processEventIcon(event), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -763,9 +763,9 @@ private fun ProcessTimelineCard(events: List<NATPunchEvent>, step: Int, current:
                 }
                 if (packets.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ProcessPill("发送 " + packets.count { it.direction == "out" }, Icons.Rounded.NorthEast)
-                        ProcessPill("接收 " + packets.count { it.direction == "in" }, Icons.Rounded.SouthWest)
-                        ProcessPill("socket " + packets.map { it.socketId }.filter { it.isNotBlank() }.distinct().size, Icons.Rounded.Hub)
+                        ProcessPill("发送 " + packets.count { it.direction == "out" }, Icons.Default.NorthEast)
+                        ProcessPill("接收 " + packets.count { it.direction == "in" }, Icons.Default.SouthWest)
+                        ProcessPill("socket " + packets.map { it.socketId }.filter { it.isNotBlank() }.distinct().size, Icons.Default.Hub)
                     }
                     packets.takeLast(3).forEach { event -> ProcessPacketCard(event) { onEvent(event) } }
                     HoleTextButton("查看全部收发记录", onPackets, Modifier.fillMaxWidth())
@@ -777,8 +777,8 @@ private fun ProcessTimelineCard(events: List<NATPunchEvent>, step: Int, current:
 
 @Composable
 private fun ProcessRoundSummary(stats: NATPunchRoundStats) {
-    ProcessCard("本轮收发汇总", Icons.Rounded.Assessment) {
-        ProcessPill(if (stats.quicEstablished) "QUIC 已建立" else "本轮已结束", if (stats.quicEstablished) Icons.Rounded.CheckCircle else Icons.Rounded.History)
+    ProcessCard("本轮收发汇总", Icons.Default.Assessment) {
+        ProcessPill(if (stats.quicEstablished) "QUIC 已建立" else "本轮已结束", if (stats.quicEstablished) Icons.Default.CheckCircle else Icons.Default.History)
         ProcessField("PROBE 发送 / 接收", stats.probesSent.toString() + " / " + stats.probesReceived)
         ProcessField("ACK 发送 / 接收", stats.acksSent.toString() + " / " + stats.acksReceived)
         ProcessField("挑战回显匹配", stats.acksVerified.toString())
@@ -791,10 +791,10 @@ private fun ProcessRoundSummary(stats: NATPunchRoundStats) {
 @Composable
 private fun ProcessPacketCard(event: NATPunchEvent, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = natColors(when { event.validation.endsWith("rejected") -> "red"; event.direction == "in" -> "green"; else -> "blue" })
-    RaisedPanel(modifier.fillMaxWidth(), onClick = onClick) {
+    RaisedPanel(modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(screenSpacing(14.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProcessIcon(if (event.direction == "in") Icons.Rounded.SouthWest else Icons.Rounded.NorthEast, compact = true, tone = colors.ink)
+                ProcessIcon(if (event.direction == "in") Icons.Default.SouthWest else Icons.Default.NorthEast, compact = true, tone = colors.ink)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(processEventTitle(event), style = MaterialTheme.typography.labelLarge)
                     Text(event.packet + if (event.packetSequence > 0) " #" + event.packetSequence else "",
@@ -809,7 +809,7 @@ private fun ProcessPacketCard(event: NATPunchEvent, modifier: Modifier = Modifie
                         Text(endpointHost(local).ifBlank { "本机" }, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(endpointPort(local).ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace)
                     }
-                    Icon(if (event.direction == "in") Icons.Rounded.SouthWest else Icons.Rounded.NorthEast, null, Modifier.size(18.dp), tint = colors.ink)
+                    Icon(if (event.direction == "in") Icons.Default.SouthWest else Icons.Default.NorthEast, null, Modifier.size(18.dp), tint = colors.ink)
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(endpointHost(event.remoteAddress).ifBlank { "对端" }, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(endpointPort(event.remoteAddress).ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, color = colors.ink)
@@ -817,11 +817,11 @@ private fun ProcessPacketCard(event: NATPunchEvent, modifier: Modifier = Modifie
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (event.socketId.isNotBlank()) ProcessPill("S" + event.socketId.substringAfterLast('/').padStart(2, '0'), Icons.Rounded.Hub)
+                if (event.socketId.isNotBlank()) ProcessPill("S" + event.socketId.substringAfterLast('/').padStart(2, '0'), Icons.Default.Hub)
                 if (event.round > 0) ProcessPill("第 " + event.round + " 轮")
                 if (event.trial > 0) ProcessPill("校准 " + event.trial)
                 if (event.bytes > 0) ProcessPill(event.bytes.toString() + " B")
-                if (event.validation.isNotBlank()) ProcessPill(processValidation(event.validation), Icons.Rounded.Shield)
+                if (event.validation.isNotBlank()) ProcessPill(processValidation(event.validation), Icons.Default.Shield)
             }
             if (event.transactionId.isNotBlank()) Text("TX " + event.transactionId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -836,7 +836,7 @@ private fun ProcessPortMatrix(sockets: List<NATPunchSocket>, targets: List<Strin
     val columnWidth = (96 * scale).dp
     val rowHeight = (72 * scale).dp
     val headerHeight = (40 * scale).dp
-    ProcessCard("socket × 目标端口", Icons.Rounded.GridView) {
+    ProcessCard("socket × 目标端口", Icons.Default.GridView) {
         ProcessField("目标 IP", targets.firstOrNull()?.let(::endpointHost).orEmpty())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("未发送" to "neutral", "已探测" to "blue", "已回应" to "yellow", "未通过" to "red", "已验证" to "green", "已命中" to "green").forEach { (label, tone) ->
@@ -850,7 +850,7 @@ private fun ProcessPortMatrix(sockets: List<NATPunchSocket>, targets: List<Strin
                     Text("socket", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 sockets.forEach { socket ->
-                    Surface(onClick = { onSelect(socket.id, "") }, modifier = Modifier.fillMaxWidth().height(rowHeight).pressDragFeedback(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Surface(onClick = { onSelect(socket.id, "") }, modifier = Modifier.fillMaxWidth().height(rowHeight), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.Center) {
                             Text(socket.label, style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
                             Text(endpointPort(socket.boundAddress), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -861,7 +861,7 @@ private fun ProcessPortMatrix(sockets: List<NATPunchSocket>, targets: List<Strin
             LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(targets, key = { it }) { target ->
                     Column(Modifier.width(columnWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(onClick = { onSelect("", target) }, modifier = Modifier.fillMaxWidth().height(headerHeight).pressDragFeedback(), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Surface(onClick = { onSelect("", target) }, modifier = Modifier.fillMaxWidth().height(headerHeight), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                             Box(contentAlignment = Alignment.Center) { Text(endpointPort(target), style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace) }
                         }
                         sockets.forEach { socket ->
@@ -876,7 +876,7 @@ private fun ProcessPortMatrix(sockets: List<NATPunchSocket>, targets: List<Strin
                             }
                             val colors = natColors(when (status) { "已命中", "已验证" -> "green"; "已回应" -> "yellow"; "未通过" -> "red"; "已探测" -> "blue"; else -> "neutral" })
                             val active = latest?.let { it.socketId == socket.id && it.remoteAddress == target } == true
-                            Surface(onClick = { onSelect(socket.id, target) }, modifier = Modifier.fillMaxWidth().height(rowHeight).pressDragFeedback(), shape = RoundedCornerShape(12.dp), color = colors.surface,
+                            Surface(onClick = { onSelect(socket.id, target) }, modifier = Modifier.fillMaxWidth().height(rowHeight), shape = RoundedCornerShape(12.dp), color = colors.surface,
                                 border = BorderStroke(if (active) 2.dp else 1.dp, colors.ink.copy(alpha = if (active) .7f else .12f))) {
                                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(status, style = MaterialTheme.typography.labelSmall, color = colors.ink)
@@ -905,10 +905,10 @@ private fun ProcessSocketRow(row: List<NATPunchSocket>, selected: String, onSele
 
 @Composable
 private fun ProcessSocketCard(socket: NATPunchSocket, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    RaisedPanel(modifier.fillMaxWidth(), color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow, onClick = onClick) {
+    RaisedPanel(modifier.fillMaxWidth().clickable(onClick = onClick), color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(screenSpacing(14.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProcessIcon(if (socket.role == "calibration") Icons.Rounded.Dns else Icons.Rounded.Hub, compact = true)
+                ProcessIcon(if (socket.role == "calibration") Icons.Default.Dns else Icons.Default.Hub, compact = true)
                 Column(Modifier.weight(1f)) {
                     Text(socket.label, style = MaterialTheme.typography.titleSmall)
                     Text(processRole(socket.role), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -984,7 +984,7 @@ private fun ProcessEventDetails(event: NATPunchEvent) {
     if (event.bytes > 0) ProcessField("报文长度", event.bytes.toString() + " B")
     if (event.validation.isNotBlank()) ProcessField("验证状态", processValidation(event.validation))
     event.plan?.let { ProcessEventPlan("信令中的校准计划", it) }
-    event.model?.let { ProcessModelCard("信令中的 NAT 模型", it, Icons.Rounded.AccountTree) }
+    event.model?.let { ProcessModelCard("信令中的 NAT 模型", it, Icons.Default.AccountTree) }
     event.roundSnapshot?.let { round ->
         if (event.kind in setOf("model", "plan", "targets", "round_summary")) {
             ProcessField("本轮策略", processMode(round.mode))
@@ -1043,25 +1043,25 @@ private fun processStage(value: String) = when (value) {
     else -> "等待实际收发"
 }
 private fun processStageIcon(value: String): ImageVector = when (value) {
-    "dns", "calibration", "nat", "nat_sampling", "nat_base" -> Icons.Rounded.Dns
-    "nat_filter_base", "nat_filter_ip_port", "nat_filter_port", "nat_filter_alternate" -> Icons.Rounded.Shield
-    "nat_extra", "nat_validate", "nat_reuse" -> Icons.Rounded.Hub
-    "nat_classify" -> Icons.Rounded.AccountTree
-    "binding" -> Icons.Rounded.Hub
-    "reservation", "calibration_wait", "waiting_nat", "pair_ready" -> Icons.Rounded.HourglassEmpty
-    "model", "model_refresh", "strategy", "cache_hit", "cache_miss", "pair_cache", "pair" -> Icons.Rounded.AccountTree
-    "udp" -> Icons.Rounded.SwapHoriz
-    "quic", "mux" -> Icons.Rounded.Shield
-    "connected" -> Icons.Rounded.CheckCircle
-    "ice" -> Icons.Rounded.Route
-    else -> Icons.Rounded.Timeline
+    "dns", "calibration", "nat", "nat_sampling", "nat_base" -> Icons.Default.Dns
+    "nat_filter_base", "nat_filter_ip_port", "nat_filter_port", "nat_filter_alternate" -> Icons.Default.Shield
+    "nat_extra", "nat_validate", "nat_reuse" -> Icons.Default.Hub
+    "nat_classify" -> Icons.Default.AccountTree
+    "binding" -> Icons.Default.Hub
+    "reservation", "calibration_wait", "waiting_nat", "pair_ready" -> Icons.Default.HourglassEmpty
+    "model", "model_refresh", "strategy", "cache_hit", "cache_miss", "pair_cache", "pair" -> Icons.Default.AccountTree
+    "udp" -> Icons.Default.SwapHoriz
+    "quic", "mux" -> Icons.Default.Shield
+    "connected" -> Icons.Default.CheckCircle
+    "ice" -> Icons.Default.Route
+    else -> Icons.Default.Timeline
 }
 private fun processEventIcon(event: NATPunchEvent) = when (event.kind) {
-    "mapped" -> Icons.Rounded.Public; "socket_bound", "socket_selected" -> Icons.Rounded.Hub
-    "socket_closed" -> Icons.Rounded.Close; "ack_verified" -> Icons.Rounded.VerifiedUser
-    "dns_start", "dns_result", "stun_server" -> Icons.Rounded.Dns
-    "candidate_local", "candidate_remote", "ice_selected" -> Icons.Rounded.Route
-    "round_failed", "write_error", "socket_error" -> Icons.Rounded.ErrorOutline
+    "mapped" -> Icons.Default.Public; "socket_bound", "socket_selected" -> Icons.Default.Hub
+    "socket_closed" -> Icons.Default.Close; "ack_verified" -> Icons.Default.VerifiedUser
+    "dns_start", "dns_result", "stun_server" -> Icons.Default.Dns
+    "candidate_local", "candidate_remote", "ice_selected" -> Icons.Default.Route
+    "round_failed", "write_error", "socket_error" -> Icons.Default.ErrorOutline
     else -> processStageIcon(event.stage)
 }
 private fun processBehavior(value: String) = when (value) {

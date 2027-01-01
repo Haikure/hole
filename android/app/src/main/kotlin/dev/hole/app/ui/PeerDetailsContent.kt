@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -10,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -45,7 +47,7 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
     val active = peer.state in setOf("active", "switching")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(Icons.Rounded.Devices, null, Modifier.padding(14.dp).size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            Icon(peerIcon(peer), null, Modifier.padding(14.dp).size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SelectionContainer { Text(peer.peerId.ifBlank { "未命名设备" }, style = MaterialTheme.typography.headlineSmall) }
@@ -59,7 +61,7 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
             Text(peerStateLabel(peer), style = MaterialTheme.typography.titleMedium)
         }
         PeerMetricGrid(listOf(
-            PeerMetric("延迟", peer.rttMs.takeUnless { it == "0" }?.let { "$it ms" } ?: "—", Icons.Rounded.Speed),
+            PeerMetric("延迟", peer.rttMs.takeUnless { it == "0" }?.let { "$it ms" } ?: "—", Icons.Rounded.Speed, latencyColor(peer.rttMs.toLongOrNull())),
             PeerMetric("服务通道", "${peer.activeChannels} / ${peer.mappingCount}", Icons.Rounded.AccountTree),
         ))
         DetailRow("连接过程", if (peer.state == "active") "线路已建立" else peerPhaseLabel(peer))
@@ -74,9 +76,9 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
         }
     }
     if (!isFixedPeer(peer)) {
-        PeerSectionHeading("NAT 与端口映射", Icons.Rounded.NetworkCheck)
-        PeerNATCard("本机 NAT", peer.localNAT, local = true)
-        PeerNATCard("对端 NAT", peer.peerNAT, local = false)
+        PeerSectionHeading("NAT 与端口映射", pageIcon(R.drawable.ic_router))
+        PeerNATCard("本机 NAT", peer.localNAT, local = true, icon = pageIcon(if (isWearUi()) R.drawable.ic_wear else R.drawable.ic_phone))
+        PeerNATCard("对端 NAT", peer.peerNAT, local = false, icon = peerIcon(peer))
         PeerDetailSection("端口映射", Icons.Rounded.SwapHoriz) {
             SelectionContainer { Text(peer.portMapping.description(), style = MaterialTheme.typography.bodyMedium) }
             if (peer.portMapping.reason.isNotBlank()) DetailRow("映射说明", peer.portMapping.reason)
@@ -117,7 +119,7 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
     }
     val fault = peer.fault ?: peer.errorCode?.let { dev.hole.corebridge.CoreFault(it, peer.errorMessage.orEmpty()) }
     if (fault != null) ConnectionFaultNotice(fault)
-    else peer.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    else peer.errorMessage?.let { ErrorNotice(it) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -155,14 +157,14 @@ private fun PeerDetailSection(title: String, icon: ImageVector, info: String? = 
 }
 
 @Composable
-private fun PeerNATCard(title: String, snapshot: NATSnapshot, local: Boolean) {
+private fun PeerNATCard(title: String, snapshot: NATSnapshot, local: Boolean, icon: ImageVector) {
     val current = currentNATDisplay(snapshot)
     val tone = peerNATTone(current)
     val colors = natColors(tone)
     HoleCard(Modifier.fillMaxWidth().testTag(if (local) "peer-nat-local" else "peer-nat-remote"), containerColor = colors.surface) {
         Column(Modifier.padding(screenSpacing(16.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(if (local) Icons.Rounded.PhoneAndroid else Icons.Rounded.DevicesOther, null, Modifier.size(20.dp), tint = colors.ink)
+                Icon(icon, null, Modifier.size(20.dp), tint = colors.ink)
                 Text(title, style = MaterialTheme.typography.labelLarge, color = colors.ink, modifier = Modifier.weight(1f))
                 if (current.reason.isNotBlank()) HoleInfoButton(title) { Text(current.reason) }
             }
@@ -173,7 +175,7 @@ private fun PeerNATCard(title: String, snapshot: NATSnapshot, local: Boolean) {
     }
 }
 
-private data class PeerMetric(val label: String, val value: String, val icon: ImageVector)
+private data class PeerMetric(val label: String, val value: String, val icon: ImageVector, val valueColor: Color = Color.Unspecified)
 
 @Composable
 private fun PeerMetricGrid(metrics: List<PeerMetric>) {
@@ -188,7 +190,7 @@ private fun PeerMetricGrid(metrics: List<PeerMetric>) {
                                 Icon(metric.icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(metric.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            SelectionContainer { Text(metric.value, style = MaterialTheme.typography.titleMedium) }
+                            SelectionContainer { Text(metric.value, color = metric.valueColor, style = MaterialTheme.typography.titleMedium) }
                         }
                     }
                 }

@@ -1,7 +1,7 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.size
 import dev.hole.app.ui.HoleLazyColumn as LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,11 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -53,7 +46,7 @@ fun VoiceScreen(
     val voice = snapshot.voice
     val floatingInset = LocalFloatingInset.current
     HoleScaffold(
-        title = "语音",
+        title = "语音", titleIcon = R.drawable.ic_voice,
         largeTitle = true,
     ) { insets ->
         LazyColumn(
@@ -73,7 +66,7 @@ fun VoiceScreen(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
                                 ) {}
-                                MicrophoneGlyph(MaterialTheme.colorScheme.onSurface)
+                                Icon(pageIcon(R.drawable.ic_mic), null, Modifier.size(if (isWearUi()) 18.dp else 26.dp))
                             }
                             Column(Modifier.weight(1f).padding(start = if (isWearUi()) 6.dp else 14.dp)) {
                                 Text("房间语音", style = if (isWearUi()) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -107,12 +100,12 @@ fun VoiceScreen(
                             HoleButton("开启麦克风权限", onRequestMicrophone, secondary = true)
                         }
                         commandError?.takeIf { it.contains("音频") || it.contains("麦克风") || it.contains("语音") }?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            ErrorNotice(it, MaterialTheme.typography.bodySmall)
                         }
                         if (voice.enabled || configState.config.voice.enabled) {
                             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(pageIcon(R.drawable.ic_voice), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                                 Column(Modifier.weight(1f).padding(start = if (isWearUi()) 0.dp else 10.dp)) {
                                     Text(if (voice.muted) "麦克风已静音" else if (voice.captureState == "capturing") "麦克风正在采集" else "等待麦克风音频", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                                     Text("${voice.members.count { it.voice }} 人正在使用语音", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
@@ -136,7 +129,7 @@ fun VoiceScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            voice.audioError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                            voice.audioError?.let { ErrorNotice(it, MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
@@ -155,42 +148,6 @@ fun VoiceScreen(
             }
             item { Box(Modifier.padding(bottom = floatingInset + 8.dp)) }
         }
-    }
-}
-
-@Composable
-private fun MicrophoneGlyph(color: androidx.compose.ui.graphics.Color) {
-    Canvas(Modifier.size(24.dp)) {
-        val stroke = size.minDimension * 0.09f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.34f, size.height * 0.08f),
-            size = Size(size.width * 0.32f, size.height * 0.52f),
-            cornerRadius = CornerRadius(size.width * 0.16f),
-        )
-        drawArc(
-            color = color,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(size.width * 0.16f, size.height * 0.25f),
-            size = Size(size.width * 0.68f, size.height * 0.58f),
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
-        )
-        drawLine(
-            color = color,
-            start = Offset(size.width * 0.5f, size.height * 0.82f),
-            end = Offset(size.width * 0.5f, size.height * 0.94f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = color,
-            start = Offset(size.width * 0.36f, size.height * 0.94f),
-            end = Offset(size.width * 0.64f, size.height * 0.94f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
     }
 }
 
@@ -233,7 +190,7 @@ private fun VoicePeerRow(peer: VoicePeerSnapshot) {
     HoleCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(pageIcon(R.drawable.ic_voice), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(peer.peerId.ifBlank { "未知设备" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp))
             }
             Text(

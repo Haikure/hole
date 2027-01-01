@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -8,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.*
@@ -39,6 +39,7 @@ internal fun natColors(tone: String): NATColors {
     }
 }
 
+@Composable
 private fun natIcon(name: String): ImageVector = when (name) {
     "mapping", "映射与过滤" -> Icons.Rounded.SwapHoriz
     "shield" -> Icons.Rounded.Shield
@@ -47,7 +48,7 @@ private fun natIcon(name: String): ImageVector = when (name) {
     "samples", "检测记录" -> Icons.AutoMirrored.Rounded.FactCheck
     "network", "检测时的网络" -> Icons.Rounded.Lan
     "STUN 服务明细" -> Icons.Rounded.Dns
-    else -> Icons.Rounded.NetworkCheck
+    else -> pageIcon(R.drawable.ic_router)
 }
 
 @Composable
@@ -55,7 +56,7 @@ fun NATDetectionScreen(report: NATDiagnostic, ready: Boolean, error: String?, on
     onCancel: () -> Unit, onBack: () -> Unit, onSettings: () -> Unit) {
     val bottom = LocalFloatingInset.current
     val colors = natColors(report.tone)
-    HoleScaffold(title = "NAT 检测", navigationIcon = { HoleBackButton(onBack) }) { insets ->
+    HoleScaffold(title = "NAT 检测", titleIcon = R.drawable.ic_router, navigationIcon = { HoleBackButton(onBack) }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).testTag("nat-detection"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottom + 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -64,7 +65,7 @@ fun NATDetectionScreen(report: NATDiagnostic, ready: Boolean, error: String?, on
                     Column(Modifier.fillMaxWidth().animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Surface(shape = CircleShape, color = colors.ink.copy(alpha = .1f)) {
-                                Icon(Icons.Rounded.NetworkCheck, null, Modifier.padding(10.dp).size(24.dp), tint = colors.ink)
+                                Icon(pageIcon(R.drawable.ic_router), null, Modifier.padding(10.dp).size(24.dp), tint = colors.ink)
                             }
                             Text(report.badge, style = MaterialTheme.typography.labelLarge, color = colors.ink)
                         }
@@ -81,7 +82,7 @@ fun NATDetectionScreen(report: NATDiagnostic, ready: Boolean, error: String?, on
                 }
             }
             if (!ready) item { Text("正在准备检测核心…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (!error.isNullOrBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
+            if (!error.isNullOrBlank()) item { ErrorNotice(error) }
             if (report.highlights.isNotEmpty()) item {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = (maxWidth.value / (145 * LocalDensity.current.fontScale)).toInt().coerceIn(1, 3)
@@ -153,13 +154,13 @@ fun NATDetectionEntry(report: NATDiagnostic, onClick: () -> Unit) {
     RaisedPanel(onClick = onClick) {
         Row(Modifier.fillMaxWidth().padding(screenSpacing(18.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Surface(shape = CircleShape, color = colors.surface) {
-                Icon(Icons.Rounded.NetworkCheck, null, Modifier.padding(10.dp), tint = colors.ink)
+                Icon(pageIcon(R.drawable.ic_router), null, Modifier.padding(10.dp), tint = colors.ink)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("NAT 检测", style = MaterialTheme.typography.titleMedium)
                 Text(if (report.state == "idle") "了解网络的直连条件" else report.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看 NAT 检测", Modifier.size(20.dp))
+            Icon(pageIcon(R.drawable.ic_forward), "查看 NAT 检测", Modifier.size(20.dp))
         }
     }
 }

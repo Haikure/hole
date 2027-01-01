@@ -92,7 +92,7 @@ internal val WearTypography = LightTypography.copy(
     bodySmall = LightTypography.bodySmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
 )
 
-internal val HolePanelRadius = 30.dp
+internal val HolePanelRadius = 24.dp
 
 internal fun panelHighlight(color: Color, dark: Boolean): Color =
     lerp(color, Color.White, if (dark) .045f else .70f)

@@ -96,14 +96,11 @@ fun RaisedPanel(
         animateColorAsState(if (pressed) lerp(color, MaterialTheme.colorScheme.onSurface, .09f) else color,
             tween(120), label = "panel press").value
     }
-    val background = remember(fill, dark) { Brush.linearGradient(listOf(panelHighlight(fill, dark), fill)) }
-    // Isolate the shadow as well as the fill: ancestor redraws can replay this display list.
-    // Keep Auto compositing and clip=false so the existing outer shadow is not cut off.
     val animated = if (onClick != null) modifier.pressDragFeedback() else modifier
     val click = if (onClick != null) Modifier.clickable(
         interactionSource = interaction, indication = null, onClickLabel = onClickLabel, onClick = onClick,
     ) else Modifier
     Column(animated.graphicsLayer()
-        .dropShadow(shape, Shadow(radius = 10.dp, color = Color(0xFF071B3C).copy(alpha = if (dark) .28f else .08f), offset = DpOffset(0.dp, 4.dp)))
-        .clip(shape).background(background, if (interaction == null) RectangleShape else shape).then(click), content = content)
+        .dropShadow(shape, Shadow(radius = 5.dp, color = Color.Black.copy(alpha = if (dark) .14f else .055f), offset = DpOffset(0.dp, 2.dp)))
+        .clip(shape).background(fill, shape).then(click), content = content)
 }

@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.hole.app.ui.ConsumeEditScreen
+import dev.hole.app.ui.ErrorSnackbar
 import dev.hole.app.ui.HomeScreen
 import dev.hole.app.ui.rememberHomeTelemetry
 import dev.hole.app.ui.HoleTheme
@@ -143,8 +144,8 @@ private fun AppRoot(
     val undoQueue = remember { Channel<UndoAction>(Channel.UNLIMITED) }
     val scope = rememberCoroutineScope()
 
-    fun showNotice(message: String) {
-        scope.launch { snackbarHostState.showSnackbar(message) }
+    fun showError(message: String) {
+        scope.launch { snackbarHostState.showSnackbar(ErrorSnackbar(message)) }
     }
 
     fun discardFormState() {
@@ -178,8 +179,8 @@ private fun AppRoot(
                 withContext(Dispatchers.IO) {
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(document) }
                 }
-                showNotice("脱敏诊断已导出")
-            } catch (_: Exception) { showNotice("诊断写入失败，请重新选择位置") }
+                scope.launch { snackbarHostState.showSnackbar("脱敏诊断已导出") }
+            } catch (_: Exception) { showError("诊断写入失败，请重新选择位置") }
         }
     }
 
@@ -188,15 +189,15 @@ private fun AppRoot(
         val document = model.takeNATPunchProcessExport()
         if (uri == null || document == null) {
             exportingNATPunchProcess = false
-            if (uri != null) showNotice("导出内容已失效，请重新导出")
+            if (uri != null) showError("导出内容已失效，请重新导出")
         } else scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use { it.write(document) }
                 }
-                showNotice("打洞过程已导出")
+                scope.launch { snackbarHostState.showSnackbar("打洞过程已导出") }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { showNotice("打洞过程写入失败，请重新选择位置") }
+            catch (_: Exception) { showError("打洞过程写入失败，请重新选择位置") }
             finally { exportingNATPunchProcess = false }
         }
     }
@@ -216,7 +217,7 @@ private fun AppRoot(
             } catch (failure: Exception) {
                 model.takeNATPunchProcessExport()
                 exportingNATPunchProcess = false
-                showNotice(failure.message ?: "打洞过程导出失败，请重试")
+                showError(failure.message ?: "打洞过程导出失败，请重试")
             }
         }
     }
@@ -238,10 +239,10 @@ private fun AppRoot(
     ) { granted ->
         if (enableVoiceAfterMicrophonePermission) {
             enableVoiceAfterMicrophonePermission = false
-            if (!granted) showNotice("未授予麦克风权限，房间语音未启用") else model.setVoiceEnabled(true)
+            if (!granted) showError("未授予麦克风权限，房间语音未启用") else model.setVoiceEnabled(true)
         } else if (startAfterMicrophonePermission) {
             startAfterMicrophonePermission = false
-            if (!granted) showNotice("未授予麦克风权限，房间语音无法启动") else model.startRun()
+            if (!granted) showError("未授予麦克风权限，房间语音无法启动") else model.startRun()
         }
     }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -249,7 +250,7 @@ private fun AppRoot(
     ) { granted ->
         if (startAfterPermission) {
             startAfterPermission = false
-            if (!granted) showNotice("未授予通知权限，运行状态通知可能不显示")
+            if (!granted) showError("未授予通知权限，运行状态通知可能不显示")
             if (configState.config.voice.enabled && Build.VERSION.SDK_INT >= 23 && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 startAfterMicrophonePermission = true
                 microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -263,7 +264,7 @@ private fun AppRoot(
         } else {
             val connectionError = model.connectionError()
             if (connectionError != null) {
-                showNotice("连接设置不完整：$connectionError")
+                showError("连接设置不完整：$connectionError")
             } else {
                 val granted = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
                     context, Manifest.permission.POST_NOTIFICATIONS,
@@ -331,7 +332,7 @@ private fun AppRoot(
             onExport = ::exportPunchProcess, exporting = exportingNATPunchProcess,
         )
         page == "release-update" -> ReleaseUpdateScreen(onBack = { goBack() })
-        page == "appearance" -> HoleScaffold(title = "外观", navigationIcon = { HoleBackButton { goBack() } }) { insets ->
+        page == "appearance" -> HoleScaffold(title = "外观", titleIcon = R.drawable.ic_appearance, navigationIcon = { HoleBackButton { goBack() } }) { insets ->
             HoleScrollColumn(Modifier.padding(insets), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
                 ThemeSection(
                     themeStyle = ThemeStyle.fromValue(configState.config.themeStyle),
@@ -405,7 +406,7 @@ private fun AppRoot(
             onSave = { entry ->
                 scope.launch {
                     model.upsertProvide(entry).join()
-                    if (model.configState.value.lastError == null) goBack() else showNotice("配置保存失败，请重试")
+                    if (model.configState.value.lastError == null) goBack() else showError("配置保存失败，请重试")
                 }
             },
             onDelete = { entryId ->
@@ -420,7 +421,7 @@ private fun AppRoot(
             onSave = { entry ->
                 scope.launch {
                     model.upsertConsume(entry).join()
-                    if (model.configState.value.lastError == null) goBack() else showNotice("配置保存失败，请重试")
+                    if (model.configState.value.lastError == null) goBack() else showError("配置保存失败，请重试")
                 }
             },
             onDelete = { entryId ->
@@ -434,7 +435,7 @@ private fun AppRoot(
             telemetry = homeTelemetry,
             configState = configState,
             commandError = commandError,
-            onOpenSettings = { navigate("settings") },
+            onOpenSettings = { navigate("connection-settings") },
             onOpenDetails = { navigate("details") },
             onNavigate = ::navigate,
         )

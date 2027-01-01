@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -101,7 +102,7 @@ fun ConfigTransferScreen(config: ConfigUiState, onImport: suspend (ImportPreview
         message = null
         pasteDialog = true
     }
-    HoleScaffold(title = "导入与导出", navigationIcon = { HoleBackButton(onBack) }) { insets ->
+    HoleScaffold(title = "导入与导出", titleIcon = R.drawable.ic_transfer, navigationIcon = { HoleBackButton(onBack) }) { insets ->
         HoleScrollColumn(Modifier.fillMaxWidth().padding(insets),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HoleSettingsGroup("导出内容") {
@@ -142,7 +143,7 @@ fun ConfigTransferScreen(config: ConfigUiState, onImport: suspend (ImportPreview
                         maxLines = 12,
                         enabled = !busy,
                     )
-                    pasteError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    pasteError?.let { ErrorNotice(it, MaterialTheme.typography.bodySmall) }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         HoleTextButton("重新读取剪贴板", onClick = {
                             val text = clipboardText(context)

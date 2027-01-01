@@ -1,7 +1,7 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.material.icons.rounded.Check
-
 import dev.hole.app.ui.PlatformBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -115,7 +115,7 @@ fun SettingsScreen(
     BackHandler(enabled = handleBack) { leave("back") }
 
     HoleScaffold(
-        title = "房间与身份",
+        title = "房间与身份", titleIcon = R.drawable.ic_home,
         largeTitle = true,
         navigationIcon = { HoleBackButton(onClick = { leave("back") }) },
         floatingActions = {
@@ -130,7 +130,7 @@ fun SettingsScreen(
             state = scrollState, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            saveError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            saveError?.let { ErrorNotice(it, MaterialTheme.typography.bodyMedium) }
             HoleSettingsGroup("连接") {
                 HoleTextField(
                     value = serverUrl,

@@ -42,8 +42,8 @@ class HomeTelemetryTest {
     fun timeBucketsKeepGapsAndUseTheLatestLatencyObservation() {
         val traffic = homeTrafficBuckets(
             listOf(
-                HomeTrafficSample(0, 9_000, HomeTrafficRate(100.0, 200.0)),
-                HomeTrafficSample(9_000, 18_000, HomeTrafficRate(300.0, 400.0)),
+                HomeTrafficSample(0, 3_000, HomeTrafficRate(100.0, 200.0)),
+                HomeTrafficSample(3_000, 6_000, HomeTrafficRate(300.0, 400.0)),
             ),
             nowMillis = 90_000,
         )
@@ -54,16 +54,15 @@ class HomeTelemetryTest {
 
         val latency = homeLatencyBuckets(
             listOf(
-                HomeLatencySample(1_500, 24),
-                HomeLatencySample(2_500, 28),
+                HomeLatencySample(500, 24),
+                HomeLatencySample(1_500, 28),
                 HomeLatencySample(12_000, 65),
             ),
             nowMillis = 30_000,
         )
         assertEquals(28L, latency[0])
-        assertEquals(65L, latency[3])
+        assertEquals(65L, latency[7])
         assertNull(latency[1])
-        assertEquals(500.0, niceChartCeiling(201.0, 200.0))
     }
 
     @Test fun idleCountersProduceZeroAndUnobservedIntervalsLeaveAGap() {
@@ -79,12 +78,47 @@ class HomeTelemetryTest {
 
     @Test fun partialBucketsWeightEachObservationByItsCoverage() {
         val buckets = homeTrafficBuckets(listOf(
-            HomeTrafficSample(7_000, 10_000, HomeTrafficRate(100.0, 200.0)),
-            HomeTrafficSample(10_000, 13_000, HomeTrafficRate(300.0, 600.0)),
+            HomeTrafficSample(2_000, 4_000, HomeTrafficRate(100.0, 200.0)),
+            HomeTrafficSample(4_000, 6_000, HomeTrafficRate(300.0, 600.0)),
         ), 90_000)
-        assertEquals(2_000L, buckets[0].coveredMillis)
-        assertEquals(4_000L, buckets[1].coveredMillis)
-        assertEquals(HomeTrafficRate(250.0, 500.0), buckets[1].rate)
+        assertEquals(1_000L, buckets[0].coveredMillis)
+        assertEquals(3_000L, buckets[1].coveredMillis)
+        assertEquals(HomeTrafficRate(700.0 / 3, 1400.0 / 3), buckets[1].rate)
+    }
+
+    @Test fun completedBarsSurviveLaterSamplesAndOnlyMoveAtWindowBoundaries() {
+        val p = peer("desk", "one", 0, 0)
+        val sampler = HomeTelemetrySampler()
+        sampler.update(listOf(p.copy(rttMs = "24")), 1_000)
+        sampler.update(listOf(p.copy(bytesSent = "400", rttMs = "28")), 5_000)
+        val first = sampler.update(listOf(p.copy(bytesSent = "800", rttMs = "30")), 9_000)
+        val later = sampler.update(listOf(p.copy(bytesSent = "9000000", rttMs = "250")), 10_000)
+        assertEquals(homeTrafficBuckets(first.traffic, 9_000), homeTrafficBuckets(later.traffic, 10_000))
+        val readings = later.latency.getValue(peerMetricKey(p))
+        assertEquals(30L, homeLatencyBuckets(readings, 10_000).last())
+        assertEquals(30L, homeLatencyBuckets(readings, 10_500).dropLast(1).last())
+        assertEquals(250L, homeLatencyBuckets(readings, 10_500).last())
+        assertEquals(homeTrafficBuckets(first.traffic, 9_000).last(), homeTrafficBuckets(later.traffic, 12_000).dropLast(1).last())
+    }
+
+    @Test fun chartScaleLeavesHeadroomAndHoldsThroughSmallPeakChanges() {
+        val minimum = 10.0
+        val initial = homeChartCeiling(36.0, minimum, previous = minimum)
+        assertEquals(60.0, initial)
+        assertEquals(initial, homeChartCeiling(48.0, minimum, initial))
+        val raised = homeChartCeiling(49.0, minimum, initial)
+        assertEquals(80.0, raised)
+        assertEquals(raised, homeChartCeiling(48.0, minimum, raised))
+        assertEquals(raised, homeChartCeiling(24.0, minimum, raised))
+        assertEquals(40.0, homeChartCeiling(23.0, minimum, raised))
+        assertEquals(minimum, homeChartCeiling(0.0, minimum, raised))
+    }
+
+    @Test fun chartScaleFitsPeaksAboveTheOldLimits() {
+        assertEquals(600.0, homeChartCeiling(400.0, minimum = 10.0, previous = 10.0))
+        val bytesPerKilobit = 1_000.0 / 8
+        val bytesPerGigabit = 1_000_000_000.0 / 8
+        assertEquals(4 * bytesPerGigabit, homeChartCeiling(2.5 * bytesPerGigabit, bytesPerKilobit, bytesPerKilobit))
     }
 
     private fun peer(peer: String, transport: String, sent: Long, received: Long) = PeerSnapshot(

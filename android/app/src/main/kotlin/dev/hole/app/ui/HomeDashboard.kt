@@ -1,5 +1,7 @@
 package dev.hole.app.ui
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -31,22 +33,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import dev.hole.app.R
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Router
-import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,7 +129,7 @@ internal fun HomeMetricPanel(
                     Text("↓ 下行 $downText", style = MaterialTheme.typography.labelMedium, color = downstream)
                     Text("↑ 上行 $upText", style = MaterialTheme.typography.labelMedium, color = colors.primary)
                 }
-                HomeTrafficChart(telemetry.traffic, now, Modifier.fillMaxWidth().height(if (isWearUi()) 42.dp else 56.dp))
+                HomeTrafficChart(telemetry.traffic, now, Modifier.fillMaxWidth().height(if (isWearUi()) 56.dp else 64.dp))
             } else {
                 Text(
                     if (activePeer) peerPathLabel(requireNotNull(selectedPeer)) else peerPhaseLabel(requireNotNull(selectedPeer)),
@@ -140,15 +138,14 @@ internal fun HomeMetricPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                HomeLatencyChart(
-                    telemetry.latency[peerMetricKey(requireNotNull(selectedPeer))].orEmpty(),
-                    now,
-                    Modifier.fillMaxWidth().height(if (isWearUi()) 42.dp else 56.dp),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (isLocal) "每组 9 秒" else "每柱 3 秒", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text("现在", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                val peerKey = peerMetricKey(requireNotNull(selectedPeer))
+                key(peerKey) {
+                    HomeLatencyChart(
+                        telemetry.latency[peerKey].orEmpty(),
+                        now,
+                        Modifier.fillMaxWidth().height(if (isWearUi()) 56.dp else 64.dp),
+                    )
+                }
             }
         }
     }
@@ -157,32 +154,24 @@ internal fun HomeMetricPanel(
 @Composable
 private fun HomeTrafficChart(samples: List<HomeTrafficSample>, now: Long, modifier: Modifier = Modifier) {
     val buckets = remember(samples, now) { homeTrafficBuckets(samples, now) }
-    val peak = buckets.maxOfOrNull { max(it.rate.sentBytesPerSecond, it.rate.receivedBytesPerSecond) } ?: 0.0
-    val scale = niceChartCeiling(peak * 8, 1_000.0) / 8
     val colors = MaterialTheme.colorScheme
     val downstream = secondarySeriesColor()
-    ChartPlot(formatHomeBandwidth(scale), "最近 90 秒本机上行、下行速率", modifier) {
+    ChartPlot(
+        peak = buckets.maxOf { maxOf(it.rate.sentBytesPerSecond, it.rate.receivedBytesPerSecond) },
+        minimum = 1_000.0 / 8, // 1 Kbps in bytes per second
+        formatLabel = ::formatHomeBandwidth,
+        description = "最近 90 秒本机上行、下行速率",
+        modifier = modifier,
+    ) { ceiling ->
         val cellWidth = size.width / buckets.size
-        val barWidth = minOf(7.dp.toPx(), cellWidth * .22f)
-        val gap = minOf(3.dp.toPx(), cellWidth * .09f)
+        val barWidth = minOf(3.dp.toPx(), cellWidth * .31f)
+        val gap = minOf(1.dp.toPx(), cellWidth * .10f)
         for ((index, bucket) in buckets.withIndex()) {
             if (bucket.coveredMillis == 0L) continue
             val centerX = cellWidth * (index + .5f)
-            val downHeight = (bucket.rate.receivedBytesPerSecond / scale * size.height).toFloat().coerceAtLeast(1.dp.toPx())
-            val upHeight = (bucket.rate.sentBytesPerSecond / scale * size.height).toFloat().coerceAtLeast(1.dp.toPx())
             val coverage = (bucket.coveredMillis / HomeTelemetrySampler.TRAFFIC_BUCKET_MILLIS.toDouble()).toFloat().coerceIn(.12f, 1f)
-            drawRoundRect(
-                downstream.copy(alpha = coverage),
-                topLeft = Offset(centerX - gap / 2 - barWidth, size.height - downHeight),
-                size = androidx.compose.ui.geometry.Size(barWidth, downHeight.coerceAtMost(size.height)),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
-            )
-            drawRoundRect(
-                colors.primary.copy(alpha = coverage),
-                topLeft = Offset(centerX + gap / 2, size.height - upHeight),
-                size = androidx.compose.ui.geometry.Size(barWidth, upHeight.coerceAtMost(size.height)),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
-            )
+            drawChartBar(downstream.copy(alpha = coverage), centerX - gap / 2 - barWidth, barWidth, bucket.rate.receivedBytesPerSecond, ceiling)
+            drawChartBar(colors.primary.copy(alpha = coverage), centerX + gap / 2, barWidth, bucket.rate.sentBytesPerSecond, ceiling)
         }
     }
 }
@@ -190,36 +179,48 @@ private fun HomeTrafficChart(samples: List<HomeTrafficSample>, now: Long, modifi
 @Composable
 private fun HomeLatencyChart(samples: List<HomeLatencySample>, now: Long, modifier: Modifier = Modifier) {
     val buckets = remember(samples, now) { homeLatencyBuckets(samples, now) }
-    val maximum = buckets.filterNotNull().maxOrNull()?.toDouble() ?: 0.0
-    val scale = niceChartCeiling(maximum, 50.0)
-    val colors = MaterialTheme.colorScheme
-    ChartPlot("${scale.toLong()} ms", "最近 30 秒线路往返延迟，缺少观测的时间段留空", modifier) {
+    val barColors = buckets.map { latencyColor(it) }
+    ChartPlot(
+        peak = buckets.maxOf { it ?: 0L }.toDouble(),
+        minimum = 10.0,
+        formatLabel = { "%.0f ms".format(Locale.getDefault(), it) },
+        description = "最近 30 秒线路往返延迟，缺少观测的时间段留空",
+        modifier = modifier,
+    ) { ceiling ->
         val cellWidth = size.width / buckets.size
-        val barWidth = minOf(13.dp.toPx(), cellWidth * .48f)
+        val barWidth = minOf(4.dp.toPx(), cellWidth * .46f)
         for ((index, rtt) in buckets.withIndex()) {
             rtt ?: continue
-            val height = (rtt / scale * size.height).toFloat().coerceAtLeast(2.dp.toPx()).coerceAtMost(size.height)
-            val color = when {
-                rtt <= 100 -> colors.primary
-                rtt < 200 -> Color(0xFFB07800)
-                else -> colors.error
-            }
-            drawRoundRect(
-                color,
-                topLeft = Offset(cellWidth * (index + .5f) - barWidth / 2, size.height - height),
-                size = androidx.compose.ui.geometry.Size(barWidth, height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
-            )
+            drawChartBar(barColors[index], cellWidth * (index + .5f) - barWidth / 2, barWidth, rtt.toDouble(), ceiling)
         }
     }
 }
 
+private fun DrawScope.drawChartBar(color: Color, x: Float, width: Float, value: Double, ceiling: Double) {
+    val height = ((value / ceiling).toFloat() * size.height).coerceAtLeast(1.dp.toPx())
+    val top = size.height - height.coerceIn(0f, size.height)
+    val radius = CornerRadius(minOf(1.dp.toPx(), width / 4f, (size.height - top) / 2f))
+    val rect = RoundRect(x, top, x + width, size.height, topLeftCornerRadius = radius, topRightCornerRadius = radius)
+    drawPath(Path().apply { addRoundRect(rect) }, color)
+}
+
 @Composable
-private fun ChartPlot(topLabel: String, description: String, modifier: Modifier, bars: DrawScope.() -> Unit) {
+private fun ChartPlot(
+    peak: Double,
+    minimum: Double,
+    formatLabel: (Double) -> String,
+    description: String,
+    modifier: Modifier,
+    bars: DrawScope.(ceiling: Double) -> Unit,
+) {
+    var previous by rememberSaveable { mutableDoubleStateOf(minimum) }
+    val ceiling = homeChartCeiling(peak, minimum, previous)
+    if (ceiling != previous) SideEffect { previous = ceiling }
     val colors = MaterialTheme.colorScheme
     Row(modifier.semantics { contentDescription = description }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            Text(topLabel, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            Text(formatLabel(ceiling), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            Text(formatLabel(ceiling / 2), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             Text("0", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
         Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 4.dp)) {
@@ -227,16 +228,9 @@ private fun ChartPlot(topLabel: String, description: String, modifier: Modifier,
                 val y = (size.height - 1f) * i / 2f
                 drawLine(colors.outlineVariant.copy(alpha = .55f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
             }
-            bars()
+            bars(ceiling)
         }
     }
-}
-
-@Composable
-private fun latencyColor(rttMillis: Long): Color = when {
-    rttMillis <= 100 -> MaterialTheme.colorScheme.primary
-    rttMillis < 200 -> Color(0xFFB07800)
-    else -> MaterialTheme.colorScheme.error
 }
 
 private fun formatHomeBandwidth(bytesPerSecond: Double): String {
@@ -278,7 +272,6 @@ internal fun HomeConnectionGraph(
     } else {
         remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     }
-    val pulse by pulseState
 
     HoleCard(modifier.fillMaxWidth(), containerColor = colors.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(if (isWearUi()) 12.dp else 16.dp)) {
@@ -291,26 +284,29 @@ internal fun HomeConnectionGraph(
                 )
                 Spacer(Modifier.width(6.dp))
                 HoleIconButton(onOpenDetails, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "查看所有连接", modifier = Modifier.size(18.dp), tint = colors.primary)
+                    Icon(pageIcon(R.drawable.ic_forward), contentDescription = "查看所有连接", modifier = Modifier.size(18.dp), tint = colors.primary)
                 }
             }
             BoxWithConstraints(
                 Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .height(maxOf(84.dp, rowHeight * visiblePeers.size + 8.dp))
+                    .height(maxOf(84.dp * maxOf(1f, density.fontScale), rowHeight * visiblePeers.size + 8.dp))
                     .testTag("home-connection-graph"),
             ) {
-                val topInset = with(density) { 4.dp.toPx() }
+                val peerStart = if (maxWidth < 300.dp) 60.dp else 84.dp
+                val rowsTop = if (visiblePeers.isEmpty()) 4.dp else (maxHeight - rowHeight * visiblePeers.size) / 2
+                val topInset = with(density) { rowsTop.toPx() }
                 val rowPixels = with(density) { rowHeight.toPx() }
                 Canvas(Modifier.fillMaxSize()) {
                     fun fromStart(x: Float) = if (layoutDirection == LayoutDirection.Rtl) size.width - x else x
                     val localX = fromStart(30.dp.toPx())
-                    val peerX = fromStart(99.dp.toPx())
+                    val lineStart = fromStart(54.dp.toPx())
+                    val peerX = fromStart((peerStart + 4.dp).toPx())
                     val localY = size.height / 2f
                     for ((index, peer) in visiblePeers.withIndex()) {
                         val peerY = topInset + rowPixels * (index + .5f)
-                        val start = Offset(localX, localY)
+                        val start = Offset(lineStart, localY)
                         val end = Offset(peerX, peerY)
-                        val bend = (localX + peerX) / 2f
+                        val bend = (lineStart + peerX) / 2f
                         val path = Path().apply {
                             moveTo(start.x, start.y)
                             cubicTo(bend, start.y, bend, end.y, end.x, end.y)
@@ -337,8 +333,8 @@ internal fun HomeConnectionGraph(
                             drawCircle(lineColor, 2.5.dp.toPx(), Offset(x, y + lane))
                         }
                         peerRates[peerMetricKey(peer)]?.let { rate ->
-                            if (rate.sentBytesPerSecond > 0) packet(pulse, -2.dp.toPx())
-                            if (rate.receivedBytesPerSecond > 0) packet(1f - pulse, 2.dp.toPx())
+                            if (rate.sentBytesPerSecond > 0) packet(pulseState.value, -2.dp.toPx())
+                            if (rate.receivedBytesPerSecond > 0) packet(1f - pulseState.value, 2.dp.toPx())
                         }
                     }
                     if (visiblePeers.isEmpty()) {
@@ -347,6 +343,9 @@ internal fun HomeConnectionGraph(
                 }
 
                 val localSelected = selectedTransportKey == null
+                Text("本机", Modifier.offset(x = 2.dp, y = maxHeight / 2 + 24.dp).width(56.dp),
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Surface(
                     selected = localSelected,
                     onClick = { onSelectPeer(null) },
@@ -357,11 +356,11 @@ internal fun HomeConnectionGraph(
                     contentColor = if (localSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(if (isWearUi()) Icons.Rounded.Watch else ImageVector.vectorResource(R.drawable.ic_phone), contentDescription = "本机 $deviceName", modifier = Modifier.size(23.dp))
+                        Icon(pageIcon(if (isWearUi()) R.drawable.ic_wear else R.drawable.ic_phone), contentDescription = "本机 $deviceName", modifier = Modifier.size(23.dp))
                     }
                 }
 
-                Column(Modifier.fillMaxWidth().padding(start = 76.dp, top = 4.dp)) {
+                Column(Modifier.fillMaxWidth().padding(start = peerStart, top = rowsTop)) {
                     visiblePeers.forEach { peer ->
                         val key = peerMetricKey(peer)
                         Surface(
@@ -400,10 +399,11 @@ internal fun HomeConnectionGraph(
                                     )
                                 }
                                 if (peer.isOnline) {
+                                    val rtt = peer.rttMs.toLongOrNull()?.takeIf { it > 0 }
                                     Text(
-                                        peer.rttMs.toLongOrNull()?.takeIf { it > 0 }?.let { "$it ms" } ?: "—",
+                                        rtt?.let { "$it ms" } ?: "—",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.primary,
+                                        color = latencyColor(rtt),
                                     )
                                 } else {
                                     Text(peerStateLabel(peer), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
@@ -414,7 +414,7 @@ internal fun HomeConnectionGraph(
                     if (visiblePeers.isEmpty()) {
                         Text(
                             "等待房间中的设备加入",
-                            Modifier.padding(start = 45.dp, top = 26.dp),
+                            Modifier.padding(start = 8.dp, top = 26.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )
@@ -460,13 +460,4 @@ private fun HomeRouteLegend(color: Color, text: String) {
         Box(Modifier.size(7.dp).background(color, CircleShape))
         Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-@Composable
-private fun peerIcon(peer: PeerSnapshot) = when (peer.platform) {
-    "desktop" -> ImageVector.vectorResource(R.drawable.ic_desktop)
-    "phone" -> ImageVector.vectorResource(R.drawable.ic_phone)
-    "wear" -> Icons.Rounded.Watch
-    "cli", "minecraft" -> ImageVector.vectorResource(R.drawable.ic_services)
-    else -> if (isFixedPeer(peer)) Icons.Rounded.Router else Icons.Rounded.Devices
 }

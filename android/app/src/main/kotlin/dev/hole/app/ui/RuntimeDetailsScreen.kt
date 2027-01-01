@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,10 +54,10 @@ fun RuntimeDetailsScreen(
         (filter == "all" || it.protocol == filter) &&
             listOf(it.id, it.endpoint, it.peer).any { value -> value.contains(query, ignoreCase = true) }
     }
-    HoleScaffold(title = "连接", actions = {
+    HoleScaffold(title = "连接", titleIcon = R.drawable.ic_connections, actions = {
         HoleIconButton(onReconnect) { Icon(Icons.Rounded.Refresh, "重选路径") }
         Box {
-            HoleIconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "连接选项") }
+            HoleIconButton({ menu = true }) { Icon(pageIcon(R.drawable.ic_more), "连接选项") }
             if (menu && isWearUi()) InspectionSheet("连接选项", { menu = false }) {
                 HoleButton("网络诊断", { menu = false; diagnostics = true })
                 HoleButton("连接方式", { menu = false; onTransportSettings() })
@@ -119,7 +120,7 @@ fun RuntimeDetailsScreen(
             val fault = snapshot.fault ?: snapshot.errorCode?.let { dev.hole.corebridge.CoreFault(it, snapshot.errorMessage.orEmpty()) }
             if (fault != null) item { ConnectionFaultNotice(fault) }
             listOfNotNull(commandError).forEach { error ->
-                item { Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                item { ErrorNotice(error, MaterialTheme.typography.bodyMedium) }
             }
             if ((tab == "devices" && peers.isEmpty()) || (tab == "services" && mappings.isEmpty())) item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 44.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,7 +162,7 @@ fun RuntimeDetailsScreen(
                 InspectionValue("待确认数据", formatBytes(mapping.replayBytes))
                 val faults = listOfNotNull(mapping.listenerFault, mapping.fault).distinct()
                 faults.forEach { ConnectionFaultNotice(it) }
-                if (faults.isEmpty()) mapping.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (faults.isEmpty()) mapping.error?.let { ErrorNotice(it) }
             }
         }
     }
@@ -191,13 +192,14 @@ private fun PeerConnectionRow(peer: PeerSnapshot, modifier: Modifier, onClick: (
         Column(Modifier.padding(screenSpacing(18.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Icon(Icons.Rounded.Home, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Icon(peerIcon(peer), null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(peer.peerId.ifBlank { "未命名设备" }, style = MaterialTheme.typography.titleMedium)
                     Text(peerPathLabel(peer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(peer.rttMs.takeUnless { it == "0" }?.let { "$it ms" } ?: "—", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                val rtt = peer.rttMs.toLongOrNull()?.takeIf { it > 0 }
+                Text(rtt?.let { "$it ms" } ?: "—", color = latencyColor(rtt), style = MaterialTheme.typography.titleMedium)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -213,8 +215,14 @@ private fun PeerConnectionRow(peer: PeerSnapshot, modifier: Modifier, onClick: (
 private fun ServiceConnectionRow(mapping: MappingSnapshot, modifier: Modifier, onClick: () -> Unit) {
     RaisedPanel(modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "查看 ${mapping.id}") {
         Column(Modifier.padding(screenSpacing(18.dp)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(mapping.id, style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val icon = when (mapping.role) {
+                    "provide" -> R.drawable.ic_provide
+                    "consume" -> R.drawable.ic_consume
+                    else -> R.drawable.ic_services
+                }
+                Icon(pageIcon(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(mapping.id, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Text(mapping.protocol.uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
             Text(mapping.endpoint.ifBlank { "等待匹配" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

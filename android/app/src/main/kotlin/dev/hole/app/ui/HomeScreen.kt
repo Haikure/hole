@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.ui.res.painterResource
 import dev.hole.app.R
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Lan
@@ -60,9 +59,13 @@ internal fun HomeScreen(
     }
 
     HoleScaffold(
-        title = "hole",
+        title = "hole", titleIcon = R.drawable.ic_home,
         modifier = modifier,
-        actions = { HoleSettingsButton(onOpenSettings) },
+        actions = {
+            HoleIconButton(onOpenSettings) {
+                Icon(pageIcon(R.drawable.ic_sliders_horizontal), contentDescription = "房间与身份")
+            }
+        },
         snackbarHost = { snackbarHostState?.let { HoleSnackbarHost(it) } },
     ) { insets ->
         HoleLazyColumn(
@@ -77,12 +80,12 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(if (isWearUi()) 12.dp else 14.dp),
         ) {
             item {
-                HomeConnectionStatus(snapshot) {
-                    HomeIdentity(configState.config.connection.room, configState.config.connection.deviceName, snapshot.network.transport)
+                HomeConnectionStatus(snapshot, network = { HomeNetwork(snapshot.network.transport) }) {
+                    HomeIdentity(configState.config.connection.room, configState.config.connection.deviceName)
                 }
             }
             if (configState.loaded && !snapshot.configured) item {
-                HoleButton("配置连接", { onNavigate("connection-settings") }, Modifier.fillMaxWidth())
+                HoleButton("配置连接", onOpenSettings, Modifier.fillMaxWidth())
             }
             item(key = "home-metric") { HomeMetricPanel(telemetry, selectedPeer, hasOnlinePeer = peers.any { it.isOnline }) }
             item(key = "home-routes") {
@@ -108,24 +111,25 @@ internal fun HomeScreen(
             val fault = snapshot.fault ?: snapshot.errorCode?.let { CoreFault(it, snapshot.errorMessage.orEmpty()) }
             if (fault != null) item { ConnectionFaultNotice(fault) }
             listOfNotNull(configState.lastError, commandError).distinct().forEach { error ->
-                item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                item { ErrorNotice(error, MaterialTheme.typography.bodyMedium) }
             }
         }
     }
 }
 
 @Composable
-private fun HomeIdentity(room: String, device: String, network: String) {
+private fun HomeIdentity(room: String, device: String) {
+    Text(
+        listOf(room.ifBlank { "尚未设置房间" }, device).filter { it.isNotBlank() }.joinToString(" · "),
+        modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge,
+        color = Color.White.copy(alpha = .88f), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+    )
+}
+
+@Composable
+private fun HomeNetwork(network: String) {
     val ink = Color.White.copy(alpha = .88f)
-    Row(
-        Modifier.fillMaxWidth().padding(start = screenSpacing(18.dp), end = screenSpacing(18.dp), top = screenSpacing(14.dp)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(painterResource(R.drawable.ic_connections), null, Modifier.size(16.dp), tint = ink)
-        Text(listOf(room.ifBlank { "尚未设置房间" }, device).filter { it.isNotBlank() }.joinToString(" · "),
-            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = ink,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val networkIcon = when (network) {
             "Wi-Fi" -> Icons.Rounded.Wifi
             "移动网络" -> Icons.Rounded.SignalCellularAlt

@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -77,7 +78,7 @@ fun BackgroundScreen(onBack: () -> Unit) {
     fun open(intent: Intent) {
         try { context.startActivity(intent) } catch (_: RuntimeException) { error = "请从系统应用信息中打开电池与后台运行设置" }
     }
-    HoleScaffold(title = "后台运行", navigationIcon = { HoleBackButton(onBack) }) { insets ->
+    HoleScaffold(title = "后台运行", titleIcon = R.drawable.ic_background, navigationIcon = { HoleBackButton(onBack) }) { insets ->
         HoleScrollColumn(Modifier.fillMaxWidth().padding(insets),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HoleSettingsGroup("悬浮球") {
@@ -141,13 +142,13 @@ fun BackgroundScreen(onBack: () -> Unit) {
                     onCheckedChange = { RunStateStore(context).setResumeAfterBoot(it); info = readBackgroundInfo(context) },
                 )
                 HoleHelp("进程恢复", "划掉最近任务不会停止转发；进程重建或升级后重新连接。")
-                if (info.lastResumeError.isNotEmpty()) Text(info.lastResumeError, color = MaterialTheme.colorScheme.error)
+                if (info.lastResumeError.isNotEmpty()) ErrorNotice(info.lastResumeError)
             }
             HoleSettingsGroup("连接恢复") {
                 HoleHelp("网络恢复", "网络切换后自动恢复连接；暂无可用网络时等待网络恢复。")
                 HoleHelp("强制停止", "强制停止或系统清理后需重新启动，原 TCP 连接不会恢复。")
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { ErrorNotice(it) }
         }
     }
 }

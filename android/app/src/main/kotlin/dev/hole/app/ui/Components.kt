@@ -1,5 +1,6 @@
 package dev.hole.app.ui
 
+import dev.hole.app.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,8 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
@@ -103,7 +102,7 @@ fun MappingRow(
                     Row(Modifier.fillMaxWidth().pressDragFeedback().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "编辑 $title", onClick = onEdit),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                            Icon(if (direction == "提供") Icons.Rounded.Share else Icons.Rounded.Terminal, direction,
+                            Icon(if (direction == "提供") pageIcon(R.drawable.ic_provide) else pageIcon(R.drawable.ic_consume), direction,
                                 Modifier.padding(6.dp).size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
@@ -149,8 +148,8 @@ fun MappingRow(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 when (direction) {
-                                    "提供" -> Icons.Rounded.Share
-                                    "使用" -> Icons.Rounded.Terminal
+                                    "提供" -> pageIcon(R.drawable.ic_provide)
+                                    "使用" -> pageIcon(R.drawable.ic_consume)
                                     else -> Icons.Rounded.Build
                                 },
                                 contentDescription = when (direction) { "提供" -> "提供服务"; "使用" -> "使用服务"; else -> "服务映射" },
@@ -187,10 +186,12 @@ fun SectionHeader(
     subtitle: String?,
     addLabel: String,
     onAdd: () -> Unit,
+    @androidx.annotation.DrawableRes icon: Int,
     modifier: Modifier = Modifier,
 ) {
     if (isWearUi()) {
         Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(pageIcon(icon), null, Modifier.padding(end = 4.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             if (subtitle != null) HoleInfoButton(title) { Text(subtitle) }
             HoleAddButton(addLabel, onAdd)
@@ -198,10 +199,8 @@ fun SectionHeader(
         return
     }
     Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-
-        }
+        Icon(pageIcon(icon), null, Modifier.padding(end = 8.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         if (subtitle != null) HoleInfoButton(title) { Text(subtitle) }
         FilledTonalButton(
             modifier = Modifier.pressDragFeedback().semantics { contentDescription = addLabel },
