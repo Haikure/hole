@@ -61,7 +61,7 @@ class BackgroundSupportTest {
         }
     }
     @Test fun sessionLockRetainsIdleSessionsAndReleasesAtSessionEndOrStop() {
-        val holder = SessionWakeLock(context)
+        val holder = ForwardingWakeLock(context)
         val lock = ShadowPowerManager.getLatestWakeLock()
         try {
             holder.update(true, 0)

@@ -14,6 +14,7 @@ data class BackgroundInfo(
     val notificationsEnabled: Boolean = false,
     val resumeAfterBoot: Boolean = false,
     val lastResumeError: String = "",
+    val keepCpuAwake: Boolean = false,
 )
 
 fun readBackgroundInfo(context: Context) = BackgroundInfo(
@@ -22,6 +23,7 @@ fun readBackgroundInfo(context: Context) = BackgroundInfo(
     notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled(),
     resumeAfterBoot = RunStateStore(context).resumeAfterBoot(),
     lastResumeError = RunStateStore(context).lastResumeError(),
+    keepCpuAwake = RunStateStore(context).keepCpuAwake(),
 )
 
 /** One bounded acquisition per recovery episode; repeated retries never extend it. */
@@ -45,15 +47,25 @@ class RecoveryWakeLock(context: Context) : AutoCloseable {
     }
 }
 
-/** Live application sessions need CPU time even while idle; their lifecycle releases the lock. */
-class SessionWakeLock(context: Context) : AutoCloseable {
+/** Holds the CPU awake for active sessions or, by preference, the entire forwarding run. */
+class ForwardingWakeLock(context: Context) : AutoCloseable {
     private val wakeLock = context.getSystemService(PowerManager::class.java)
-        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hole:active-sessions").apply { setReferenceCounted(false) }
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hole:forwarding").apply { setReferenceCounted(false) }
     private var closed = false
+    private var running = false
+    private var hasSessions = false
+    private val store = RunStateStore(context)
+    private val subscription = store.observeKeepCpuAwake { synchronized(this) { refresh() } }
 
-    @Synchronized fun update(runRequested: Boolean, activeSessions: Long) {
+    @Synchronized fun update(running: Boolean, activeSessions: Long) {
         if (closed) return
-        val active = runRequested && activeSessions > 0
+        this.running = running
+        hasSessions = activeSessions > 0
+        refresh()
+    }
+
+    private fun refresh() {
+        val active = running && (hasSessions || store.keepCpuAwake())
         if (active && !wakeLock.isHeld) wakeLock.acquire()
         if (!active && wakeLock.isHeld) wakeLock.release()
     }
@@ -61,6 +73,7 @@ class SessionWakeLock(context: Context) : AutoCloseable {
     @Synchronized override fun close() {
         update(false, 0)
         closed = true
+        subscription.close()
     }
 }
 

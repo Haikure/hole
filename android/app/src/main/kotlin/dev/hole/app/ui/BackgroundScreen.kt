@@ -115,6 +115,11 @@ fun BackgroundScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             HoleSettingsGroup("运行状态") {
+                HoleSwitchPreference(
+                    title = "转发期间始终保持 CPU 唤醒", checked = info.keepCpuAwake,
+                    summary = "息屏且没有会话时也保持 CPU 唤醒，以便随时接入。开启会增加待机耗电。",
+                    onCheckedChange = { RunStateStore(context).setKeepCpuAwake(it); info = readBackgroundInfo(context) },
+                )
                 DetailRow("电池优化", if (info.batteryExempt) "已豁免" else "受优化")
                 DetailRow("后台限制", if (info.backgroundRestricted) "受限" else "未受限")
                 DetailRow("状态通知", if (info.notificationsEnabled) "已开启" else "未开启")

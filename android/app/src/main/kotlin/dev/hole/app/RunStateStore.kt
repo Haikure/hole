@@ -1,6 +1,7 @@
 package dev.hole.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 
 /**
@@ -23,10 +24,22 @@ class RunStateStore(context: Context) {
 
     fun resumeAfterBoot(): Boolean = prefs.getBoolean("resume_after_boot", false)
     fun setResumeAfterBoot(value: Boolean) { prefs.edit(commit = true) { putBoolean("resume_after_boot", value) } }
+    fun keepCpuAwake(): Boolean = prefs.getBoolean(KEY_KEEP_CPU_AWAKE, false)
+    fun setKeepCpuAwake(value: Boolean) { prefs.edit { putBoolean(KEY_KEEP_CPU_AWAKE, value) } }
+
+    fun observeKeepCpuAwake(onChange: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_KEEP_CPU_AWAKE || key == null) onChange()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     fun lastResumeError(): String = prefs.getString("last_resume_error", "").orEmpty()
     fun setResumeError(value: String) { prefs.edit(commit = true) { putString("last_resume_error", value) } }
 
     private companion object {
         const val KEY_RUN_REQUESTED = "run_requested"
+        const val KEY_KEEP_CPU_AWAKE = "keep_cpu_awake"
     }
 }

@@ -150,6 +150,28 @@ class EngineServiceCommandsTest {
             assertFalse(lock.isHeld)
         } finally { controller.destroy() }
     }
+    @Test fun alwaysAwakePreferenceAppliesToIdleRunsAndChangesLive() {
+        val store = RunStateStore(context)
+        store.setKeepCpuAwake(true)
+        FixtureEngineService.gate.complete(Unit)
+        val controller = Robolectric.buildService(FixtureEngineService::class.java).create()
+        val service = controller.get()
+        try {
+            until { service.state.value.nativeReady }
+            val lock = ShadowPowerManager.getLatestWakeLock()
+            assertFalse(lock.isHeld)
+            service.onStartCommand(Intent().setAction(EngineService.ACTION_START_RUN), 0, 1)
+            until { service.state.value.signalState == "joined" && lock.isHeld }
+            store.setKeepCpuAwake(false)
+            until { !lock.isHeld }
+            store.setKeepCpuAwake(true)
+            until { lock.isHeld }
+            assertEquals(1, FixtureEngineService.core.starts.size)
+            service.onStartCommand(Intent().setAction(EngineService.ACTION_STOP_RUN), 0, 2)
+            assertFalse(lock.isHeld)
+            assertTrue(store.keepCpuAwake())
+        } finally { controller.destroy() }
+    }
     @Test fun coldStartWaitsForCoreButUserStopDoesNotWaitBehindIt() {
         val controller = Robolectric.buildService(FixtureEngineService::class.java).create()
         val service = controller.get()

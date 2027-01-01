@@ -56,7 +56,7 @@ open class EngineService : Service() {
     private val repository by lazy { ConfigRepository(applicationContext) }
     private val runStore by lazy { RunStateStore(applicationContext) }
     private val recoveryLock by lazy { RecoveryWakeLock(applicationContext) }
-    private val sessionLock by lazy { SessionWakeLock(applicationContext) }
+    private val forwardingLock by lazy { ForwardingWakeLock(applicationContext) }
     private val json = Json { encodeDefaults = true }
     private val ready = CompletableDeferred<CoreController>()
     private val commands = Channel<Command>(Channel.UNLIMITED)
@@ -130,7 +130,8 @@ open class EngineService : Service() {
                     withContext(Dispatchers.Main.immediate) {
                         publishState(snapshot.copy(runRequested = requested))
                         recoveryLock.update(requested, snapshot.signalState)
-                        sessionLock.update(requested, snapshot.tcpSessions + snapshot.udpSessions)
+                        val running = requested && snapshot.runRequested && snapshot.engineState != "error"
+                        forwardingLock.update(running, snapshot.tcpSessions + snapshot.udpSessions)
                         runCatching { updateNotification(mutableState.value) }
                     }
                 }
@@ -144,7 +145,7 @@ open class EngineService : Service() {
                 ).copy(runRequested = requested))
                 recoveryLock.update(false)
             } finally {
-                sessionLock.update(false, 0)
+                forwardingLock.update(false, 0)
                 ready.cancel()
                 coroutineContext.cancelChildren()
                 withContext(NonCancellable) { core?.close() }
@@ -199,7 +200,7 @@ open class EngineService : Service() {
                 pendingCommand?.cancel()
                 publishState(mutableState.value.copy(runRequested = false, engineState = "stopping"))
                 recoveryLock.update(false)
-                sessionLock.update(false, 0)
+                forwardingLock.update(false, 0)
                 commands.trySend(Command.Stop())
             }
             ACTION_RENOMINATE -> if (requested) commands.trySend(Command.Renominate)
@@ -276,7 +277,7 @@ open class EngineService : Service() {
             epoch.incrementAndGet()
             pendingCommand?.cancel()
             recoveryLock.update(false)
-            sessionLock.update(false, 0)
+            forwardingLock.update(false, 0)
             publishState(mutableState.value.copy(runRequested = false))
         }
         val completion = CompletableDeferred<Unit>()
@@ -337,7 +338,7 @@ open class EngineService : Service() {
         epoch.incrementAndGet()
         setUiVisible(FloatingBallStateStore, false)
         recoveryLock.close()
-        sessionLock.close()
+        forwardingLock.close()
         commands.close()
         scope.cancel()
         super.onDestroy()
