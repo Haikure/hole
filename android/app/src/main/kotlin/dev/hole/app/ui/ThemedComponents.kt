@@ -2,7 +2,13 @@ package dev.hole.app.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,21 +25,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.ui.res.painterResource
+import dev.hole.app.R
+import androidx.compose.material.icons.rounded.Info
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,15 +65,25 @@ fun HoleScaffold(
         }
         return
     }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = if (largeTitle) TopAppBarDefaults.exitUntilCollapsedScrollBehavior() else TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = modifier.imePadding().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
+            if (largeTitle) {
+                LargeTopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = navigationIcon,
+                    actions = actions,
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            }
         },
         contentWindowInsets = if (LocalFloatingInset.current > 0.dp) WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else ScaffoldDefaults.contentWindowInsets,
         containerColor = MaterialTheme.colorScheme.background,
@@ -69,9 +92,9 @@ fun HoleScaffold(
     )
 }
 
-@Composable fun HoleBackButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-@Composable fun HoleSettingsButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(Icons.Filled.Settings, "设置") }
-@Composable fun HoleAddButton(label: String, onClick: () -> Unit) = HoleIconButton(onClick, tonal = true) { Icon(Icons.Filled.Add, label) }
+@Composable fun HoleBackButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+@Composable fun HoleSettingsButton(onClick: () -> Unit) = HoleIconButton(onClick) { Icon(painterResource(R.drawable.ic_settings), "设置") }
+@Composable fun HoleAddButton(label: String, onClick: () -> Unit) = HoleIconButton(onClick, tonal = true) { Icon(Icons.Rounded.Add, label) }
 @Composable fun HoleSectionTitle(text: String) = Text(
     text,
     style = MaterialTheme.typography.titleMedium,
@@ -120,32 +143,55 @@ fun HoleSwitchPreference(title: String, summary: String, label: String = title, 
 @Composable
 fun HoleCard(modifier: Modifier = Modifier, outlined: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow, content: @Composable ColumnScope.() -> Unit) {
-    RaisedPanel(modifier, containerColor, content)
+    RaisedPanel(modifier, containerColor, content = content)
 }
 
 @Composable
-fun HoleButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, secondary: Boolean = false) {
+fun HoleButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, secondary: Boolean = false,
+    onHorizontalRelease: ((Boolean) -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction)
-    val animated = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-    if (secondary) OutlinedButton(onClick, animated, enabled, interactionSource = interaction) { Text(text) }
-    else Button(onClick, animated, enabled, interactionSource = interaction) { Text(text) }
+    val animated = modifier.pressDragFeedback(enabled, onHorizontalRelease)
+    if (secondary) OutlinedButton(onClick = onClick, modifier = animated, enabled = enabled, shapes = ButtonDefaults.shapes(), interactionSource = interaction) { Text(text) }
+    else Button(onClick = onClick, modifier = animated, enabled = enabled, shapes = ButtonDefaults.shapes(), interactionSource = interaction) { Text(text) }
 }
-@Composable fun HoleTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) = TextButton(onClick, modifier, enabled = enabled) { Text(text) }
+@Composable fun HoleTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    onHorizontalRelease: ((Boolean) -> Unit)? = null) =
+    TextButton(onClick = onClick, modifier = modifier.pressDragFeedback(enabled, onHorizontalRelease), enabled = enabled, shapes = ButtonDefaults.shapes()) { Text(text) }
 @Composable fun HoleIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, tonal: Boolean = false, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction)
-    val animated = modifier.then(if (isWearUi()) Modifier.size(36.dp) else Modifier).graphicsLayer { scaleX = scale; scaleY = scale }
-    if (tonal) FilledTonalIconButton(onClick, animated, interactionSource = interaction, content = content)
-    else IconButton(onClick, animated, interactionSource = interaction, content = content)
+    val animated = modifier.then(if (isWearUi()) Modifier.size(36.dp) else Modifier).pressDragFeedback()
+    val shapes = IconButtonDefaults.shapes()
+    if (tonal) FilledTonalIconButton(onClick = onClick, modifier = animated, shapes = shapes, interactionSource = interaction, content = content)
+    else IconButton(onClick = onClick, modifier = animated, shapes = shapes, interactionSource = interaction, content = content)
 }
-@Composable fun HoleSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier.semantics { contentDescription = label; toggleableState = ToggleableState(checked) },
-        enabled = enabled,
+@Composable
+fun HoleSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val density = LocalDensity.current
+    val travel = with(density) { 20.dp.toPx() }
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    var pull by remember { mutableStateOf<Offset?>(null) }
+    val start = if (checked) 1f else 0f
+    val fraction by animateFloatAsState(
+        (start + direction * (pull?.x ?: 0f) / travel).coerceIn(0f, 1f),
+        spring(dampingRatio = .86f, stiffness = 1000f), label = "switch thumb position",
     )
+    val scale by animateFloatAsState(if (pull != null) .97f else 1f, spring(), label = "switch press")
+    val thumbSize = 16.dp + 8.dp * fraction
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.size(52.dp, 48.dp).semantics { contentDescription = label }
+            .toggleable(checked, interactionSource = remember { MutableInteractionSource() }, indication = null,
+                enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .trackPressDrag(enabled, { pull = it }) { wantOn -> if (wantOn != checked) onCheckedChange(wantOn) }
+            .graphicsLayer { alpha = if (enabled) 1f else .38f; scaleX = scale; scaleY = scale },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.size(52.dp, 32.dp)
+            .background(lerp(colors.surfaceContainerHigh, colors.primary, fraction), CircleShape)
+            .border(2.dp, lerp(colors.outline, colors.primary, fraction), CircleShape))
+        Box(Modifier.offset { IntOffset(with(density) { (16.dp - thumbSize / 2).toPx() + travel * fraction }.roundToInt(), 0) }
+            .size(thumbSize).background(lerp(colors.outline, colors.onPrimary, fraction), CircleShape))
+    }
 }
 
 @Composable
@@ -166,8 +212,8 @@ fun HoleTextField(value: String, onValueChange: (String) -> Unit, label: String,
 @Composable
 fun HoleInfoButton(title: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = if (isWearUi()) Modifier.size(32.dp) else Modifier) {
-        Icon(Icons.Default.Info, contentDescription = "$title 说明", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    HoleIconButton(onClick = { open = true }, modifier = if (isWearUi()) Modifier.size(32.dp) else Modifier) {
+        Icon(Icons.Rounded.Info, contentDescription = "$title 说明", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open && isWearUi()) {
         WearDialog({ open = false }) {
@@ -181,7 +227,7 @@ fun HoleInfoButton(title: String, content: @Composable () -> Unit) {
         onDismissRequest = { open = false },
         title = { Text(title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { content() } },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("知道了") } },
+        confirmButton = { HoleTextButton("知道了", { open = false }) },
     )
 }
 
@@ -204,8 +250,7 @@ fun HoleSingleChoice(options: List<Pair<String, String>>, selectedValue: String,
 @Composable
 fun FloatingIconAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction, 1.25f)
-    FloatingSurface(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
+    FloatingSurface(Modifier.pressDragFeedback(enabled)) {
         Box(Modifier.size(if (isWearUi()) 44.dp else 56.dp).clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(icon, label, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .38f))
         }

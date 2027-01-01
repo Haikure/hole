@@ -1,5 +1,6 @@
 package dev.hole.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -15,12 +16,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import dev.hole.app.config.ThemeMode
 import dev.hole.app.config.ThemePalette
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Owned only by the service, so leaving the Activity does not remove the window. */
@@ -43,6 +43,13 @@ internal class FloatingBallWindow(
     private val onStopRequested = stopRequested ?: { EngineService.stopRun(context) }
     private val onDetailsRequested = detailsRequested ?: { openMainActivity(openDetails = true) }
     private val root = OverlayRoot(windowContext, { closePanel() }) { expanded }
+    private val panelRoot = FrameLayout(windowContext).apply {
+        clipChildren = false
+        clipToPadding = false
+        setPadding(shadowInset, shadowInset, shadowInset, shadowInset)
+        setOnClickListener { closePanel() }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val panel = FloatingBallSummaryPanel(
         windowContext,
         onStart = { closePanel(); onStartRequested() },
@@ -50,6 +57,7 @@ internal class FloatingBallWindow(
         onOpenDetails = { closePanel(); onDetailsRequested() },
     )
     private val icon = ImageView(windowContext)
+    private var panelLayout: WindowManager.LayoutParams? = null
     private var ballSizePx = 0
     private var layout: WindowManager.LayoutParams? = null
     private var downX = 0f
@@ -57,7 +65,6 @@ internal class FloatingBallWindow(
     private var initialX = 0
     private var initialY = 0
     private var dragging = false
-    private var collapsedOnDown = false
     private var expanded = false
     private var lastSnapshot = FloatingBallStateStore.snapshot.value
 
@@ -69,7 +76,9 @@ internal class FloatingBallWindow(
         root.clipToPadding = false
         root.isClickable = true
         root.setOnClickListener { togglePanel() }
-        root.addView(panel)
+        panelRoot.addView(panel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
         root.addView(icon)
         icon.apply {
             setImageResource(R.drawable.ic_launcher)
@@ -86,52 +95,35 @@ internal class FloatingBallWindow(
 
     fun updateSnapshot(snapshot: dev.hole.corebridge.CoreSnapshot) {
         lastSnapshot = snapshot
-        panel.update(snapshot)
-        if (expanded && view != null) {
-            layoutExpanded(currentBallPosition())
-            updateWindowLayout()
+        if (expanded) {
+            panel.update(snapshot)
+            positionPanel()
         }
     }
 
     fun updateAppearance(mode: ThemeMode, dynamic: Boolean, palette: ThemePalette) {
         panel.updateAppearance(mode, dynamic, palette)
+        if (expanded) positionPanel()
     }
 
     fun show() {
         val oldPosition = if (view != null) currentBallPosition() else null
         ballSizePx = (preferences.sizeDp() * windowContext.resources.displayMetrics.density).roundToInt()
-        if (layout == null) {
-            layout = WindowManager.LayoutParams(
-                ballSizePx,
-                ballSizePx,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                @Suppress("RtlHardcoded")
-                gravity = Gravity.TOP or Gravity.LEFT
-                title = "hole 悬浮球"
-                alpha = 0.98f
-            }
-        }
+        if (layout == null) layout = windowParams("hole 悬浮球", watchOutside = true)
         panel.update(lastSnapshot)
-        if (expanded) layoutExpanded(oldPosition ?: savedBallPosition()) else layoutClosed(oldPosition ?: savedBallPosition())
+        positionBall(oldPosition ?: savedBallPosition())
         if (view == null) {
             manager.addView(root, requireNotNull(layout))
             view = root
         } else {
             updateWindowLayout()
         }
+        if (expanded) positionPanel()
     }
 
     private fun onBallTouch(target: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                collapsedOnDown = expanded
-                if (expanded) closePanel()
                 downX = event.rawX
                 downY = event.rawY
                 val position = currentBallPosition()
@@ -143,9 +135,12 @@ internal class FloatingBallWindow(
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
-                if (dx * dx + dy * dy > touchSlop * touchSlop) dragging = true
+                if (!dragging && dx * dx + dy * dy > touchSlop * touchSlop) {
+                    dragging = true
+                    closePanel(animate = false)
+                }
                 if (dragging) {
-                    layoutClosed(
+                    positionBall(
                         Point(
                             initialX + dx.roundToInt(),
                             initialY + dy.roundToInt(),
@@ -158,7 +153,7 @@ internal class FloatingBallWindow(
             MotionEvent.ACTION_UP -> {
                 if (dragging) {
                     savePosition(currentBallPosition())
-                } else if (!collapsedOnDown) {
+                } else {
                     target.performClick()
                 }
                 return true
@@ -178,25 +173,38 @@ internal class FloatingBallWindow(
     private fun openPanel() {
         if (view == null) return
         panel.update(lastSnapshot)
-        expanded = true
-        FloatingBallStateStore.setPanelExpanded(true)
-        layoutExpanded(currentBallPosition())
-        updateWindowLayout()
-    }
-
-    private fun closePanel() {
-        if (!expanded) {
-            FloatingBallStateStore.setPanelExpanded(false)
+        val bounds = measurePanel() ?: return
+        panel.animate().cancel()
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        if (panelLayout == null) {
+            panel.alpha = if (animate) 0f else 1f
+            panel.scaleX = if (animate) .90f else 1f
+            panel.scaleY = panel.scaleX
+        }
+        panel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!placePanel(bounds)) {
+            removePanel()
             return
         }
-        val position = currentBallPosition()
-        expanded = false
-        FloatingBallStateStore.setPanelExpanded(false)
-        layoutClosed(position)
-        updateWindowLayout()
+        expanded = true
+        FloatingBallStateStore.setPanelExpanded(true)
+        panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(if (animate) 220L else 0L)
+            .setInterpolator(DecelerateInterpolator()).start()
     }
 
-    private fun layoutClosed(position: Point) {
+    private fun closePanel(animate: Boolean = true) {
+        if (!expanded && animate) return
+        expanded = false
+        FloatingBallStateStore.setPanelExpanded(false)
+        panel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        panel.animate().cancel()
+        if (animate && panelLayout != null && ValueAnimator.areAnimatorsEnabled()) {
+            panel.animate().alpha(0f).scaleX(.95f).scaleY(.95f).setDuration(150L)
+                .withEndAction { if (!expanded) removePanel() }.start()
+        } else removePanel()
+    }
+
+    private fun positionBall(position: Point) {
         val area = safeArea()
         val maxX = (area.right - area.left - ballSizePx).coerceAtLeast(0)
         val maxY = (area.bottom - area.top - ballSizePx).coerceAtLeast(0)
@@ -207,66 +215,88 @@ internal class FloatingBallWindow(
         params.height = ballSizePx
         params.x = x
         params.y = y
-        panel.visibility = View.GONE
-        icon.layoutParams = FrameLayout.LayoutParams(ballSizePx, ballSizePx)
+        if (icon.layoutParams.width != ballSizePx) icon.layoutParams = FrameLayout.LayoutParams(ballSizePx, ballSizePx)
     }
 
-    private fun layoutExpanded(anchor: Point) {
+    // The panel has its own surface. Resizing or moving it never relayouts the ball.
+    private fun measurePanel(): PanelBounds? {
         val area = safeArea()
-        val maxPanelWidth = (area.right - area.left - ballSizePx - gapPx - shadowInset * 2).coerceAtLeast(1)
-        val panelWidth = min(panel.preferredWidth(), maxPanelWidth)
-        val maxPanelHeight = (area.bottom - area.top - shadowInset * 2).coerceAtLeast(1)
-        panel.visibility = View.VISIBLE
+        val anchor = currentBallPosition()
+        val leftRoom = anchor.x - area.left - gapPx
+        val rightRoom = area.right - anchor.x - ballSizePx - gapPx
+        val aboveRoom = anchor.y - area.top - gapPx
+        val belowRoom = area.bottom - anchor.y - ballSizePx - gapPx
+        val horizontalRoom = maxOf(leftRoom, rightRoom)
+        val verticalRoom = maxOf(aboveRoom, belowRoom)
+        val beside = horizontalRoom >= dp(232) + 2 * shadowInset ||
+            (verticalRoom < dp(144) + 2 * shadowInset && horizontalRoom >= verticalRoom)
+        val availableWidth = (if (beside) horizontalRoom else area.right - area.left) - 2 * shadowInset
+        val availableHeight = (if (beside) area.bottom - area.top else verticalRoom) - 2 * shadowInset
+        if (availableWidth <= 0 || availableHeight <= 0) return null
+        val panelWidth = minOf(panel.preferredWidth(), availableWidth)
         panel.measure(
             View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(maxPanelHeight, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(availableHeight, View.MeasureSpec.AT_MOST),
         )
-        val panelHeight = panel.measuredHeight
-        val rootWidth = panelWidth + gapPx + ballSizePx + shadowInset * 2
-        val rootHeight = max(panelHeight, ballSizePx) + shadowInset * 2
-        val roomLeft = anchor.x - area.left
-        val roomRight = area.right - (anchor.x + ballSizePx)
-        val panelOnRight = if (roomRight >= panelWidth + gapPx + shadowInset) {
-            true
-        } else if (roomLeft >= panelWidth + gapPx + shadowInset) {
-            false
+        val width = panelWidth + 2 * shadowInset
+        val height = panel.measuredHeight + 2 * shadowInset
+        val x: Int
+        val y: Int
+        if (beside) {
+            x = if (rightRoom >= leftRoom) anchor.x + ballSizePx + gapPx else anchor.x - gapPx - width
+            y = (anchor.y + (ballSizePx - height) / 2).coerceIn(area.top, area.bottom - height)
         } else {
-            roomRight >= roomLeft
+            x = (anchor.x + (ballSizePx - width) / 2).coerceIn(area.left, area.right - width)
+            y = if (belowRoom >= aboveRoom) anchor.y + ballSizePx + gapPx else anchor.y - gapPx - height
         }
-        val minX = area.left
-        val maxX = (area.right - rootWidth).coerceAtLeast(minX)
-        val candidateX = (if (panelOnRight) anchor.x else anchor.x - panelWidth - gapPx) - shadowInset
-        val rootX = candidateX.coerceIn(minX, maxX)
-        val minY = area.top
-        val maxY = (area.bottom - rootHeight).coerceAtLeast(minY)
-        val candidateY = anchor.y + (ballSizePx - panelHeight) / 2 - shadowInset
-        val rootY = candidateY.coerceIn(minY, maxY)
-        val ballLeft = shadowInset + if (panelOnRight) 0 else panelWidth + gapPx
-        val ballTop = (anchor.y - rootY).coerceIn(shadowInset, rootHeight - ballSizePx - shadowInset)
-        val params = requireNotNull(layout)
-        params.width = rootWidth
-        params.height = rootHeight
-        params.x = rootX
-        params.y = rootY
-        panel.layoutParams = FrameLayout.LayoutParams(panelWidth, panelHeight).apply {
-            leftMargin = shadowInset + if (panelOnRight) ballSizePx + gapPx else 0
-            topMargin = shadowInset
-        }
-        icon.layoutParams = FrameLayout.LayoutParams(ballSizePx, ballSizePx).apply {
-            leftMargin = ballLeft
-            topMargin = ballTop
-        }
+        panel.pivotX = (anchor.x + ballSizePx / 2f - x - shadowInset).coerceIn(0f, panelWidth.toFloat())
+        panel.pivotY = (anchor.y + ballSizePx / 2f - y - shadowInset).coerceIn(0f, panel.measuredHeight.toFloat())
+        return PanelBounds(x, y, width, height)
     }
 
-    private fun currentBallPosition(): Point {
-        val params = layout ?: return savedBallPosition()
-        return if (expanded) {
-            val iconParams = icon.layoutParams as? FrameLayout.LayoutParams
-            Point(params.x + (iconParams?.leftMargin ?: 0), params.y + (iconParams?.topMargin ?: 0))
-        } else {
-            Point(params.x, params.y)
-        }
+    private fun positionPanel() {
+        val bounds = measurePanel()
+        if (bounds == null || !placePanel(bounds)) closePanel(animate = false)
     }
+
+    private fun placePanel(bounds: PanelBounds): Boolean {
+        val current = panelLayout
+        if (current != null && current.x == bounds.x && current.y == bounds.y &&
+            current.width == bounds.width && current.height == bounds.height
+        ) return true
+
+        val params = (current ?: windowParams("hole 状态面板")).apply {
+            x = bounds.x
+            y = bounds.y
+            width = bounds.width
+            height = bounds.height
+        }
+        return runCatching {
+            if (current == null) manager.addView(panelRoot, params) else manager.updateViewLayout(panelRoot, params)
+            panelLayout = params
+        }.isSuccess
+    }
+
+    private fun removePanel() {
+        if (panelLayout != null) runCatching { manager.removeViewImmediate(panelRoot) }
+        panelLayout = null
+    }
+
+    private fun windowParams(name: String, watchOutside: Boolean = false) = WindowManager.LayoutParams(
+        ballSizePx, ballSizePx, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            (if (watchOutside) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0),
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        @Suppress("RtlHardcoded")
+        gravity = Gravity.TOP or Gravity.LEFT
+        if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+        title = name
+        windowAnimations = 0
+    }
+
+    private fun currentBallPosition(): Point = layout?.let { Point(it.x, it.y) } ?: savedBallPosition()
 
     private fun savedBallPosition(): Point {
         val area = safeArea()
@@ -308,7 +338,7 @@ internal class FloatingBallWindow(
                 metrics.bounds.bottom - insets.bottom,
             )
         }
-        val size = Point().also { manager.defaultDisplay.getSize(it) }
+        val size = Point().also { manager.defaultDisplay.getRealSize(it) }
         val statusBar = dimension("status_bar_height")
         val navigationBar = dimension("navigation_bar_height")
         return ScreenArea(0, statusBar, size.x, (size.y - navigationBar).coerceAtLeast(statusBar))
@@ -332,14 +362,14 @@ internal class FloatingBallWindow(
     }
 
     override fun close() {
-        FloatingBallStateStore.setPanelExpanded(false)
+        closePanel(animate = false)
         view?.let { runCatching { manager.removeViewImmediate(it) } }
         view = null
         layout = null
-        expanded = false
     }
 
     private data class ScreenArea(val left: Int, val top: Int, val right: Int, val bottom: Int)
+    private data class PanelBounds(val x: Int, val y: Int, val width: Int, val height: Int)
 
     private class OverlayRoot(
         context: Context,

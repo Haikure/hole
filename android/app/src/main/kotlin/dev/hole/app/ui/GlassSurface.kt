@@ -1,6 +1,9 @@
 package dev.hole.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.MutableTransitionState
@@ -78,15 +81,29 @@ fun FloatingSurface(modifier: Modifier = Modifier, content: @Composable BoxScope
 }
 
 @Composable
-fun RaisedPanel(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.surfaceContainerLow, content: @Composable ColumnScope.() -> Unit) {
+fun RaisedPanel(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val shape = MaterialTheme.shapes.extraLarge
     val dark = MaterialTheme.colorScheme.background.luminance() < .4f
-    val background = remember(color, dark) {
-        Brush.linearGradient(listOf(if (dark) lerp(color, Color.White, .045f) else lerp(color, Color.White, .70f), color))
+    val interaction = if (onClick != null) remember { MutableInteractionSource() } else null
+    val fill = if (interaction == null) color else {
+        val pressed by interaction.collectIsPressedAsState()
+        animateColorAsState(if (pressed) lerp(color, MaterialTheme.colorScheme.onSurface, .09f) else color,
+            tween(120), label = "panel press").value
     }
+    val background = remember(fill, dark) { Brush.linearGradient(listOf(panelHighlight(fill, dark), fill)) }
     // Isolate the shadow as well as the fill: ancestor redraws can replay this display list.
     // Keep Auto compositing and clip=false so the existing outer shadow is not cut off.
-    Column(modifier.graphicsLayer()
+    val animated = if (onClick != null) modifier.pressDragFeedback() else modifier
+    val click = if (onClick != null) Modifier.clickable(
+        interactionSource = interaction, indication = null, onClickLabel = onClickLabel, onClick = onClick,
+    ) else Modifier
+    Column(animated.graphicsLayer()
         .dropShadow(shape, Shadow(radius = 10.dp, color = Color(0xFF071B3C).copy(alpha = if (dark) .28f else .08f), offset = DpOffset(0.dp, 4.dp)))
-        .clip(shape).background(background), content = content)
+        .clip(shape).background(background, if (interaction == null) RectangleShape else shape).then(click), content = content)
 }

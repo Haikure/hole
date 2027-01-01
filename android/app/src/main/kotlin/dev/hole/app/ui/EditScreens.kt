@@ -1,7 +1,7 @@
 package dev.hole.app.ui
 
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
@@ -247,8 +247,8 @@ private fun EditScaffold(
             HoleBackButton(onClick = onBack)
         },
         floatingActions = {
-            if (onDelete != null) FloatingIconAction(androidx.compose.material.icons.Icons.Default.Delete, "删除", onDelete)
-            FloatingIconAction(androidx.compose.material.icons.Icons.Default.Check, "保存", onSave, enabled = !attempted || !hasErrors)
+            if (onDelete != null) FloatingIconAction(androidx.compose.material.icons.Icons.Rounded.Delete, "删除", onDelete)
+            FloatingIconAction(androidx.compose.material.icons.Icons.Rounded.Check, "保存", onSave, enabled = !attempted || !hasErrors)
         },
     ) { insets ->
         HoleScrollColumn(

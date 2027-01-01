@@ -7,9 +7,9 @@ import android.content.pm.ServiceInfo
 import android.os.Looper
 import android.provider.Settings
 import android.view.MotionEvent
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ImageButton
+import android.graphics.Rect
+import android.widget.Button
 import androidx.core.content.edit
 import org.junit.Before
 import org.junit.Test
@@ -168,13 +168,43 @@ class FloatingBallTest {
             assertTrue(restored.x >= 0)
             assertTrue(restored.y >= 0)
             assertEquals((96 * context.resources.displayMetrics.density).roundToInt(), restored.width)
+            fun bounds(params: WindowManager.LayoutParams) = Rect(params.x, params.y, params.x + params.width, params.y + params.height)
+            val before = bounds(restored)
             window.view!!.performClick()
-            val root = assertNotNull(window.view) as ViewGroup
-            val details = assertNotNull(root.findViewWithTag<ImageButton>("floating-details-action"))
+            val panel = windows(context).views.single { it !== window.view }
+            assertEquals(before, bounds(window.view!!.layoutParams as WindowManager.LayoutParams))
+            assertFalse(Rect.intersects(before, bounds(panel.layoutParams as WindowManager.LayoutParams)))
+            val details = assertNotNull(panel.findViewWithTag<Button>("floating-details-action"))
             assertEquals("打开详情", details.contentDescription)
             details.performClick()
             assertEquals(MainActivity::class.java.name, shadowOf(context).nextStartedActivity.component!!.className)
+            assertFalse(FloatingBallStateStore.panelExpanded.value)
+            assertEquals(before, bounds(window.view!!.layoutParams as WindowManager.LayoutParams))
         } finally { window.close() }
+    }
+
+    @Test fun openingAndDismissingAtTheEdgesKeepsTheAnchorFixed() {
+        val positions = listOf(0f to 0f, 1f to 0f, .5f to .4f, 0f to 1f, 1f to 1f)
+        for ((x, y) in positions) {
+            preferences.setPosition(x, y)
+            FloatingBallWindow(context, preferences).use { window ->
+                window.show()
+                val ball = requireNotNull(window.view)
+                fun bounds(view: android.view.View): Rect {
+                    val p = view.layoutParams as WindowManager.LayoutParams
+                    return Rect(p.x, p.y, p.x + p.width, p.y + p.height)
+                }
+                val anchor = bounds(ball)
+                ball.performClick()
+                val panel = windows(context).views.single { it !== ball }
+                assertEquals(anchor, bounds(ball))
+                assertFalse(Rect.intersects(anchor, bounds(panel)))
+                MotionEvent.obtain(0, 1, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0).also { ball.dispatchTouchEvent(it); it.recycle() }
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+                assertEquals(anchor, bounds(ball))
+                assertFalse(FloatingBallStateStore.panelExpanded.value)
+            }
+        }
     }
 
     @Test fun resizeUpdatesAnExistingWindowAndClampsPersistedSizes() {

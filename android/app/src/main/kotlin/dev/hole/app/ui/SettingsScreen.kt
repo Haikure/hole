@@ -1,6 +1,6 @@
 package dev.hole.app.ui
 
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.Check
 
 import dev.hole.app.ui.PlatformBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -119,7 +119,7 @@ fun SettingsScreen(
         largeTitle = true,
         navigationIcon = { HoleBackButton(onClick = { leave("back") }) },
         floatingActions = {
-            FloatingIconAction(androidx.compose.material.icons.Icons.Default.Check, "保存", ::saveConnection,
+            FloatingIconAction(androidx.compose.material.icons.Icons.Rounded.Check, "保存", ::saveConnection,
                 enabled = dirty && serverUrlError == null && validTimeout && configState.loaded)
         },
     ) { insets ->
@@ -187,7 +187,7 @@ fun SettingsScreen(
 
             HoleSettingsGroup("网络高级选项") {
                 HoleHelp("网络选项", "可限制 ICE 探测使用的网卡；通常保持默认即可。")
-                HoleTextButton(if (showAdvanced) "收起网络选项" else "编辑网络选项", { showAdvanced = !showAdvanced })
+                HoleTextButton(if (showAdvanced) "收起网络选项" else "编辑网络选项", { showAdvanced = !showAdvanced }, onHorizontalRelease = { showAdvanced = it })
                 AnimatedVisibility(showAdvanced) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         HoleTextField(
@@ -232,12 +232,13 @@ fun SettingsScreen(
 @Composable
 private fun SettingsActionRow(title: String, summary: String, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = title, onClick = onClick),
+        modifier = Modifier.fillMaxWidth().pressDragFeedback(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
-        WearStackedRow(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        WearStackedRow(Modifier.fillMaxWidth().clickable(onClickLabel = title, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -264,7 +265,8 @@ private fun SecretField(
         singleLine = true,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        trailingIcon = { HoleTextButton(if (visible) "隐藏" else "显示", onClick = onToggleVisible) },
+        trailingIcon = { HoleTextButton(if (visible) "隐藏" else "显示", onClick = onToggleVisible,
+            onHorizontalRelease = { if (it != visible) onToggleVisible() }) },
         modifier = Modifier.fillMaxWidth(),
     )
 }

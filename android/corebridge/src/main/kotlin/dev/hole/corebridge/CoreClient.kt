@@ -21,7 +21,7 @@ import java.time.Instant
 // context reaches Seq; this object and its Go callback never retain an Activity.
 class CoreClient(context: Context, platform: String = "phone") : CoreController {
     private val appContext = context.applicationContext
-    private val sampler = SnapshotSampler()
+    private val sampler = SnapshotSampler(android.os.SystemClock::elapsedRealtime)
     private val lifecycle = Mutex()
     private val network = AndroidNetworkProvider(appContext)
     private val pendingNetworks = Channel<String>(Channel.CONFLATED)

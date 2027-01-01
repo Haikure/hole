@@ -7,8 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,7 +50,7 @@ internal fun homeConnectionPhase(snapshot: CoreSnapshot): HomeConnectionPhase = 
 }
 
 @Composable
-fun HomeConnectionStatus(snapshot: CoreSnapshot) {
+fun HomeConnectionStatus(snapshot: CoreSnapshot, identity: (@Composable () -> Unit)? = null) {
     val phase = homeConnectionPhase(snapshot)
     val tone = when {
         phase == HomeConnectionPhase.CONNECTED -> Color(0xFF17624F)
@@ -65,22 +65,29 @@ fun HomeConnectionStatus(snapshot: CoreSnapshot) {
         .dropShadow(shape, Shadow(14.dp, color.copy(alpha = .22f), offset = DpOffset(0.dp, 6.dp)))
         .clip(shape).background(Brush.linearGradient(listOf(lerp(color, Color.White, .06f), color)))) {
         val stacked = (!isWearUi() && maxWidth < 300.dp) || LocalDensity.current.fontScale > 1.3f
-        AnimatedContent(phase, transitionSpec = {
-            (fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 8 }) togetherWith
-                (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 8 })
-        }, label = "connection status transition") { displayed ->
-            val detail = if (displayed == HomeConnectionPhase.CONNECTED) {
-                if (snapshot.mappings.any { it.state == "active" }) "已加入房间 · 服务通道可用" else "已加入房间 · 等待对端"
-            } else displayed.hint
-            if (stacked) {
-                Column(Modifier.fillMaxWidth().padding(screenSpacing(22.dp)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    ConnectionStatusGlyph(displayed)
-                    StatusText(displayed.title, detail)
+        Column {
+            identity?.invoke()
+            AnimatedContent(phase, transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(300)) { it / 8 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 8 })
+            }, label = "connection status transition") { displayed ->
+                val detail = when {
+                    displayed != HomeConnectionPhase.CONNECTED -> displayed.hint
+                    snapshot.mappings.any { it.state == "active" } -> "已加入房间 · 服务通道可用"
+                    snapshot.peers.any { it.isOnline } -> "已加入房间 · 设备已连通"
+                    else -> "已加入房间 · 等待对端"
                 }
-            } else {
-                Row(Modifier.fillMaxWidth().padding(screenSpacing(22.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(screenSpacing(18.dp))) {
-                    ConnectionStatusGlyph(displayed)
-                    Column(Modifier.weight(1f)) { StatusText(displayed.title, detail) }
+                val body = Modifier.fillMaxWidth().padding(screenSpacing(18.dp))
+                if (stacked) {
+                    Column(body, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ConnectionStatusGlyph(displayed)
+                        StatusText(displayed.title, detail)
+                    }
+                } else {
+                    Row(body, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(screenSpacing(16.dp))) {
+                        ConnectionStatusGlyph(displayed)
+                        Column(Modifier.weight(1f)) { StatusText(displayed.title, detail) }
+                    }
                 }
             }
         }
@@ -97,9 +104,9 @@ private fun StatusText(title: String, detail: String) {
 
 @Composable
 private fun ConnectionStatusGlyph(phase: HomeConnectionPhase) {
-    Box(Modifier.size(if (isWearUi()) 32.dp else 60.dp).background(Color.White.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(if (isWearUi()) 32.dp else 50.dp).background(Color.White.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
         when {
-            phase.pending -> CircularProgressIndicator(Modifier.size(if (isWearUi()) 26.dp else 48.dp), color = Color.White, strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = .2f))
+            phase.pending -> CircularProgressIndicator(Modifier.size(if (isWearUi()) 26.dp else 38.dp), color = Color.White, strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = .2f))
             phase == HomeConnectionPhase.CONNECTED -> {
                 val progress = remember { Animatable(0f) }
                 LaunchedEffect(Unit) { progress.animateTo(1f, tween(360, easing = FastOutSlowInEasing)) }
@@ -115,7 +122,7 @@ private fun ConnectionStatusGlyph(phase: HomeConnectionPhase) {
                     drawPath(segment, Color.White, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
-            else -> Icon(if (phase == HomeConnectionPhase.ERROR) Icons.Default.Warning else Icons.Default.Close, null, Modifier.size(if (isWearUi()) 20.dp else 28.dp), tint = Color.White)
+            else -> Icon(if (phase == HomeConnectionPhase.ERROR) Icons.Rounded.Warning else Icons.Rounded.Close, null, Modifier.size(if (isWearUi()) 20.dp else 28.dp), tint = Color.White)
         }
     }
 }

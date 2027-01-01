@@ -8,10 +8,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.FactCheck
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,14 +40,14 @@ internal fun natColors(tone: String): NATColors {
 }
 
 private fun natIcon(name: String): ImageVector = when (name) {
-    "mapping", "映射与过滤" -> Icons.Default.SwapHoriz
-    "shield" -> Icons.Default.Shield
-    "trend", "端口特征" -> Icons.AutoMirrored.Filled.ShowChart
-    "steps" -> Icons.Default.LinearScale
-    "samples", "检测记录" -> Icons.AutoMirrored.Filled.FactCheck
-    "network", "检测时的网络" -> Icons.Default.Lan
-    "STUN 服务明细" -> Icons.Default.Dns
-    else -> Icons.Default.NetworkCheck
+    "mapping", "映射与过滤" -> Icons.Rounded.SwapHoriz
+    "shield" -> Icons.Rounded.Shield
+    "trend", "端口特征" -> Icons.AutoMirrored.Rounded.ShowChart
+    "steps" -> Icons.Rounded.LinearScale
+    "samples", "检测记录" -> Icons.AutoMirrored.Rounded.FactCheck
+    "network", "检测时的网络" -> Icons.Rounded.Lan
+    "STUN 服务明细" -> Icons.Rounded.Dns
+    else -> Icons.Rounded.NetworkCheck
 }
 
 @Composable
@@ -64,7 +64,7 @@ fun NATDetectionScreen(report: NATDiagnostic, ready: Boolean, error: String?, on
                     Column(Modifier.fillMaxWidth().animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Surface(shape = CircleShape, color = colors.ink.copy(alpha = .1f)) {
-                                Icon(Icons.Default.NetworkCheck, null, Modifier.padding(10.dp).size(24.dp), tint = colors.ink)
+                                Icon(Icons.Rounded.NetworkCheck, null, Modifier.padding(10.dp).size(24.dp), tint = colors.ink)
                             }
                             Text(report.badge, style = MaterialTheme.typography.labelLarge, color = colors.ink)
                         }
@@ -150,16 +150,16 @@ private fun NATGuideRow(title: String, text: String) {
 @Composable
 fun NATDetectionEntry(report: NATDiagnostic, onClick: () -> Unit) {
     val colors = natColors(report.tone)
-    RaisedPanel {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(screenSpacing(18.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    RaisedPanel(onClick = onClick) {
+        Row(Modifier.fillMaxWidth().padding(screenSpacing(18.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Surface(shape = CircleShape, color = colors.surface) {
-                Icon(Icons.Default.NetworkCheck, null, Modifier.padding(10.dp), tint = colors.ink)
+                Icon(Icons.Rounded.NetworkCheck, null, Modifier.padding(10.dp), tint = colors.ink)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("NAT 检测", style = MaterialTheme.typography.titleMedium)
                 Text(if (report.state == "idle") "了解网络的直连条件" else report.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, "查看 NAT 检测", Modifier.size(20.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看 NAT 检测", Modifier.size(20.dp))
         }
     }
 }

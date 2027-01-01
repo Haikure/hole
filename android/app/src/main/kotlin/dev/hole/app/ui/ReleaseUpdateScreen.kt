@@ -269,7 +269,7 @@ fun ReleaseUpdateScreen(onBack: () -> Unit) {
                 Column(Modifier.selectableGroup()) {
                     ReleaseAccelerators.presets.forEach { preset ->
                         WearStackedRow(
-                            Modifier.fillMaxWidth().selectable(
+                            Modifier.fillMaxWidth().pressDragFeedback().selectable(
                                 selected = acceleratorId == preset.id,
                                 role = Role.RadioButton,
                                 onClick = {

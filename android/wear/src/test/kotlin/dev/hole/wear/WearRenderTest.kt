@@ -40,9 +40,7 @@ class WearRenderTest {
         compose.setContent { HoleTheme(ThemeMode.DARK, false) {
             FloatingAppFrame(route, { route = it }, CoreSnapshot(), true, {}) {
                 when (route) {
-                    "home" -> HomeScreen(CoreSnapshot(), state, null, onOpenSettings = {}, onAddProvide = {}, onEditProvide = {},
-                        onAddConsume = {}, onEditConsume = {}, onToggleProvide = { _, _ -> }, onToggleConsume = { _, _ -> },
-                        onDeleteProvide = {}, onDeleteConsume = {}, onToggleRun = {})
+                    "home" -> HomeScreen(CoreSnapshot(), state, null, onOpenSettings = {})
                     "settings" -> SettingsHub {}
                     "voice" -> VoiceScreen(CoreSnapshot(), state, onVoiceEnabledChange = {}, onMutedChange = {}, onRequestMicrophone = {}, onBack = {})
                     "config" -> ConfigOverviewScreen(state, onAddProvide = {}, onEditProvide = {}, onAddConsume = {}, onEditConsume = {},

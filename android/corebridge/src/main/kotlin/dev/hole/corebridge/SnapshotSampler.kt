@@ -30,8 +30,12 @@ internal class SnapshotSampler(
 
     fun snapshots(read: () -> CoreSnapshot): Flow<CoreSnapshot> = flow {
         if (drainClosed()) return@flow
-        var previous = read()
+        fun sample(snapshot: CoreSnapshot, at: Long) =
+            if (uiVisible && snapshot.runRequested) snapshot.copy(sampledAtMillis = at) else snapshot
+
+        val first = read()
         var lastReadAt = nowMillis()
+        var previous = sample(first, lastReadAt)
         emit(previous)
         while (currentCoroutineContext().isActive) {
             val interval = when {
@@ -53,8 +57,9 @@ internal class SnapshotSampler(
             val remaining = MIN_INTERVAL_MS - (nowMillis() - lastReadAt)
             if (remaining > 0) delay(remaining)
             if (drainClosed()) break
-            val next = read()
+            val readSnapshot = read()
             lastReadAt = nowMillis()
+            val next = sample(readSnapshot, lastReadAt)
             if (next != previous) emit(next)
             previous = next
         }

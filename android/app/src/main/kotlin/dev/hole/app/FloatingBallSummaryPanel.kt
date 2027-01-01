@@ -1,273 +1,313 @@
 package dev.hole.app
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ImageButton
+import android.view.ViewConfiguration
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.hole.app.config.ThemeMode
 import dev.hole.app.config.ThemePalette
+import dev.hole.app.ui.HolePanelRadius
 import dev.hole.app.ui.engineLabel
-import dev.hole.app.ui.holeColorScheme
 import dev.hole.app.ui.formatBytes
+import dev.hole.app.ui.holeColorScheme
 import dev.hole.app.ui.isFixedPeer
+import dev.hole.app.ui.panelHighlight
 import dev.hole.app.ui.peerPathLabel
+import dev.hole.app.ui.rubberBand
 import dev.hole.app.ui.signalLabel
 import dev.hole.corebridge.CoreSnapshot
 import dev.hole.corebridge.PeerSnapshot
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/**
- * Compact Material-like status card used by the overlay window.
- *
- * This is intentionally a normal View hierarchy: an overlay service has no
- * Activity lifecycle to host a Compose composition, while its controls still
- * expose normal Android accessibility actions.
- */
+/** Native overlay views share the in-app Material colors and panel shape. */
 internal class FloatingBallSummaryPanel(
     context: Context,
     private val onStart: () -> Unit,
     private val onStop: () -> Unit,
-    private val onOpenDetails: () -> Unit,
+    onOpenDetails: () -> Unit,
 ) : ScrollView(context) {
-    private val density = resources.displayMetrics.density
-    private val desiredWidth = dp(304)
-    private val content = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.START
+    private val density get() = resources.displayMetrics.density
+    private val content = column()
+    private val title = label(23f, strong = true).apply { text = "hole"; accessibilityHeading() }
+    private val status = label(12f, strong = true).apply { setPadding(dp(10), dp(6), dp(10), dp(6)) }
+    private val signal = label(14f)
+    private val metricLabels = listOf("可用服务", "TCP / UDP 会话", "累计上行", "累计下行").map { title ->
+        label(12f).apply { text = title }
+    }
+    private val metricValues = List(metricLabels.size) { label(15f, strong = true) }
+    private val metricCards = metricValues.indices.map { index ->
+        column().apply {
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            addView(metricLabels[index])
+            addView(metricValues[index])
+        }
+    }
+    private val peerHeading = label(13f, strong = true).apply { text = "设备连接"; accessibilityHeading() }
+    private val peerNames = List(2) { label(14f, strong = true).apply { ellipsize = TextUtils.TruncateAt.END; maxLines = 1 } }
+    private val peerPaths = List(2) { label(12f) }
+    private val peerLatencies = List(2) { label(13f, strong = true) }
+    private val peerRows = peerNames.indices.map { index ->
+        row().apply {
+            minimumHeight = dp(45)
+            addView(column().apply { addView(peerNames[index]); addView(peerPaths[index]) }, weighted())
+            addView(peerLatencies[index])
+        }
+    }
+    private val morePeers = label(12f)
+    private val runButton = actionButton("floating-run-action", onClick = { requestRun(!snapshot.runRequested) }, onSwipe = ::requestRun)
+    private val detailsButton = actionButton("floating-details-action", onClick = onOpenDetails).apply {
+        text = "连接详情"
+        contentDescription = "打开详情"
     }
     private var snapshot = CoreSnapshot()
     private var themeMode = ThemeMode.SYSTEM
     private var dynamicColor = true
     private var palette = ThemePalette.BLUE
-    private var colors = holeColorScheme(context, isDarkTheme(), dynamicColor, palette)
+    private var dark = isDarkTheme()
 
     init {
         isFillViewport = false
+        isVerticalScrollBarEnabled = false
         clipToOutline = true
-        elevation = dp(4).toFloat()
+        elevation = dp(6).toFloat()
+        content.setPadding(dp(18), dp(16), dp(18), dp(16))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(row().apply {
+            addView(title, weighted(dp(8)))
+            addView(status)
+        })
+        content.addView(signal, stacked(4))
+        for (pair in metricCards.chunked(2)) {
+            content.addView(row().apply {
+                gravity = Gravity.TOP
+                addView(pair[0], weighted(dp(8)))
+                addView(pair[1], weighted())
+            }, stacked(if (pair[0] == metricCards[0]) 14 else 8))
+        }
+        content.addView(peerHeading, stacked(14))
+        peerRows.forEach { content.addView(it, stacked(3)) }
+        content.addView(morePeers, stacked(3))
+        content.addView(row().apply {
+            addView(runButton, weighted(dp(8)))
+            addView(detailsButton, weighted())
+        }, stacked(14))
+        applyColors()
         update(snapshot)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val screenCap = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+        val screenCap = (resources.displayMetrics.heightPixels * .78f).toInt()
         val availableHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) screenCap
             else minOf(screenCap, MeasureSpec.getSize(heightMeasureSpec))
-        val cappedHeight = MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST)
-        super.onMeasure(widthMeasureSpec, cappedHeight)
-        val width = when (MeasureSpec.getMode(widthMeasureSpec)) {
-            MeasureSpec.EXACTLY -> MeasureSpec.getSize(widthMeasureSpec)
-            else -> desiredWidth
-        }
-        setMeasuredDimension(width, measuredHeight.coerceAtMost(availableHeight))
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST))
     }
 
-    fun preferredWidth(): Int = desiredWidth
+    fun preferredWidth(): Int = dp(308)
 
     fun updateAppearance(mode: ThemeMode, dynamic: Boolean, themePalette: ThemePalette) {
         themeMode = mode
         dynamicColor = dynamic
         palette = themePalette
-        update(snapshot)
+        applyColors()
     }
 
     fun update(next: CoreSnapshot) {
+        if (isDarkTheme() != dark) applyColors()
         snapshot = next
-        colors = holeColorScheme(context, isDarkTheme(), dynamicColor, palette)
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
-            lerp(colors.surfaceContainerLow, ComposeColor.White, if (isDarkTheme()) .045f else .70f).toArgb(),
-            colors.surfaceContainerLow.toArgb(),
-        )).apply { cornerRadius = dp(20).toFloat() }
-        content.removeAllViews()
-        content.setPadding(dp(18), dp(16), dp(18), dp(14))
-
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(textView("hole", 20f, primaryTextColor(), Typeface.BOLD), weightedParams(1f))
-        header.addView(
-            textView(statusText(next), 13f, secondaryTextColor(), Typeface.NORMAL).apply {
-                gravity = Gravity.END
-                contentDescription = "运行状态：" + statusText(next)
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        content.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addGap(5)
-        content.addView(textView(signalText(next), 12f, secondaryTextColor(), Typeface.NORMAL))
-        addGap(14)
-
-        addMetricPair(
-            "设备线路", next.peers.size.toString(),
-            "可用服务", next.mappings.count { it.state == "active" }.toString(),
-        )
-        addGap(8)
-        addMetricPair(
-            "TCP / UDP", next.tcpSessions.toString() + " / " + next.udpSessions,
-            "上行 / 下行", trafficText(next),
-        )
+        status.setLabel(engineLabel(next))
+        signal.setLabel(if (next.runRequested) "${signalLabel(next.signalState)} · ${next.peers.size} 条线路" else "转发服务未启动")
+        metricValues[0].setLabel(next.mappings.count { it.state == "active" }.toString())
+        metricValues[1].setLabel("${next.tcpSessions} / ${next.udpSessions}")
+        metricValues[2].setLabel(formatBytes(next.peers.sumOf { it.bytesSent.toLongOrNull() ?: 0L }.toString()))
+        metricValues[3].setLabel(formatBytes(next.peers.sumOf { it.bytesReceived.toLongOrNull() ?: 0L }.toString()))
 
         val activePeers = floatingBallActivePeers(next)
-        if (activePeers.isNotEmpty()) {
-            addGap(15)
-            content.addView(textView("对端线路", 12f, secondaryTextColor(), Typeface.BOLD))
-            addGap(4)
-            activePeers.forEachIndexed { index, peer ->
-                if (index > 0) addDivider()
-                addPeer(peer)
-            }
-            val remaining = next.peers.size - activePeers.size
-            if (remaining > 0) {
-                addGap(4)
-                content.addView(textView("还有 " + remaining + " 台设备", 12f, secondaryTextColor(), Typeface.NORMAL))
+        peerHeading.visibility = if (activePeers.isEmpty()) GONE else VISIBLE
+        peerRows.forEachIndexed { index, row ->
+            val peer = activePeers.getOrNull(index)
+            row.visibility = if (peer == null) GONE else VISIBLE
+            if (peer != null) {
+                peerNames[index].setLabel(peer.peerId.ifBlank { "未命名设备" })
+                peerPaths[index].setLabel(floatingBallPathLabel(peer))
+                peerLatencies[index].setLabel(floatingBallRttLabel(peer))
             }
         }
+        val remaining = next.peers.size - activePeers.size
+        morePeers.visibility = if (activePeers.isNotEmpty() && remaining > 0) VISIBLE else GONE
+        if (remaining > 0) morePeers.setLabel("还有 $remaining 台设备")
 
-        addGap(12)
-        addDivider()
-        addGap(8)
-        val actions = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val runLabel = if (next.runRequested) "停止转发" else "启动转发"
+        if (runButton.text.toString() != runLabel) {
+            runButton.text = runLabel
+            runButton.contentDescription = runLabel
+            setActionIcon(runButton, if (next.runRequested) R.drawable.ic_stop else R.drawable.ic_play_arrow)
         }
-        val runButton = actionButton(
-            if (next.runRequested) R.drawable.ic_stop else R.drawable.ic_play_arrow,
-            if (next.runRequested) "停止转发" else "启动转发",
-            "floating-run-action",
-        ) {
-            if (snapshot.runRequested) onStop() else onStart()
-        }
-        actions.addView(runButton, buttonParams())
-        actions.addView(
-            textView(if (next.runRequested) "转发运行中" else "点击播放图标启动", 13f, secondaryTextColor(), Typeface.NORMAL).apply {
-                setPadding(dp(4), 0, dp(4), 0)
-            },
-            weightedParams(1f),
+    }
+
+    private fun applyColors() {
+        dark = isDarkTheme()
+        val colors = holeColorScheme(context, dark, dynamicColor, palette)
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+            panelHighlight(colors.surfaceContainerLow, dark).toArgb(),
+            colors.surfaceContainerLow.toArgb(),
+        )).apply { cornerRadius = HolePanelRadius.value * density }
+        title.setTextColor(colors.onSurface.toArgb())
+        status.setTextColor(colors.onPrimaryContainer.toArgb())
+        status.background = roundBackground(colors.primaryContainer, radius = 20)
+        val secondaryLabels = listOf(signal, peerHeading, morePeers) + metricLabels + peerPaths
+        secondaryLabels.forEach { it.setTextColor(colors.onSurfaceVariant.toArgb()) }
+        (metricValues + peerNames).forEach { it.setTextColor(colors.onSurface.toArgb()) }
+        metricCards.forEach { it.background = roundBackground(colors.surfaceContainerHigh, radius = 16) }
+        peerLatencies.forEach { it.setTextColor(colors.primary.toArgb()) }
+        setActionColors(runButton, colors.primary, colors.onPrimary)
+        setActionColors(detailsButton, colors.secondaryContainer, colors.onSecondaryContainer)
+        setActionIcon(detailsButton, R.drawable.ic_open_in_new)
+    }
+
+    private fun setActionColors(button: Button, fill: Color, ink: Color) {
+        button.setTextColor(ink.toArgb())
+        button.compoundDrawableTintList = ColorStateList.valueOf(ink.toArgb())
+        button.background = RippleDrawable(
+            ColorStateList.valueOf(ink.copy(alpha = .14f).toArgb()),
+            roundBackground(fill, radius = 24), null,
         )
-        actions.addView(
-            actionButton(R.drawable.ic_open_in_new, "打开详情", "floating-details-action", onOpenDetails),
-            buttonParams(),
-        )
-        content.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
     }
 
-    private fun addMetricPair(firstLabel: String, firstValue: String, secondLabel: String, secondValue: String) {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(metric(firstLabel, firstValue), weightedParams(1f))
-        row.addView(metric(secondLabel, secondValue), weightedParams(1f))
-        content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    private fun setActionIcon(button: Button, icon: Int) {
+        val drawable = context.getDrawable(icon)?.mutate()
+        drawable?.setBounds(0, 0, dp(18), dp(18))
+        button.setCompoundDrawablesRelative(drawable, null, null, null)
     }
 
-    private fun metric(label: String, value: String): View {
-        val column = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
+    private fun requestRun(wantOn: Boolean) {
+        if (wantOn != snapshot.runRequested) {
+            if (wantOn) onStart() else onStop()
         }
-        column.addView(textView(label, 11f, secondaryTextColor(), Typeface.NORMAL))
-        column.addView(textView(value, 16f, primaryTextColor(), Typeface.BOLD))
-        return column
     }
 
-    private fun addPeer(peer: PeerSnapshot) {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            contentDescription = peer.peerId.ifBlank { "对端设备" } + "，" + floatingBallPathLabel(peer) + "，" + floatingBallRttLabel(peer)
-        }
-        val detail = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
-        }
-        detail.addView(textView(peer.peerId.ifBlank { "未命名设备" }, 14f, primaryTextColor(), Typeface.BOLD))
-        detail.addView(textView(floatingBallPathLabel(peer), 12f, secondaryTextColor(), Typeface.NORMAL))
-        row.addView(detail, weightedParams(1f))
-        row.addView(
-            textView(floatingBallRttLabel(peer), 13f, primaryColor(), Typeface.BOLD).apply { gravity = Gravity.END },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
-    }
-
-    private fun actionButton(icon: Int, description: String, tagValue: String, listener: () -> Unit): ImageButton {
-        return ImageButton(context).apply {
+    private fun actionButton(tagValue: String, onClick: () -> Unit, onSwipe: ((Boolean) -> Unit)? = null): Button {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var dragging = false
+        var scrolled = false
+        return Button(context).apply {
             tag = tagValue
-            setImageResource(icon)
-            setColorFilter(colors.onPrimary.toArgb())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(primaryColor())
-            }
-            contentDescription = description
-            tooltipText = description
-            setOnClickListener { listener() }
-            isClickable = true
+            isAllCaps = false
             isFocusable = true
+            gravity = Gravity.CENTER
+            stateListAnimator = null
+            backgroundTintList = null
+            minWidth = 0
+            minimumWidth = 0
+            minimumHeight = dp(48)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            includeFontPadding = false
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            compoundDrawablePadding = dp(4)
+            setOnClickListener { onClick() }
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        dragging = false
+                        scrolled = false
+                        view.animate().cancel()
+                        view.isPressed = true
+                        if (ValueAnimator.areAnimatorsEnabled()) {
+                            view.scaleX = .975f
+                            view.scaleY = .975f
+                        }
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (!dragging && !scrolled && maxOf(abs(dx), abs(dy)) > slop) {
+                            dragging = abs(dx) > abs(dy)
+                            scrolled = !dragging
+                        }
+                        if (dragging) {
+                            view.parent.requestDisallowInterceptTouchEvent(true)
+                            if (ValueAnimator.areAnimatorsEnabled()) view.translationX = rubberBand(dx, dp(10).toFloat())
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        view.isPressed = false
+                        view.parent.requestDisallowInterceptTouchEvent(false)
+                        view.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(170).start()
+                        if (event.actionMasked == MotionEvent.ACTION_UP && !scrolled) {
+                            val dx = event.rawX - downX
+                            if (!dragging && abs(dx) < slop && abs(event.rawY - downY) < slop) view.performClick()
+                            if (dragging && abs(dx) >= dp(24)) {
+                                val direction = if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -dx else dx
+                                onSwipe?.invoke(direction > 0)
+                            }
+                        }
+                    }
+                }
+                true
+            }
         }
     }
 
-    private fun addDivider() {
-        content.addView(View(context).apply { setBackgroundColor(dividerColor()) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+    private fun TextView.setLabel(value: String) {
+        if (text.toString() != value) text = value
     }
 
-    private fun addGap(dpValue: Int) {
-        content.addView(View(context), LinearLayout.LayoutParams(1, dp(dpValue)))
+    private fun TextView.accessibilityHeading() {
+        if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     }
 
-    private fun textView(value: String, sizeSp: Float, color: Int, style: Int): TextView {
-        return TextView(context).apply {
-            text = value
-            textSize = sizeSp
-            setTextColor(color)
-            typeface = Typeface.create(Typeface.DEFAULT, style)
-            includeFontPadding = true
-        }
+    private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private fun row() = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
     }
 
-    private fun weightedParams(weight: Float): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
-            marginEnd = dp(10)
-        }
+    private fun label(size: Float, strong: Boolean = false) = TextView(context).apply {
+        textSize = size
+        includeFontPadding = false
+        if (strong) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
 
-    private fun buttonParams(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(dp(48), dp(48))
+    private fun weighted(end: Int = 0) = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+        marginEnd = dp(end)
+    }
 
-    private fun dp(value: Int): Int = (value * density).toInt().coerceAtLeast(1)
+    private fun stacked(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+        topMargin = dp(top)
+    }
 
-    private fun primaryTextColor(): Int = colors.onSurface.toArgb()
-    private fun secondaryTextColor(): Int = colors.onSurfaceVariant.toArgb()
-    private fun primaryColor(): Int = colors.primary.toArgb()
-    private fun dividerColor(): Int = colors.outlineVariant.copy(alpha = .45f).toArgb()
+    private fun roundBackground(color: Color, radius: Int) = GradientDrawable().apply {
+        setColor(color.toArgb())
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun dp(value: Int): Int = (value * density).roundToInt()
+
     private fun isDarkTheme(): Boolean = when (themeMode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     }
 
-    private fun statusText(snapshot: CoreSnapshot): String =
-        engineLabel(snapshot)
-
-    private fun signalText(snapshot: CoreSnapshot): String =
-        if (snapshot.runRequested) "信令 · " + signalLabel(snapshot.signalState) else "转发服务未启动"
-
-    private fun trafficText(snapshot: CoreSnapshot): String {
-        val sent = snapshot.peers.sumOf { it.bytesSent.toLongOrNull() ?: 0L }
-        val received = snapshot.peers.sumOf { it.bytesReceived.toLongOrNull() ?: 0L }
-        return formatBytes(sent.toString()) + " / " + formatBytes(received.toString())
-    }
 }
 
 internal fun activePeerCount(snapshot: CoreSnapshot): Int = snapshot.peers.count {

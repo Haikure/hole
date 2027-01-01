@@ -29,7 +29,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -276,7 +276,7 @@ internal fun WearAppFrame(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FloatingRunControl(snapshot, enabled, onToggleRun, docked = true)
                             Text(if (snapshot.runRequested) "停止转发" else "启动转发",
-                                Modifier.clickable(enabled = enabled) { onToggleRun(!snapshot.runRequested) },
+                                Modifier.pressDragFeedback(enabled) { if (it != snapshot.runRequested) onToggleRun(it) }.clickable(enabled = enabled) { onToggleRun(!snapshot.runRequested) },
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -288,7 +288,7 @@ internal fun WearAppFrame(
             Canvas(Modifier.align(Alignment.BottomCenter).width(100.dp * handleScale).height(36.dp * handleScale)
                 .testTag("wear-navigation-handle")
                 .semantics { contentDescription = if (expanded) "收起导航" else "展开导航" }
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+                .pressDragFeedback().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                     role = Role.Button, onClick = { expanded = !expanded })
                 .pointerInput(threshold, expanded) {
                     detectVerticalDragGestures(onDragStart = { drag = 0f }, onVerticalDrag = { change, amount ->

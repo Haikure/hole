@@ -6,6 +6,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -91,12 +92,17 @@ internal val WearTypography = LightTypography.copy(
     bodySmall = LightTypography.bodySmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
 )
 
+internal val HolePanelRadius = 30.dp
+
+internal fun panelHighlight(color: Color, dark: Boolean): Color =
+    lerp(color, Color.White, if (dark) .045f else .70f)
+
 internal val HoleShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(HolePanelRadius),
 )
 
 internal fun materialPalette(palette: ThemePalette, dark: Boolean): ColorScheme {

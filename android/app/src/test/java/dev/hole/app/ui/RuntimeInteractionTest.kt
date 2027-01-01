@@ -18,6 +18,7 @@ import dev.hole.app.ConfigUiState
 import dev.hole.app.config.StoredConfig
 import dev.hole.app.config.ThemeMode
 import dev.hole.corebridge.CoreSnapshot
+import dev.hole.corebridge.PeerSnapshot
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Rule
@@ -42,9 +43,7 @@ class RuntimeInteractionTest {
                 HomeScreen(
                     snapshot = CoreSnapshot(nativeReady = true, runRequested = true, engineState = "running", signalState = "joined"),
                     configState = ConfigUiState(loaded = true), commandError = null, snackbarHostState = remember { SnackbarHostState() },
-                    onOpenSettings = {}, onAddProvide = {}, onEditProvide = {}, onAddConsume = {}, onEditConsume = {},
-                    onToggleProvide = { _, _ -> }, onToggleConsume = { _, _ -> }, onDeleteProvide = {}, onDeleteConsume = {},
-                    onToggleRun = { toggles++ }, onOpenDetails = { opened++ },
+                    onOpenSettings = {}, onOpenDetails = { opened++ },
                     onNavigate = { destination = it },
                 )
               }
@@ -55,9 +54,95 @@ class RuntimeInteractionTest {
         compose.onNodeWithTag("run-control").performClick()
         compose.runOnIdle { assertEquals(1, toggles); assertEquals(0, opened) }
         compose.onNodeWithText("查看运行详情 ›").assertDoesNotExist()
-        compose.onNodeWithText("TCP 会话").assertExists()
-        compose.onNodeWithText("NAT 检测").performClick()
+        compose.onNodeWithTag("dashboard").performScrollToNode(hasTestTag("home-connection-graph"))
+        compose.onNodeWithText("TCP 会话").assertDoesNotExist()
+        compose.onNodeWithTag("dashboard").performScrollToNode(hasText("NAT 检测"))
+        compose.onNodeWithText("NAT 检测").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("nat-detection", destination) }
+    }
+
+    @Test fun horizontalSwitchDragChangesStateAndTapStillWorks() {
+        var checked by mutableStateOf(false)
+        compose.setContent {
+            HoleTheme(mode = ThemeMode.LIGHT, dynamic = false) {
+                HoleSwitch(checked, { checked = it }, "滑动开关")
+            }
+        }
+        val toggle = compose.onNodeWithContentDescription("滑动开关")
+        toggle.performTouchInput {
+            down(Offset(width * .24f, centerY))
+            moveTo(Offset(width * .82f, centerY), 120)
+            up()
+        }
+        compose.runOnIdle { assertEquals(true, checked) }
+        toggle.performTouchInput {
+            down(Offset(width * .82f, centerY))
+            moveTo(Offset(width * .22f, centerY), 120)
+            up()
+        }
+        compose.runOnIdle { assertEquals(false, checked) }
+        toggle.performClick()
+        compose.runOnIdle { assertEquals(true, checked) }
+    }
+
+    @Test fun swipingAMappingSwitchKeepsTheRowAndSwipingItsTitleDeletesIt() {
+        var enabled by mutableStateOf(true)
+        var deleted by mutableStateOf(false)
+        var edits = 0
+        compose.setContent {
+            HoleTheme(mode = ThemeMode.LIGHT, dynamic = false) {
+                if (!deleted) MappingRow("ssh", "本机端口 22", null, enabled = enabled, onToggle = { enabled = it },
+                    onEdit = { edits++ }, onDelete = { deleted = true })
+            }
+        }
+        compose.onNodeWithContentDescription("启用 ssh").performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(false, enabled); assertEquals(false, deleted) }
+        compose.onNodeWithText("ssh").performTouchInput { swipeLeft(startX = width * .9f, endX = 0f) }
+        compose.runOnIdle { assertEquals(true, deleted); assertEquals(0, edits) }
+    }
+
+    @Test fun commonButtonFollowsHorizontalDragWithoutAccidentallyClicking() {
+        var clicks = 0
+        compose.setContent {
+            HoleTheme(mode = ThemeMode.LIGHT, dynamic = false) {
+                HoleButton("拖动按钮", { clicks++ }, Modifier.testTag("drag-feedback-button"))
+            }
+        }
+        val button = compose.onNodeWithTag("drag-feedback-button")
+        button.performTouchInput {
+            down(center)
+            moveTo(Offset(width * .8f, centerY), 120)
+            up()
+        }
+        compose.runOnIdle { assertEquals(0, clicks) }
+        button.performClick()
+        compose.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test fun tappingAConnectionGraphPeerSelectsRttAndLocalNodeRestoresBandwidth() {
+        val peer = PeerSnapshot(
+            peerId = "laptop", transportId = "peer-1", generation = "1", state = "active",
+            profile = "ice-quic-mux-v1", pathType = "direct", phase = "direct", rttMs = "24",
+            bytesSent = "1000", bytesReceived = "2000",
+        )
+        compose.setContent {
+            HoleTheme(mode = ThemeMode.LIGHT, dynamic = false) {
+                HomeScreen(
+                    snapshot = CoreSnapshot(configured = true, runRequested = true, engineState = "running", signalState = "joined", peers = listOf(peer)),
+                    configState = ConfigUiState(loaded = true, config = StoredConfig()), commandError = null,
+                    onOpenSettings = {},
+                )
+            }
+        }
+        val list = compose.onNodeWithTag("dashboard")
+        list.performScrollToNode(hasTestTag("home-peer-peer-1"))
+        compose.onNodeWithTag("home-peer-peer-1").performScrollTo().performClick()
+        list.performScrollToNode(hasText("laptop · 往返延迟"))
+        compose.onNodeWithText("laptop · 往返延迟").assertExists()
+        compose.onNodeWithTag("home-metric-value").assertTextEquals("24 ms")
+        list.performScrollToNode(hasTestTag("home-local-node"))
+        compose.onNodeWithTag("home-local-node").performScrollTo().performClick()
+        list.performScrollToNode(hasText("本机总带宽"))
     }
     @Test fun firstSaveValidatesRatherThanSavingAnInvalidDraft() {
         var saved = 0
@@ -72,6 +157,23 @@ class RuntimeInteractionTest {
         compose.onNodeWithContentDescription("保存").performClick()
         compose.runOnIdle { assertEquals(1, saved) }
     }
+    @Test fun runControlRespondsToBothSwipeDirections() {
+        var running by mutableStateOf(false)
+        val changes = mutableListOf<Boolean>()
+        compose.setContent {
+            HoleTheme(mode = ThemeMode.LIGHT, dynamic = false) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    FloatingRunControl(CoreSnapshot(runRequested = running), true, { running = it; changes += it }, true)
+                }
+            }
+        }
+        val button = compose.onNodeWithTag("run-control")
+        button.performTouchInput { swipeRight() }
+        button.performTouchInput { swipeRight() }
+        button.performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(listOf(true, false), changes) }
+    }
+
     @Test fun draggingRunControlDoesNotToggleAndTapStillWorks() {
         var toggles = 0
         compose.setContent {

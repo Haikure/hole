@@ -1,6 +1,6 @@
 package dev.hole.app.ui
 
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.Check
 
 import dev.hole.app.ui.PlatformBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -77,7 +77,7 @@ fun TransportSettingsScreen(
     }
     BackHandler(handleBack) { back() }
     HoleScaffold(title = "连接方式", navigationIcon = { HoleBackButton { back() } },
-        floatingActions = { FloatingIconAction(androidx.compose.material.icons.Icons.Default.Check, "保存连接方式", saveTransport, enabled = configState.loaded && !busy) }) { insets ->
+        floatingActions = { FloatingIconAction(androidx.compose.material.icons.Icons.Rounded.Check, "保存连接方式", saveTransport, enabled = configState.loaded && !busy) }) { insets ->
         HoleScrollColumn(Modifier.fillMaxWidth().padding(insets), enabled = !turnOrderDragging, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HoleSettingsGroup("直连探测") {
                 HoleTextField(stun, { stun = it }, "STUN 服务器", modifier = Modifier.fillMaxWidth(),
@@ -115,7 +115,7 @@ fun TransportSettingsScreen(
                 }
                 holeRelayOrderError(relayOrder)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
-            HoleTextButton(if (advanced) "收起高级参数" else "高级连接参数", { advanced = !advanced })
+            HoleTextButton(if (advanced) "收起高级参数" else "高级连接参数", { advanced = !advanced }, onHorizontalRelease = { advanced = it })
             AnimatedVisibility(advanced) {
                 HoleSettingsGroup("高级参数") {
                     HoleTextField(probe, { probe = it }, "优先直连时间", supportingText = { Text("默认 3s；支持 ms、s、m。") }, modifier = Modifier.fillMaxWidth(), singleLine = true)

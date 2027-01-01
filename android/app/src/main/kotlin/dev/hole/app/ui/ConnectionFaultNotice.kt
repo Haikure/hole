@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +27,7 @@ fun ConnectionFaultNotice(fault: CoreFault) {
             val hint = fault.hint.ifBlank { connectionIssue(fault.code) }
             Text(hint, style = MaterialTheme.typography.bodyMedium, color = color)
             if (fault.message.isNotBlank() || fault.code.isNotBlank()) {
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起详情" else "查看详情") }
+                HoleTextButton(if (expanded) "收起详情" else "查看详情", onClick = { expanded = !expanded }, onHorizontalRelease = { expanded = it })
                 if (expanded) {
                     Text(listOf(fault.code, fault.message).filter { it.isNotBlank() }.joinToString("\n"),
                         style = MaterialTheme.typography.bodySmall, color = color)

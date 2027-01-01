@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,18 +54,18 @@ fun RuntimeDetailsScreen(
             listOf(it.id, it.endpoint, it.peer).any { value -> value.contains(query, ignoreCase = true) }
     }
     HoleScaffold(title = "连接", actions = {
-        HoleIconButton(onReconnect) { Icon(Icons.Default.Refresh, "重选路径") }
+        HoleIconButton(onReconnect) { Icon(Icons.Rounded.Refresh, "重选路径") }
         Box {
-            HoleIconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "连接选项") }
+            HoleIconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "连接选项") }
             if (menu && isWearUi()) InspectionSheet("连接选项", { menu = false }) {
                 HoleButton("网络诊断", { menu = false; diagnostics = true })
                 HoleButton("连接方式", { menu = false; onTransportSettings() })
                 HoleButton("导出报告", { menu = false; onExport() })
             }
             DropdownMenu(menu && !isWearUi(), { menu = false }) {
-                DropdownMenuItem(text = { Text("网络诊断") }, onClick = { menu = false; diagnostics = true })
-                DropdownMenuItem(text = { Text("连接方式") }, onClick = { menu = false; onTransportSettings() })
-                DropdownMenuItem(text = { Text("导出报告") }, onClick = { menu = false; onExport() })
+                DropdownMenuItem(text = { Text("网络诊断") }, modifier = Modifier.pressDragFeedback(), onClick = { menu = false; diagnostics = true })
+                DropdownMenuItem(text = { Text("连接方式") }, modifier = Modifier.pressDragFeedback(), onClick = { menu = false; onTransportSettings() })
+                DropdownMenuItem(text = { Text("导出报告") }, modifier = Modifier.pressDragFeedback(), onClick = { menu = false; onExport() })
             }
         }
     }, snackbarHost = { snackbarHostState?.let { HoleSnackbarHost(it) } }) { insets ->
@@ -88,8 +88,8 @@ fun RuntimeDetailsScreen(
                     if (query.isNotEmpty()) HoleTextButton("清除搜索", { query = "" }, Modifier.fillMaxWidth())
                 } else TextField(query, { query = it }, Modifier.fillMaxWidth(),
                     placeholder = { Text(if (tab == "devices") "搜索设备或地址" else "搜索服务或端口") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) { Icon(Icons.Default.Close, "清除搜索") } }) else null,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = if (query.isNotEmpty()) ({ HoleIconButton({ query = "" }) { Icon(Icons.Rounded.Close, "清除搜索") } }) else null,
                     singleLine = true, shape = CircleShape,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -104,7 +104,7 @@ fun RuntimeDetailsScreen(
                     val filters = if (tab == "devices") listOf("all" to "全部", "direct" to "直连", "peer_relay" to "节点中继", "hole" to "Hole", "relay" to "TURN", "fixed" to "固定入口")
                         else listOf("all" to "全部", "tcp" to "TCP", "udp" to "UDP")
                     filters.forEach { (value, label) ->
-                        FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(label) }, shape = CircleShape)
+                        FilterChip(selected = filter == value, onClick = { filter = value }, modifier = Modifier.pressDragFeedback(), label = { Text(label) }, shape = CircleShape)
                     }
                 }
             }
@@ -123,7 +123,7 @@ fun RuntimeDetailsScreen(
             }
             if ((tab == "devices" && peers.isEmpty()) || (tab == "services" && mappings.isEmpty())) item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 44.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Default.Search, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.outline)
+                    Icon(Icons.Rounded.Search, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.outline)
                     Text(if (query.isNotBlank() || filter != "all") "没有匹配的连接" else if (!snapshot.runRequested) "连接已停止" else "等待对端连接",
                         style = MaterialTheme.typography.titleMedium)
                 }
@@ -187,11 +187,11 @@ fun RuntimeDetailsScreen(
 
 @Composable
 private fun PeerConnectionRow(peer: PeerSnapshot, modifier: Modifier, onClick: () -> Unit) {
-    RaisedPanel(modifier.fillMaxWidth().clickable(onClickLabel = "查看 ${peer.peerId}", onClick = onClick)) {
+    RaisedPanel(modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "查看 ${peer.peerId}") {
         Column(Modifier.padding(screenSpacing(18.dp)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Icon(Icons.Default.Home, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Icon(Icons.Rounded.Home, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(peer.peerId.ifBlank { "未命名设备" }, style = MaterialTheme.typography.titleMedium)
@@ -211,7 +211,7 @@ private fun PeerConnectionRow(peer: PeerSnapshot, modifier: Modifier, onClick: (
 
 @Composable
 private fun ServiceConnectionRow(mapping: MappingSnapshot, modifier: Modifier, onClick: () -> Unit) {
-    RaisedPanel(modifier.fillMaxWidth().clickable(onClickLabel = "查看 ${mapping.id}", onClick = onClick)) {
+    RaisedPanel(modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "查看 ${mapping.id}") {
         Column(Modifier.padding(screenSpacing(18.dp)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(mapping.id, style = MaterialTheme.typography.titleMedium)

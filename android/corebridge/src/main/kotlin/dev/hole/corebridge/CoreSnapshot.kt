@@ -52,6 +52,7 @@ data class PeerSnapshot(
     // Bounded structured round summaries, retained across relay fallback.
     val punchDiagnostics: List<String> = emptyList(),
     val fault: CoreFault? = null,
+    val platform: String = "",
 ) {
     companion object {
         fun fromJson(j: JSONObject): PeerSnapshot = PeerSnapshot(
@@ -65,7 +66,7 @@ data class PeerSnapshot(
             quicLoss = SendLossSnapshot.fromJson(j.optJSONObject("quic_loss")),
             bandwidth = BandwidthSnapshot.fromJson(j.optJSONObject("bandwidth")),
             relayDevice = j.optString("relay_device"), relayEndpoint = j.optString("relay_endpoint"), relayAccessAddress = j.optString("relay_access_address"),
-            peerId = j.optString("peer_id"), transportId = j.optString("transport_id"), generation = j.optString("generation", "0"),
+            platform = j.optString("platform"), peerId = j.optString("peer_id"), transportId = j.optString("transport_id"), generation = j.optString("generation", "0"),
             profile = j.optString("profile"), state = j.optString("state"), phase = j.optString("phase"), pendingPhase = j.optString("pending_phase"),
             pathType = j.optString("path_type"), addressFamily = j.optString("address_family"), relayProtocol = j.optString("relay_protocol"), localRelayProtocol = j.optString("local_relay_protocol").ifBlank { j.optString("relay_protocol") }, remoteRelayProtocol = j.optString("remote_relay_protocol"),
             localAddress = j.optString("local_address"), remoteAddress = j.optString("remote_address"), localType = j.optString("local_type"), remoteType = j.optString("remote_type"),
@@ -144,6 +145,7 @@ data class CoreSnapshot(
     val peers: List<PeerSnapshot> = emptyList(),
     val voice: VoiceSnapshot = VoiceSnapshot(),
     val fault: CoreFault? = null,
+    val sampledAtMillis: Long? = null,
 ) {
     val tcpSessions: Long get() = mappings.sumOf { it.tcpSessions }
     val udpSessions: Long get() = mappings.sumOf { it.udpSessions }

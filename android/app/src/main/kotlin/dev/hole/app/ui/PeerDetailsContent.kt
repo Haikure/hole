@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -45,26 +45,26 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
     val active = peer.state in setOf("active", "switching")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(Icons.Default.Devices, null, Modifier.padding(14.dp).size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            Icon(Icons.Rounded.Devices, null, Modifier.padding(14.dp).size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SelectionContainer { Text(peer.peerId.ifBlank { "未命名设备" }, style = MaterialTheme.typography.headlineSmall) }
             Text(peerPathLabel(peer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    PeerDetailSection("连接概览", Icons.Default.Hub) {
+    PeerDetailSection("连接概览", Icons.Rounded.Hub) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(if (active) Icons.Default.CheckCircle else Icons.Default.Sync, null,
+            Icon(if (active) Icons.Rounded.CheckCircle else Icons.Rounded.Sync, null,
                 Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             Text(peerStateLabel(peer), style = MaterialTheme.typography.titleMedium)
         }
         PeerMetricGrid(listOf(
-            PeerMetric("延迟", peer.rttMs.takeUnless { it == "0" }?.let { "$it ms" } ?: "—", Icons.Default.Speed),
-            PeerMetric("服务通道", "${peer.activeChannels} / ${peer.mappingCount}", Icons.Default.AccountTree),
+            PeerMetric("延迟", peer.rttMs.takeUnless { it == "0" }?.let { "$it ms" } ?: "—", Icons.Rounded.Speed),
+            PeerMetric("服务通道", "${peer.activeChannels} / ${peer.mappingCount}", Icons.Rounded.AccountTree),
         ))
         DetailRow("连接过程", if (peer.state == "active") "线路已建立" else peerPhaseLabel(peer))
     }
-    PeerDetailSection(if (isFixedPeer(peer)) "固定入口" else "连接地址", Icons.Default.Route) {
+    PeerDetailSection(if (isFixedPeer(peer)) "固定入口" else "连接地址", Icons.Rounded.Route) {
         if (isFixedPeer(peer)) {
             fixedPeerDetails(peer).forEach { (label, value) -> DetailRow(label, value) }
         } else {
@@ -74,24 +74,24 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
         }
     }
     if (!isFixedPeer(peer)) {
-        PeerSectionHeading("NAT 与端口映射", Icons.Default.NetworkCheck)
+        PeerSectionHeading("NAT 与端口映射", Icons.Rounded.NetworkCheck)
         PeerNATCard("本机 NAT", peer.localNAT, local = true)
         PeerNATCard("对端 NAT", peer.peerNAT, local = false)
-        PeerDetailSection("端口映射", Icons.Default.SwapHoriz) {
+        PeerDetailSection("端口映射", Icons.Rounded.SwapHoriz) {
             SelectionContainer { Text(peer.portMapping.description(), style = MaterialTheme.typography.bodyMedium) }
             if (peer.portMapping.reason.isNotBlank()) DetailRow("映射说明", peer.portMapping.reason)
         }
     }
-    PeerDetailSection("传输统计", Icons.AutoMirrored.Filled.ShowChart) {
+    PeerDetailSection("传输统计", Icons.AutoMirrored.Rounded.ShowChart) {
         PeerMetricGrid(listOf(
-            PeerMetric("上行", formatBytes(peer.bytesSent), Icons.Default.NorthEast),
-            PeerMetric("下行", formatBytes(peer.bytesReceived), Icons.Default.SouthWest),
-            PeerMetric("建连耗时", "${peer.connectMs} ms", Icons.Default.Timer),
-            PeerMetric("连接重试", "${peer.retryCount} 次", Icons.Default.Refresh),
-            PeerMetric("本地丢弃", "${peer.droppedDatagrams} 个报文", Icons.Default.DeleteOutline),
+            PeerMetric("上行", formatBytes(peer.bytesSent), Icons.Rounded.NorthEast),
+            PeerMetric("下行", formatBytes(peer.bytesReceived), Icons.Rounded.SouthWest),
+            PeerMetric("建连耗时", "${peer.connectMs} ms", Icons.Rounded.Timer),
+            PeerMetric("连接重试", "${peer.retryCount} 次", Icons.Rounded.Refresh),
+            PeerMetric("本地丢弃", "${peer.droppedDatagrams} 个报文", Icons.Rounded.DeleteOutline),
         ))
     }
-    PeerDetailSection("QUIC 统计", Icons.AutoMirrored.Filled.ShowChart,
+    PeerDetailSection("QUIC 统计", Icons.AutoMirrored.Rounded.ShowChart,
         info = "丢包率按本次连接累计的丢失包 / 已判定总包计算，合计按双向包数加权。下行与合计需要有效的对端反馈。\n\n" +
             "速率统计本次连接：峰值取约 1 秒采样的最大值，平均只计入有流量的采样时长，空闲区间不计。数值包含重传和控制开销，不代表线路容量；切换连接后重新统计。") {
         PeerQuicMetric("丢包率", "合计 ${peer.quicLoss?.rateLabel() ?: "暂无反馈"} · 上行 ${peer.sendLoss?.rateLabel() ?: "—"} · 下行 ${peer.receiveLoss?.rateLabel() ?: "暂无反馈"}")
@@ -101,7 +101,7 @@ internal fun PeerDetailsContent(peer: PeerSnapshot) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (!isFixedPeer(peer) && (peer.pathType in setOf("relay", "hole", "peer_relay") || peer.relayDevice.isNotBlank())) {
-        PeerDetailSection("中继信息", Icons.Default.Dns) {
+        PeerDetailSection("中继信息", Icons.Rounded.Dns) {
             if (peer.relayDevice.isNotBlank()) {
                 DetailRow(if (peer.pathType == "peer_relay") "节点中继设备" else "Hole 中继设备", peer.relayDevice)
                 if (peer.pathType != "peer_relay") {
@@ -162,7 +162,7 @@ private fun PeerNATCard(title: String, snapshot: NATSnapshot, local: Boolean) {
     HoleCard(Modifier.fillMaxWidth().testTag(if (local) "peer-nat-local" else "peer-nat-remote"), containerColor = colors.surface) {
         Column(Modifier.padding(screenSpacing(16.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(if (local) Icons.Default.PhoneAndroid else Icons.Default.DevicesOther, null, Modifier.size(20.dp), tint = colors.ink)
+                Icon(if (local) Icons.Rounded.PhoneAndroid else Icons.Rounded.DevicesOther, null, Modifier.size(20.dp), tint = colors.ink)
                 Text(title, style = MaterialTheme.typography.labelLarge, color = colors.ink, modifier = Modifier.weight(1f))
                 if (current.reason.isNotBlank()) HoleInfoButton(title) { Text(current.reason) }
             }

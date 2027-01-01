@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,8 +71,8 @@ fun FloatingIslandControl(
             FilledTonalButton(
                 onClick = { onToggleRun(!running) },
                 enabled = enabled,
-                shape = CircleShape,
-                modifier = Modifier.semantics { contentDescription = "运行转发" },
+                shapes = ButtonDefaults.shapes(shape = CircleShape),
+                modifier = Modifier.pressDragFeedback(enabled) { if (it != running) onToggleRun(it) }.semantics { contentDescription = "运行转发" },
             ) {
                 Text(if (running) "停止" else "启动", style = MaterialTheme.typography.labelLarge)
             }

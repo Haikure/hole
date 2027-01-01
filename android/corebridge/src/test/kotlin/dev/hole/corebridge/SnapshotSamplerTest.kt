@@ -16,15 +16,15 @@ class SnapshotSamplerTest {
             val sampler = SnapshotSampler { testScheduler.currentTime }
             sampler.setUiVisible(visible)
             var reads = 0
-            var emissions = 0
+            val observed = mutableListOf<Long?>()
             val job = backgroundScope.launch {
-                sampler.snapshots { reads++; CoreSnapshot(runRequested = true) }.collect { emissions++ }
+                sampler.snapshots { reads++; CoreSnapshot(runRequested = true) }.collect { observed += it.sampledAtMillis }
             }
             runCurrent()
             advanceTimeBy(60_000)
             runCurrent()
             assertEquals(expected, reads, "includes the initial read")
-            assertEquals(1, emissions, "equal snapshots do not cross the host boundary again")
+            assertEquals(if (visible) (0L..60_000L step 1_500).toList() else listOf(null), observed)
             sampler.close()
             runCurrent()
             assertTrue(job.isCompleted)

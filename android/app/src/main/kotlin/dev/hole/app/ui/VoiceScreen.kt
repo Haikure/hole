@@ -12,7 +12,7 @@ import dev.hole.app.ui.HoleLazyColumn as LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -112,7 +112,7 @@ fun VoiceScreen(
                         if (voice.enabled || configState.config.voice.enabled) {
                             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Call, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                                 Column(Modifier.weight(1f).padding(start = if (isWearUi()) 0.dp else 10.dp)) {
                                     Text(if (voice.muted) "麦克风已静音" else if (voice.captureState == "capturing") "麦克风正在采集" else "等待麦克风音频", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                                     Text("${voice.members.count { it.voice }} 人正在使用语音", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
@@ -120,6 +120,7 @@ fun VoiceScreen(
                                 HoleButton(
                                     text = if (voice.muted) "取消静音" else "静音",
                                     onClick = { onMutedChange(!voice.muted) },
+                                    onHorizontalRelease = { if (it != voice.muted) onMutedChange(it) },
                                     enabled = snapshot.runRequested && voice.enabled,
                                     secondary = true,
                                 )
@@ -232,7 +233,7 @@ private fun VoicePeerRow(peer: VoicePeerSnapshot) {
     HoleCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Call, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(peer.peerId.ifBlank { "未知设备" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp))
             }
             Text(

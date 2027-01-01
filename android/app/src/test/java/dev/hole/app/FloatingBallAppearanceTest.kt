@@ -3,12 +3,14 @@ package dev.hole.app
 import android.graphics.Bitmap
 import android.graphics.HardwareRenderer
 import android.graphics.RenderNode
+import android.graphics.Rect
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ImageButton
+import android.widget.Button
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import dev.hole.app.config.ConfigRepository
@@ -47,34 +49,42 @@ class FloatingBallAppearanceTest {
         FloatingBallPreferences(context).setEnabled(true)
         ShadowSettings.setCanDrawOverlays(true)
         FloatingBallStateStore.publish(CoreSnapshot(runRequested = true, engineState = "running", signalState = "joined",
-            peers = listOf(PeerSnapshot(peerId = "phone", state = "active", pathType = "direct", addressFamily = "IPv6", rttMs = "12"))))
+            mappings = listOf(dev.hole.corebridge.MappingSnapshot("ssh", "provide", "tcp", "active", tcpSessions = 3, udpSessions = 1)),
+            peers = listOf(PeerSnapshot(peerId = "studio-laptop", state = "active", pathType = "direct", addressFamily = "IPv6", rttMs = "24", bytesSent = "36175872", bytesReceived = "98367488"),
+                PeerSnapshot(peerId = "home-nas", state = "active", pathType = "relay", rttMs = "68"))))
         val controller = Robolectric.buildService(FloatingBallService::class.java).create()
         try {
             val service = controller.get()
             service.onStartCommand(null, 0, 1)
             val manager = Shadow.extract<ShadowWindowManagerImpl>(service.getSystemService(WindowManager::class.java))
             val root = manager.views.single() as ViewGroup
+            val anchor = bounds(root)
             root.performClick()
+            val panelRoot = manager.views.single { it !== root } as ViewGroup
+            val panel = panelRoot.getChildAt(0) as FloatingBallSummaryPanel
             for ((mode, palette) in listOf("dark" to ThemePalette.GREEN, "light" to ThemePalette.ROSE)) {
                 // Let the paused main looper finish the service's initial load
                 // before starting a second repository transaction.
                 if (mode == "light") repository.update { it.copy(themeMode = mode, materialPalette = palette.value) }
                 val scheme = materialPalette(palette, mode == "dark")
                 val deadline = System.nanoTime() + 5_000_000_000L
-                fun buttonColor(): Int? = (root.findViewWithTag<ImageButton>("floating-run-action").background as GradientDrawable).color?.defaultColor
+                fun buttonColor(): Int? {
+                    val fill = panel.findViewWithTag<Button>("floating-run-action").background as RippleDrawable
+                    return (fill.getDrawable(0) as GradientDrawable).color?.defaultColor
+                }
                 while (buttonColor() != scheme.primary.toArgb() && System.nanoTime() < deadline) {
                     shadowOf(Looper.getMainLooper()).idle()
                     Thread.sleep(5)
                 }
                 assertEquals(scheme.primary.toArgb(), buttonColor())
-                assertEquals(scheme.onSurface.toArgb(), findTitle(root)?.currentTextColor)
+                assertEquals(scheme.onSurface.toArgb(), findTitle(panel)?.currentTextColor)
                 assertTrue(FloatingBallStateStore.panelExpanded.value)
-                capture(root, scheme.background.toArgb(), "floating-$mode.png")
-                val panel = (0 until root.childCount).map(root::getChildAt).filterIsInstance<FloatingBallSummaryPanel>().single()
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+                assertEquals(anchor, bounds(root))
+                assertFalse(Rect.intersects(anchor, bounds(panelRoot)))
+                capture(listOf(root, panelRoot), scheme.background.toArgb(), "floating-panel-$mode.png")
                 assertTrue(panel.left > 0 && panel.top > 0)
-                assertTrue(panel.right < root.width && panel.bottom < root.height)
-                assertTrue(root.width <= context.resources.displayMetrics.widthPixels)
-                assertTrue(root.height <= context.resources.displayMetrics.heightPixels)
+                assertTrue(panel.right < panelRoot.width && panel.bottom < panelRoot.height)
             }
         } finally {
             controller.destroy()
@@ -89,18 +99,34 @@ class FloatingBallAppearanceTest {
         return null
     }
 
-    private fun capture(root: View, backdrop: Int, name: String) {
-        val params = root.layoutParams as WindowManager.LayoutParams
-        root.measure(View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(params.height, View.MeasureSpec.EXACTLY))
-        root.layout(0, 0, params.width, params.height)
-        val node = RenderNode("floating-preview").apply { setPosition(0, 0, root.width, root.height) }
-        node.beginRecording(root.width, root.height).also { it.drawColor(backdrop); root.draw(it) }
+    private fun bounds(view: View): Rect {
+        val p = view.layoutParams as WindowManager.LayoutParams
+        return Rect(p.x, p.y, p.x + p.width, p.y + p.height)
+    }
+
+    private fun capture(windows: List<View>, backdrop: Int, name: String) {
+        val frame = Rect().apply { windows.forEach { union(bounds(it)) } }
+        val margin = (12 * windows.first().resources.displayMetrics.density).toInt()
+        frame.inset(-margin, -margin)
+        val node = RenderNode("floating-preview").apply { setPosition(0, 0, frame.width(), frame.height()) }
+        val canvas = node.beginRecording(frame.width(), frame.height())
+        canvas.drawColor(backdrop)
+        for (view in windows) {
+            val rect = bounds(view)
+            view.measure(View.MeasureSpec.makeMeasureSpec(rect.width(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(rect.height(), View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, rect.width(), rect.height())
+            canvas.save()
+            canvas.translate((rect.left - frame.left).toFloat(), (rect.top - frame.top).toFloat())
+            view.draw(canvas)
+            canvas.restore()
+        }
         node.endRecording()
         val hardware = ReflectionHelpers.callStaticMethod<Bitmap>(HardwareRenderer::class.java, "createHardwareBitmap",
-            ClassParameter.from(RenderNode::class.java, node), ClassParameter.from(Int::class.javaPrimitiveType, root.width), ClassParameter.from(Int::class.javaPrimitiveType, root.height))
+            ClassParameter.from(RenderNode::class.java, node), ClassParameter.from(Int::class.javaPrimitiveType, frame.width()),
+            ClassParameter.from(Int::class.javaPrimitiveType, frame.height()))
         val bitmap = requireNotNull(hardware.copy(Bitmap.Config.ARGB_8888, false))
-        val directory = File("build/reports/nat-preview").apply { mkdirs() }
+        val directory = File("build/outputs/theme-previews").apply { mkdirs() }
         File(directory, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle(); hardware.recycle(); node.discardDisplayList()
     }

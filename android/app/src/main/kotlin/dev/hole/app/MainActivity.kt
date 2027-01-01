@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.hole.app.ui.ConsumeEditScreen
 import dev.hole.app.ui.HomeScreen
+import dev.hole.app.ui.rememberHomeTelemetry
 import dev.hole.app.ui.HoleTheme
 import dev.hole.app.ui.ProvideEditScreen
 import dev.hole.app.ui.SettingsScreen
@@ -314,6 +315,7 @@ private fun AppRoot(
         }
     }
 
+    val homeTelemetry = rememberHomeTelemetry(snapshot)
     FloatingAppFrame(route, ::navigate, snapshot, configState.loaded, onToggleRun, snackbarHostState = snackbarHostState) {
       PageMotion(route, popping) { page ->
       pageState.SaveableStateProvider(page) {
@@ -429,22 +431,13 @@ private fun AppRoot(
         )
         else -> HomeScreen(
             snapshot = snapshot,
+            telemetry = homeTelemetry,
             configState = configState,
             commandError = commandError,
             onOpenSettings = { navigate("settings") },
             onOpenDetails = { navigate("details") },
-            onAddProvide = { navigate("provide/") },
-            onEditProvide = { entryId -> navigate("provide/$entryId") },
-            onAddConsume = { navigate("consume/") },
-            onEditConsume = { entryId -> navigate("consume/$entryId") },
-            onToggleProvide = { entryId, enabled -> model.toggleProvide(entryId, enabled) },
-            onToggleConsume = { entryId, enabled -> model.toggleConsume(entryId, enabled) },
-            onDeleteProvide = { entryId -> deleteProvideWithUndo(entryId) },
-            onDeleteConsume = { entryId -> deleteConsumeWithUndo(entryId) },
-            onToggleRun = onToggleRun,
             onNavigate = ::navigate,
-
-            )
+        )
        }
       }
      }

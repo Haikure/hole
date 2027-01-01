@@ -1,6 +1,6 @@
 package dev.hole.app
 
-import android.widget.ImageButton
+import android.widget.Button
 import android.widget.TextView
 import dev.hole.corebridge.CoreSnapshot
 import dev.hole.corebridge.MappingSnapshot
@@ -49,7 +49,7 @@ class FloatingBallSummaryTest {
         assertTrue("12 ms" in texts)
         assertTrue("—" in texts)
         assertTrue("还有 1 台设备" in texts)
-        assertTrue("1.0 KiB / 2.0 KiB" in texts)
+        assertTrue("1.0 KiB" in texts && "2.0 KiB" in texts)
         assertTrue("2 / 0" in texts)
     }
 
@@ -60,7 +60,7 @@ class FloatingBallSummaryTest {
         val panel = FloatingBallSummaryPanel(context, { starts++ }, { stops++ }, { details++ })
 
         panel.update(CoreSnapshot(runRequested = false, engineState = "stopped"))
-        var runButton = panel.findViewWithTag<ImageButton>("floating-run-action")
+        var runButton = panel.findViewWithTag<Button>("floating-run-action")
         assertEquals("启动转发", runButton.contentDescription)
         runButton.performClick()
         assertEquals(1, starts)
@@ -71,7 +71,7 @@ class FloatingBallSummaryTest {
         runButton.performClick()
         assertEquals(1, stops)
 
-        val detailsButton = panel.findViewWithTag<ImageButton>("floating-details-action")
+        val detailsButton = panel.findViewWithTag<Button>("floating-details-action")
         assertEquals("打开详情", detailsButton.contentDescription)
         detailsButton.performClick()
         assertEquals(1, details)

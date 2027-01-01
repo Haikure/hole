@@ -10,6 +10,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import kotlin.test.assertTrue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
@@ -68,6 +75,36 @@ class RaisedPanelRenderTest {
             val original = pixels()
             compose.runOnIdle { cached = true }
             assertContentEquals(original, pixels(), "$appearance 的渐变、圆角、阴影应与原版完全一致")
+        }
+    }
+
+    @Test fun longPressKeepsTheFeedbackInsideAllFourCorners() {
+        var bounds = Rect.Zero
+        compose.setContent {
+            HoleTheme(ThemeMode.LIGHT, dynamic = false) {
+                Box(Modifier.fillMaxSize().background(Color.White).padding(32.dp)) {
+                    RaisedPanel(Modifier.size(240.dp, 88.dp).testTag("rounded-row")
+                        .onGloballyPositioned { bounds = it.boundsInWindow() }, onClick = {}) {
+                        Text("连接详情", Modifier.padding(20.dp))
+                    }
+                }
+            }
+        }
+        val before = pixels()
+        val stride = compose.activity.window.decorView.width
+        val inset = (2 * compose.activity.resources.displayMetrics.density).toInt()
+        val cornerIndices = listOf(bounds.left.toInt() + inset, bounds.right.toInt() - inset - 1).flatMap { x ->
+            listOf(bounds.top.toInt() + inset, bounds.bottom.toInt() - inset - 1).map { y -> y * stride + x }
+        }
+        compose.mainClock.autoAdvance = false
+        val row = compose.onNodeWithTag("rounded-row")
+        row.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(850)
+        val held = pixels()
+        row.performTouchInput { up() }
+        for (at in cornerIndices) {
+            val change = kotlin.math.abs(android.graphics.Color.red(before[at]) - android.graphics.Color.red(held[at]))
+            assertTrue(change < 9, "长按时圆角外侧应只保留柔和阴影，像素 ${at % stride}, ${at / stride}，按前 ${before[at].toUInt().toString(16)}，按后 ${held[at].toUInt().toString(16)}")
         }
     }
 

@@ -14,13 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
@@ -50,19 +51,10 @@ fun SwipeDismissRow(
     deleteLabel: String = "删除",
     content: @Composable () -> Unit,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-    )
     SwipeToDismissBox(
-        state = dismissState,
+        state = rememberSwipeToDismissBoxState(),
         modifier = modifier,
+        onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) onDelete() },
         enableDismissFromStartToEnd = false,
         backgroundContent = {
             Row(
@@ -75,7 +67,7 @@ fun SwipeDismissRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    Icons.Filled.Delete,
+                    Icons.Rounded.Delete,
                     contentDescription = deleteLabel,
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -108,10 +100,10 @@ fun MappingRow(
                 customActions = listOf(CustomAccessibilityAction("删除") { onDelete(); true })
             }) {
                 Column(Modifier.padding(10.dp)) {
-                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "编辑 $title", onClick = onEdit),
+                    Row(Modifier.fillMaxWidth().pressDragFeedback().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "编辑 $title", onClick = onEdit),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                            Icon(if (direction == "提供") Icons.Default.Share else Icons.Default.Terminal, direction,
+                            Icon(if (direction == "提供") Icons.Rounded.Share else Icons.Rounded.Terminal, direction,
                                 Modifier.padding(6.dp).size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
@@ -144,21 +136,22 @@ fun MappingRow(
                 Row(
                     Modifier
                         .weight(1f)
+                        .pressDragFeedback().clip(MaterialTheme.shapes.medium)
                         .clickable(onClickLabel = "编辑 $title", onClick = onEdit),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
                         modifier = Modifier.size(46.dp),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 when (direction) {
-                                    "提供" -> Icons.Default.Share
-                                    "使用" -> Icons.Default.Terminal
-                                    else -> Icons.Default.Build
+                                    "提供" -> Icons.Rounded.Share
+                                    "使用" -> Icons.Rounded.Terminal
+                                    else -> Icons.Rounded.Build
                                 },
                                 contentDescription = when (direction) { "提供" -> "提供服务"; "使用" -> "使用服务"; else -> "服务映射" },
                                 modifier = Modifier.size(24.dp),
@@ -166,7 +159,7 @@ fun MappingRow(
                         }
                     }
                     Column(Modifier.padding(start = 13.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable(onClickLabel = "编辑 $title", onClick = onEdit))
+                        Text(title, style = MaterialTheme.typography.titleMedium)
                         Text(
                             subtitle,
                             style = MaterialTheme.typography.bodyMedium,
@@ -211,12 +204,12 @@ fun SectionHeader(
         }
         if (subtitle != null) HoleInfoButton(title) { Text(subtitle) }
         FilledTonalButton(
-            modifier = Modifier.semantics { contentDescription = addLabel },
+            modifier = Modifier.pressDragFeedback().semantics { contentDescription = addLabel },
             onClick = onAdd,
-            shape = CircleShape,
+            shapes = ButtonDefaults.shapes(shape = CircleShape),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null)
+            Icon(Icons.Rounded.Add, contentDescription = null)
             Text("添加", style = MaterialTheme.typography.labelLarge)
         }
     }

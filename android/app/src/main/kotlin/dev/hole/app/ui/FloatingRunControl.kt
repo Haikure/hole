@@ -10,8 +10,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -26,7 +25,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -72,21 +70,11 @@ fun FloatingRunControl(snapshot: CoreSnapshot, enabled: Boolean, onToggleRun: (B
     Box(Modifier.testTag("run-control").semantics {
         contentDescription = if (running) "停止转发" else "启动转发"
         stateDescription = engineLabel(snapshot)
-    }.clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = { onToggleRun(!running) })
-        .pointerInput(enabled) {
-            if (!enabled) return@pointerInput
-            fun release() { dragging = false; dragOffset = Offset.Zero }
-            try {
-                detectDragGestures(
-                    onDragStart = { dragging = true }, onDragEnd = ::release, onDragCancel = ::release,
-                ) { change, amount ->
-                    change.consume()
-                    dragOffset += amount
-                }
-            } finally {
-                release()
-            }
-        }) {
+    }.toggleable(running, interactionSource = interaction, indication = null, enabled = enabled, role = Role.Switch, onValueChange = onToggleRun)
+        .trackPressDrag(enabled, { offset ->
+            dragging = offset != null && offset != Offset.Zero
+            dragOffset = offset ?: Offset.Zero
+        }) { wantOn -> if (wantOn != running) onToggleRun(wantOn) }) {
         FloatingSurface(Modifier.graphicsLayer {
             translationX = pull.x; translationY = pull.y
             scaleX = scale; scaleY = scale
